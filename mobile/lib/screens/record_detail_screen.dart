@@ -1,0 +1,112 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../models/models.dart';
+import '../state/app_state.dart';
+import '../theme.dart';
+
+/// Shows a record's decrypted fields (decryption happens on-device).
+class RecordDetailScreen extends StatefulWidget {
+  const RecordDetailScreen({super.key, required this.record});
+  final Record record;
+
+  @override
+  State<RecordDetailScreen> createState() => _RecordDetailScreenState();
+}
+
+class _RecordDetailScreenState extends State<RecordDetailScreen> {
+  Map<String, String>? _decrypted;
+
+  @override
+  void initState() {
+    super.initState();
+    _decrypt();
+  }
+
+  Future<void> _decrypt() async {
+    final values =
+        await context.read<AppState>().decryptRecord(widget.record);
+    if (mounted) setState(() => _decrypted = values);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.record;
+    return Scaffold(
+      appBar: AppBar(title: Text(r.title.isEmpty ? r.category : r.title)),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          Wrap(
+            spacing: 8,
+            children: [
+              _Pill(text: r.category),
+              if (r.subtype.isNotEmpty) _Pill(text: r.subtype),
+              const _Pill(text: 'encrypted', tone: _Tone.green),
+            ],
+          ),
+          const SizedBox(height: 20),
+          const Text('Details (decrypted on this device)',
+              style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 10),
+          if (_decrypted == null)
+            const Center(child: Padding(
+              padding: EdgeInsets.all(24),
+              child: CircularProgressIndicator(),
+            ))
+          else if (_decrypted!.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(20),
+                child: Text('No readable fields on this record.',
+                    style: TextStyle(color: TijoriTheme.muted)),
+              ),
+            )
+          else
+            Card(
+              child: Column(
+                children: _decrypted!.entries
+                    .map((e) => ListTile(
+                          title: Text(e.key,
+                              style: const TextStyle(
+                                  fontSize: 13, color: TijoriTheme.muted)),
+                          subtitle: Text(e.value,
+                              style: const TextStyle(
+                                  fontSize: 15,
+                                  color: TijoriTheme.ink,
+                                  fontWeight: FontWeight.w500)),
+                        ))
+                    .toList(),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+enum _Tone { neutral, green }
+
+class _Pill extends StatelessWidget {
+  const _Pill({required this.text, this.tone = _Tone.neutral});
+  final String text;
+  final _Tone tone;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = tone == _Tone.green
+        ? const Color(0xFFE7EFFF)
+        : const Color(0xFFEDF1F4);
+    final fg = tone == _Tone.green
+        ? const Color(0xFF204F9E)
+        : const Color(0xFF425961);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration:
+          BoxDecoration(color: bg, borderRadius: BorderRadius.circular(7)),
+      child: Text(text,
+          style: TextStyle(
+              color: fg, fontSize: 12, fontWeight: FontWeight.w600)),
+    );
+  }
+}

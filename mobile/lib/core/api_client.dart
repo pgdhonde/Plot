@@ -1,0 +1,57 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+/// Thin REST client for the Tijori FastAPI backend.
+/// All authorization is enforced server-side; this client only presents the
+/// bearer token and never asserts family/role/ownership itself.
+class ApiClient {
+  ApiClient({required this.baseUrl, http.Client? client})
+      : _client = client ?? http.Client();
+
+  final String baseUrl;
+  final http.Client _client;
+  String? _accessToken;
+
+  void setToken(String? token) => _accessToken = token;
+
+  Map<String, String> get _headers => {
+        'Content-Type': 'application/json',
+        if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
+      };
+
+  Uri _uri(String path) => Uri.parse('$baseUrl/api/v1$path');
+
+  Future<dynamic> get(String path) async {
+    final res = await _client.get(_uri(path), headers: _headers);
+    return _decode(res);
+  }
+
+  Future<dynamic> post(String path, [Map<String, dynamic>? body]) async {
+    final res = await _client.post(_uri(path),
+        headers: _headers, body: jsonEncode(body ?? {}));
+    return _decode(res);
+  }
+
+  Future<dynamic> delete(String path) async {
+    final res = await _client.delete(_uri(path), headers: _headers);
+    return _decode(res);
+  }
+
+  dynamic _decode(http.Response res) {
+    final body = res.body.isEmpty ? null : jsonDecode(res.body);
+    if (res.statusCode >= 400) {
+      final detail = body is Map ? body['detail'] : res.reasonPhrase;
+      throw ApiException(res.statusCode, detail?.toString() ?? 'error');
+    }
+    return body;
+  }
+}
+
+class ApiException implements Exception {
+  ApiException(this.statusCode, this.message);
+  final int statusCode;
+  final String message;
+  @override
+  String toString() => 'ApiException($statusCode): $message';
+}
