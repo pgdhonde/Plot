@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Throwaway keys used only as test vectors"
+paths = [
+  '''mobile/test/partner_envelope_test\.dart''',
+  '''backend/tests/.*\.py''',
+]

@@ -1,0 +1,75 @@
+name: Backend CI
+
+on:
+  pull_request:
+    paths: ["backend/**", ".github/workflows/backend-ci.yml"]
+  push:
+    branches: [main, feat/family-os-frontend-mockup]
+    paths: ["backend/**", ".github/workflows/backend-ci.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: backend
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]" ruff pip-audit
+      - name: Lint (incl. bandit security rules)
+        run: ruff check app tests
+      - name: Tests
+        run: pytest -q
+      - name: Dependency vulnerabilities
+        run: pip-audit --skip-editable
+
+  # Prove the app refuses to boot with insecure production settings.
+  production-config-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Boot with defaults in production must fail
+        env:
+          TIJORI_ENVIRONMENT: production
+        run: |
+          if python -c "from app.core.config import Settings; Settings()"; then
+            echo "Insecure production defaults were accepted" && exit 1
+          fi
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t tijori-backend:${{ github.sha }} .
+      - name: Scan image (fail on HIGH/CRITICAL fixable CVEs)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: tijori-backend:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
