@@ -1,75 +1,26 @@
-# Tijori.ai — Family Operating System (Front-End Mockup)
+# Tijori — Family Vault (mobile app prototype)
 
-A clickable front-end mockup of **Tijori.ai**, a post-login *Family Operating System* that
-helps multi-generational families manage their assets, obligations, relationships, and
-continuity. Built from the v1.0 product & functional specification.
+An interactive, mobile-first prototype that helps a family organise its assets, documents and
+people in one place. Implemented from the Figma Make file
+"Interactive Mobile App Prototype". All data is static mock data — there is no backend.
 
-> This is a **UI mockup**: all data is static/mock, there is no backend, and no real
-> credentials or documents are stored. It exists to demonstrate the product's structure,
-> flows, and visual language.
+## Screens and flows
 
-## The four-layer concept
+- **Home / Categories** — 26 categories in 5 collapsible groups, search, recently opened
+- **Collection** — records per category with filters, a compact/full toggle and an add button
+- **Record detail** — summary, review banner, section chips and info cards
+- **Family** — family switcher sheet, relationship mind-map and generation tree
+- **Documents** — upload card and document list
+- **More** — support journeys and settings
+- **Sheets** — add a record (stepped form with validation), move a record to another family with preview and undo toast
 
-Every record, action, person, and trigger flows through four product layers:
+## Stack
 
-| Layer | Question | Role | Accent |
-|---|---|---|---|
-| **Kya Hai** | What does the family have? | Knowledge & Asset Graph | 🔵 blue |
-| **Karna Hai** | What can we do with it? | Possibility & Decision Engine | 🟣 violet |
-| **Kaun Karega** | Who can make it happen? | Execution & Trusted Network | 🟢 teal |
-| **Kab** | When should we act? | Trigger, Timeline & Continuity | 🟠 amber |
-
-## Screens included
-
-| Route | Screen | What it shows |
-|---|---|---|
-| `/` | **Command Centre** | Daily surface: readiness score, priority queue, open decisions, bills, soon-to-fire triggers |
-| `/kya-hai` | **Kya Hai** | 82-category knowledge graph across 8 domains, with expandable categories and a record drawer showing typed graph relations |
-| `/karna-hai` | **Karna Hai** | Possibility engine — pick an action (sell, rent, pledge, renew, claim, file, plan…) to see eligible assets, guided steps, and who can help |
-| `/kaun-karega` | **Kaun Karega** | Trusted network with least-privilege access levels and an auditable access ledger |
-| `/kab` | **Kab** | Timeline of date / condition / life-event / continuity triggers, plus a continuity-rehearsal callout |
-| `/universe` | **Family Universe** | Progressive-zoom graph: family → domain → category → record |
-| `/journeys` | **Life Journeys** | Catalogue of life journeys across 10 groups (20 of 100 shown) with step/role/category detail |
-| `/readiness` | **Readiness & Insights** | Explainable continuity score across 5 dimensions with drivers and insights |
-| `/build` | **Build Family World** | 4-step guided *Add & Connect* workflow (category → details → relationships → timing) |
-
-## Design principles reflected in the UI
-
-- **Progressive disclosure** — family overview → domain → category → record.
-- **Least-privilege sharing** — relationships never grant access; grants are explicit and shown in a ledger.
-- **Never store secrets** — the UI explicitly notes no raw passwords, OTPs, or keys are stored.
-- **Continuity over completeness** — readiness surfaces gaps (e.g. a stale will) rather than just coverage.
-
-## Tech stack
-
-- **React 19 + TypeScript** via **Vite**
-- **Tailwind CSS** (custom four-layer palette + "vault bronze" brand)
-- **React Router** for navigation
-- **lucide-react** icons (tree-shaken via an explicit registry)
-
-## Getting started
+React 19 + TypeScript + Vite, plain CSS (DM Sans / Playfair Display). No runtime dependencies beyond React.
 
 ```bash
 npm install
-npm run dev      # start the dev server
+npm run dev      # dev server
 npm run build    # type-check + production build
-npm run preview  # preview the production build
+npm run lint
 ```
-
-## Project structure
-
-```
-src/
-  components/
-    Layout.tsx     # app shell: sidebar nav + topbar with the four-layer legend
-    ui.tsx         # shared primitives (Icon, StatusPill, ScoreRing, Progress, Avatar…)
-    icons.ts       # explicit lucide icon registry
-  data/
-    types.ts       # domain types modeled on the spec's entities
-    mock.ts        # all mock data: domains, categories, records, people, actions, triggers, journeys, readiness
-  pages/           # one file per screen
-  App.tsx          # routes
-  main.tsx         # entry
-```
-
-All content is derived from the Tijori.ai product specification and is illustrative only.
