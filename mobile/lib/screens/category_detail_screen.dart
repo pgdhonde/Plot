@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/readiness_widgets.dart';
 import 'add_record_screen.dart';
 import 'record_detail_screen.dart';
 
@@ -15,6 +16,7 @@ class CategoryDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final records = state.recordsForCategory(category.id);
+    final readiness = state.readiness;
 
     return Scaffold(
       appBar: AppBar(title: Text(category.name)),
@@ -58,7 +60,8 @@ class CategoryDetailScreen extends StatelessWidget {
                     title: Text(r.title.isEmpty ? category.name : r.title),
                     subtitle: Text(
                         '${r.subtype.isEmpty ? category.types.first : r.subtype} · ${r.fields.length} fields'),
-                    trailing: const Icon(Icons.chevron_right),
+                    trailing:
+                        ReadinessBadge(score: readiness.forRecord(r).score),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(
                           builder: (_) => RecordDetailScreen(record: r)),

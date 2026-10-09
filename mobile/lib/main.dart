@@ -1,18 +1,27 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'core/api_client.dart';
 import 'core/crypto_service.dart';
+import 'core/reminder_service.dart';
 import 'core/secure_store.dart';
+import 'screens/alarm_screen.dart';
 import 'screens/home_shell.dart';
 import 'screens/login_screen.dart';
 import 'state/app_state.dart';
 import 'theme.dart';
 
-/// Base URL of the FastAPI backend. For Android emulator use 10.0.2.2.
+/// Base URL of the FastAPI backend.
+///
+/// Local development on a phone or emulator: run
+/// `adb reverse tcp:8000 tcp:8000` so the device's 127.0.0.1:8000 reaches the
+/// backend on this PC over USB. Override with
+/// `--dart-define=TIJORI_API=https://...` for other environments.
 const String kBaseUrl = String.fromEnvironment(
   'TIJORI_API',
-  defaultValue: 'http://10.0.2.2:8000',
+  defaultValue: 'http://127.0.0.1:8000',
 );
 
 void main() {
@@ -31,6 +40,7 @@ class TijoriApp extends StatelessWidget {
         store: SecureStore(),
       ),
       child: MaterialApp(
+        navigatorKey: _navigatorKey,
         title: 'Tijori.ai',
         debugShowCheckedModeBanner: false,
         theme: TijoriTheme.build(),
@@ -40,8 +50,52 @@ class TijoriApp extends StatelessWidget {
   }
 }
 
-class _Root extends StatelessWidget {
+final _navigatorKey = GlobalKey<NavigatorState>();
+
+class _Root extends StatefulWidget {
   const _Root();
+
+  @override
+  State<_Root> createState() => _RootState();
+}
+
+class _RootState extends State<_Root> {
+  StreamSubscription<AlarmPayload>? _alarmSub;
+
+  @override
+  void initState() {
+    super.initState();
+    final reminders = context.read<AppState>().reminders;
+    // An alarm that launched the app (e.g. full screen on a locked phone),
+    // and alarms tapped while it is running, open the alarm page — before
+    // sign-in if need be.
+    reminders.launchAlarm().then((alarm) {
+      if (alarm != null) _showAlarm(alarm);
+    });
+    _alarmSub = reminders.alarmOpened.listen(_showAlarm);
+  }
+
+  int? _showingAlarm;
+
+  Future<void> _showAlarm(AlarmPayload alarm) async {
+    // The same alarm can arrive twice (timer + tapping its banner).
+    if (_showingAlarm == alarm.notificationId) return;
+    _showingAlarm = alarm.notificationId;
+    await _navigatorKey.currentState?.push(MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (_) => AlarmScreen(
+        alarm: alarm,
+        reminders: context.read<AppState>().reminders,
+      ),
+    ));
+    _showingAlarm = null;
+  }
+
+  @override
+  void dispose() {
+    _alarmSub?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {

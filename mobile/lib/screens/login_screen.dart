@@ -1,8 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../core/api_client.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import 'verify_signup_screen.dart';
+
+/// Email + SMS code verification at signup is built but paused for now.
+/// Turn it on with `flutter run --dart-define=TIJORI_VERIFY_SIGNUP=true`
+/// once the 2Factor and Gmail keys are in backend/.env. While off, signup
+/// uses the development-only /auth/register shortcut.
+const bool kVerifySignup = bool.fromEnvironment('TIJORI_VERIFY_SIGNUP');
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -12,30 +21,79 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _name = TextEditingController();
   final _email = TextEditingController();
+  final _mobile = TextEditingController();
   final _password = TextEditingController();
   bool _register = true;
+  bool _starting = false;
+  String? _signupError;
 
   @override
   void dispose() {
+    _name.dispose();
     _email.dispose();
+    _mobile.dispose();
     _password.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
     final state = context.read<AppState>();
-    if (_register) {
-      await state.registerAndSetup(
-          email: _email.text.trim(), password: _password.text);
-    } else {
+    if (!_register) {
       await state.login(email: _email.text.trim(), password: _password.text);
+      return;
+    }
+    if (!kVerifySignup) {
+      await state.registerAndSetup(
+        displayName: _name.text.trim(),
+        email: _email.text.trim(),
+        password: _password.text,
+      );
+      return;
+    }
+
+    setState(() {
+      _starting = true;
+      _signupError = null;
+    });
+    try {
+      final session = await state.startSignup(
+        displayName: _name.text.trim(),
+        email: _email.text.trim(),
+        mobile: '+91${_mobile.text.trim()}',
+        password: _password.text,
+      );
+      if (!mounted) return;
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => VerifySignupScreen(session: session),
+      ));
+    } on ApiException catch (e) {
+      setState(() => _signupError = switch (e.statusCode) {
+            409 => e.message.contains('mobile')
+                ? 'This mobile number already has an account. Sign in instead.'
+                : 'This email already has an account. Sign in instead.',
+            429 => 'Too many attempts. Please wait a while and try again.',
+            502 => "We couldn't send your codes right now. Please try again.",
+            _ => e.message,
+          });
+    } catch (_) {
+      setState(() =>
+          _signupError = 'Could not reach Tijori. Check your connection.');
+    } finally {
+      if (mounted) setState(() => _starting = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
+    final busy = state.loading || _starting;
+    final verifying = _register && kVerifySignup;
+    final error = verifying ? _signupError : state.error;
+
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -43,65 +101,129 @@ class _LoginScreenState extends State<LoginScreen> {
             padding: const EdgeInsets.all(24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const SizedBox(height: 24),
-                  RichText(
-                    text: const TextSpan(
-                      style: TextStyle(
-                          fontSize: 32,
-                          fontWeight: FontWeight.w700,
-                          color: TijoriTheme.brand),
-                      children: [
-                        TextSpan(text: 'tijori'),
-                        TextSpan(
-                            text: '.ai',
-                            style: TextStyle(color: TijoriTheme.accent)),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: 24),
+                    RichText(
+                      text: const TextSpan(
+                        style: TextStyle(
+                            fontSize: 32,
+                            fontWeight: FontWeight.w700,
+                            color: TijoriTheme.brand),
+                        children: [
+                          TextSpan(text: 'tijori'),
+                          TextSpan(
+                              text: '.ai',
+                              style: TextStyle(color: TijoriTheme.accent)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Your family, better prepared.\nEncrypted on your device.',
+                      style: TextStyle(color: TijoriTheme.muted, height: 1.5),
+                    ),
+                    const SizedBox(height: 32),
+                    if (_register) ...[
+                      TextFormField(
+                        controller: _name,
+                        textCapitalization: TextCapitalization.words,
+                        decoration:
+                            const InputDecoration(labelText: 'Your name'),
+                        validator: (v) =>
+                            (v ?? '').trim().isEmpty ? 'Enter your name' : null,
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                    TextFormField(
+                      controller: _email,
+                      keyboardType: TextInputType.emailAddress,
+                      autofillHints: const [AutofillHints.email],
+                      decoration: const InputDecoration(labelText: 'Email'),
+                      validator: (v) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+                              .hasMatch((v ?? '').trim())
+                          ? null
+                          : 'Enter a valid email',
+                    ),
+                    if (verifying) ...[
+                      const SizedBox(height: 14),
+                      TextFormField(
+                        controller: _mobile,
+                        keyboardType: TextInputType.phone,
+                        autofillHints: const [
+                          AutofillHints.telephoneNumberNational
+                        ],
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(10),
+                        ],
+                        decoration: const InputDecoration(
+                          labelText: 'Mobile number',
+                          prefixText: '+91 ',
+                          helperText: 'We will send a code by SMS',
+                        ),
+                        validator: (v) =>
+                            RegExp(r'^[6-9]\d{9}$').hasMatch(v ?? '')
+                                ? null
+                                : 'Enter a 10-digit Indian mobile number',
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    TextFormField(
+                      controller: _password,
+                      obscureText: true,
+                      autofillHints: [
+                        _register
+                            ? AutofillHints.newPassword
+                            : AutofillHints.password,
                       ],
+                      decoration: InputDecoration(
+                        labelText: 'Password',
+                        helperText: _register ? 'At least 8 characters' : null,
+                      ),
+                      validator: (v) => _register && (v ?? '').length < 8
+                          ? 'Use at least 8 characters'
+                          : (v ?? '').isEmpty
+                              ? 'Enter your password'
+                              : null,
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Your family, better prepared.\nEncrypted on your device.',
-                    style: TextStyle(color: TijoriTheme.muted, height: 1.5),
-                  ),
-                  const SizedBox(height: 32),
-                  TextField(
-                    controller: _email,
-                    keyboardType: TextInputType.emailAddress,
-                    decoration: const InputDecoration(labelText: 'Email'),
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: _password,
-                    obscureText: true,
-                    decoration: const InputDecoration(labelText: 'Password'),
-                  ),
-                  const SizedBox(height: 20),
-                  if (state.error != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Text(state.error!,
-                          style: const TextStyle(color: Colors.red)),
+                    const SizedBox(height: 20),
+                    if (error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Text(error,
+                            style: const TextStyle(color: Colors.red)),
+                      ),
+                    FilledButton(
+                      onPressed: busy ? null : _submit,
+                      child: busy
+                          ? const SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white))
+                          : Text(!_register
+                              ? 'Sign in'
+                              : verifying
+                                  ? 'Send verification codes'
+                                  : 'Create account'),
                     ),
-                  FilledButton(
-                    onPressed: state.loading ? null : _submit,
-                    child: state.loading
-                        ? const SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2, color: Colors.white))
-                        : Text(_register ? 'Create account' : 'Sign in'),
-                  ),
-                  TextButton(
-                    onPressed: () => setState(() => _register = !_register),
-                    child: Text(_register
-                        ? 'I already have an account'
-                        : 'Create a new account'),
-                  ),
-                ],
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => setState(() {
+                                _register = !_register;
+                                _signupError = null;
+                              }),
+                      child: Text(_register
+                          ? 'I already have an account'
+                          : 'Create a new account'),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

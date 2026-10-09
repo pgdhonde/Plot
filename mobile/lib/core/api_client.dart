@@ -33,6 +33,18 @@ class ApiClient {
     return _decode(res);
   }
 
+  Future<dynamic> put(String path, [Map<String, dynamic>? body]) async {
+    final res = await _client.put(_uri(path),
+        headers: _headers, body: jsonEncode(body ?? {}));
+    return _decode(res);
+  }
+
+  Future<dynamic> patch(String path, [Map<String, dynamic>? body]) async {
+    final res = await _client.patch(_uri(path),
+        headers: _headers, body: jsonEncode(body ?? {}));
+    return _decode(res);
+  }
+
   Future<dynamic> delete(String path) async {
     final res = await _client.delete(_uri(path), headers: _headers);
     return _decode(res);

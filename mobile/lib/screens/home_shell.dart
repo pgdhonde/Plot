@@ -1,9 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../state/app_state.dart';
+import 'activity_screen.dart';
 import 'categories_screen.dart';
 import 'dashboard_screen.dart';
+import 'delete_account_screen.dart';
+import 'guided_help_screen.dart';
+import 'inbox_screen.dart';
+import 'notification_settings_screen.dart';
+import 'people_screen.dart';
 
 /// Bottom-nav shell matching the prototype: Home, Kya Hai (categories),
 /// Guided help, Activity.
@@ -16,15 +24,45 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
+  final _subs = <StreamSubscription<Object>>[];
+
+  @override
+  void initState() {
+    super.initState();
+    final state = context.read<AppState>();
+    // Push arrived while the app is open: show it like a normal notification.
+    _subs.add(state.push.foreground.listen(
+      (n) => state.reminders.showEvent(n.$1, n.$2),
+    ));
+    // Push tapped: shares and deliveries both land in the Inbox.
+    _subs.add(state.push.opened.listen((kind) {
+      if (!mounted) return;
+      if (kind == 'shared' || kind == 'delivery') {
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const InboxScreen()),
+        );
+      } else if (kind == 'summary') {
+        setState(() => _index = 3);
+      }
+    }));
+  }
+
+  @override
+  void dispose() {
+    for (final s in _subs) {
+      s.cancel();
+    }
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final pages = [
-      const DashboardScreen(),
+      DashboardScreen(onOpenActivity: () => setState(() => _index = 3)),
       const CategoriesScreen(),
-      const _Placeholder(title: 'Guided help', subtitle: 'Monetisation & emergency flows'),
-      const _Placeholder(title: 'Activity', subtitle: 'Tasks, alerts, risks & notifications'),
+      const GuidedHelpScreen(),
+      const ActivityScreen(),
     ];
 
     return Scaffold(
@@ -44,19 +82,73 @@ class _HomeShellState extends State<HomeShell> {
               Flexible(
                 child: Text('· ${state.activeFamily!.name} family',
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                    style:
+                        const TextStyle(fontSize: 12, color: Colors.black54)),
               ),
           ],
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.logout),
-            tooltip: 'Sign out',
-            onPressed: () => context.read<AppState>().logout(),
+            icon: const Icon(Icons.group_outlined),
+            tooltip: 'People',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const PeopleScreen()),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.notifications_outlined),
+            tooltip: 'Reminders',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                  builder: (_) => const NotificationSettingsScreen()),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.inbox_outlined),
+            tooltip: 'Inbox',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const InboxScreen()),
+            ),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Account',
+            icon: const Icon(Icons.account_circle_outlined),
+            onSelected: (choice) {
+              if (choice == 'signout') {
+                context.read<AppState>().logout();
+              } else if (choice == 'delete') {
+                Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => const DeleteAccountScreen(),
+                ));
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'signout',
+                child: ListTile(
+                  leading: Icon(Icons.logout),
+                  title: Text('Sign out'),
+                ),
+              ),
+              PopupMenuItem(
+                value: 'delete',
+                child: ListTile(
+                  leading: Icon(Icons.delete_forever_outlined,
+                      color: Color(0xFFC5221F)),
+                  title: Text('Delete account',
+                      style: TextStyle(color: Color(0xFFC5221F))),
+                ),
+              ),
+            ],
           ),
         ],
       ),
-      body: pages[_index],
+      body: Column(
+        children: [
+          if (state.cryptoRecoveryRequired) const _KeysMissingBanner(),
+          Expanded(child: pages[_index]),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
@@ -74,28 +166,30 @@ class _HomeShellState extends State<HomeShell> {
   }
 }
 
-class _Placeholder extends StatelessWidget {
-  const _Placeholder({required this.title, required this.subtitle});
-  final String title;
-  final String subtitle;
+/// Shown when this device doesn't hold the signed-in account's encryption
+/// keys (e.g. the account was created on another device).
+class _KeysMissingBanner extends StatelessWidget {
+  const _KeysMissingBanner();
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(title,
-                style: const TextStyle(
-                    fontSize: 20, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 8),
-            Text(subtitle,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.black54)),
-          ],
-        ),
+    return Container(
+      width: double.infinity,
+      color: const Color(0xFFFFF4E5),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: const Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.key_off_outlined, color: Color(0xFFB26A00)),
+          SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              "This device can't open your encrypted details. They can be "
+              'read on the device where you created your account. Setting '
+              'up another device is not available yet.',
+            ),
+          ),
+        ],
       ),
     );
   }

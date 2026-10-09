@@ -27,7 +27,7 @@ class TijoriTheme {
         elevation: 0,
         centerTitle: false,
       ),
-      cardTheme: CardTheme(
+     cardTheme: CardThemeData(
         color: Colors.white,
         elevation: 0,
         shape: RoundedRectangleBorder(
@@ -38,7 +38,10 @@ class TijoriTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: accent,
-          minimumSize: const Size.fromHeight(50),
+          // Height only. A width of infinity (Size.fromHeight) crashes any
+          // FilledButton placed in a Row; full-width buttons come from
+          // stretched Columns instead.
+          minimumSize: const Size(64, 50),
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),

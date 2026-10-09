@@ -3,10 +3,17 @@ import 'package:provider/provider.dart';
 
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/activity_widgets.dart';
+import '../widgets/readiness_widgets.dart';
+import 'category_detail_screen.dart';
+import 'people_screen.dart';
 import 'record_detail_screen.dart';
 
 class DashboardScreen extends StatelessWidget {
-  const DashboardScreen({super.key});
+  const DashboardScreen({super.key, this.onOpenActivity});
+
+  /// Switches to the Activity tab.
+  final VoidCallback? onOpenActivity;
 
   @override
   Widget build(BuildContext context) {
@@ -17,9 +24,10 @@ class DashboardScreen extends StatelessWidget {
     }
 
     final records = state.records;
-    final filled = records.where((r) => r.fields.length >= 3).length;
-    final score =
-        records.isEmpty ? 0 : ((filled / records.length) * 100).round();
+    final readiness = state.readiness;
+    final scores = {for (final r in readiness.all) r.record.id: r.score};
+    final ready = scores.values.where((s) => s >= 80).length;
+    final score = readiness.overallScore;
 
     return RefreshIndicator(
       onRefresh: () => state.loadFamilies(),
@@ -33,8 +41,34 @@ class DashboardScreen extends StatelessWidget {
                   fontWeight: FontWeight.w700,
                   color: TijoriTheme.brand)),
           const SizedBox(height: 20),
-          _ReadinessCard(score: score, filled: filled, total: records.length),
-          const SizedBox(height: 24),
+          _ReadinessCard(score: score, ready: ready, total: records.length),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () => showReadinessExplainer(context),
+              child: const Text('How is this calculated?'),
+            ),
+          ),
+          if (records.isNotEmpty && onOpenActivity != null) ...[
+            ActivitySummaryCard(onOpen: onOpenActivity!),
+            const SizedBox(height: 24),
+          ],
+          if (records.isNotEmpty) ...[
+            const Text('Readiness by category',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 10),
+            CategoryReadinessList(
+              onOpen: (categoryId) {
+                final category = state.categories
+                    .where((c) => c.id == categoryId)
+                    .firstOrNull;
+                if (category == null) return;
+                Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => CategoryDetailScreen(category: category)));
+              },
+            ),
+            const SizedBox(height: 24),
+          ],
           Row(
             children: [
               const Text('Your records',
@@ -69,9 +103,13 @@ class DashboardScreen extends StatelessWidget {
                         backgroundColor: Color(0xFFEFF4FC),
                         child: Icon(Icons.description_outlined,
                             color: TijoriTheme.accent)),
-                    title: Text(r.title.isEmpty ? r.category : r.title),
-                    subtitle: Text('${r.category} · ${r.subtype}'),
-                    trailing: const Icon(Icons.chevron_right),
+                    title: Text(r.title.isEmpty
+                        ? state.categoryName(r.category)
+                        : r.title),
+                    subtitle: Text(r.subtype.isEmpty
+                        ? state.categoryName(r.category)
+                        : '${state.categoryName(r.category)} · ${r.subtype}'),
+                    trailing: ReadinessBadge(score: scores[r.id] ?? 0),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(
                           builder: (_) => RecordDetailScreen(record: r)),
@@ -86,9 +124,9 @@ class DashboardScreen extends StatelessWidget {
 
 class _ReadinessCard extends StatelessWidget {
   const _ReadinessCard(
-      {required this.score, required this.filled, required this.total});
+      {required this.score, required this.ready, required this.total});
   final int score;
-  final int filled;
+  final int ready;
   final int total;
 
   @override
@@ -117,7 +155,7 @@ class _ReadinessCard extends StatelessWidget {
                         color: Colors.white,
                         fontSize: 44,
                         fontWeight: FontWeight.w600)),
-                Text('$filled of $total records have basic details.',
+                Text('$ready of $total records are well prepared (80%+).',
                     style: const TextStyle(color: Color(0xFFDCE7FB))),
               ],
             ),
@@ -165,6 +203,20 @@ class _CreateFamilyPromptState extends State<_CreateFamilyPrompt> {
     super.dispose();
   }
 
+  /// Create the family, then go straight to adding family members and
+  /// trusted contacts (skippable).
+  Future<void> _create() async {
+    // This prompt disappears once the family exists; keep the navigator.
+    final navigator = Navigator.of(context);
+    final state = context.read<AppState>();
+    await state.createFamily(_name.text.trim());
+    if (state.families.isEmpty) return;
+    await state.loadContacts();
+    navigator.push(MaterialPageRoute(
+      builder: (_) => const PeopleScreen(onboarding: true),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
@@ -186,9 +238,7 @@ class _CreateFamilyPromptState extends State<_CreateFamilyPrompt> {
                 decoration: const InputDecoration(labelText: 'Family name')),
             const SizedBox(height: 16),
             FilledButton(
-              onPressed: state.loading
-                  ? null
-                  : () => context.read<AppState>().createFamily(_name.text.trim()),
+              onPressed: state.loading ? null : _create,
               child: const Text('Create family'),
             ),
           ],

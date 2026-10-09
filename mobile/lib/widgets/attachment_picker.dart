@@ -1,0 +1,171 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../models/attachment_models.dart';
+
+/// A file the user picked, read into memory.
+///
+/// [path] is set when the file exists on disk (needed for text recognition).
+/// Call [discard] once it has been encrypted and uploaded: it deletes the
+/// plaintext copies the pickers (or this app) left in the cache.
+class PickedAttachment {
+  PickedAttachment({
+    required this.bytes,
+    required this.name,
+    required this.mimeType,
+    required this.path,
+    required this.ownsPath,
+    required this.viaFilePicker,
+  });
+
+  final Uint8List bytes;
+  final String name;
+  final String mimeType;
+  final String? path;
+
+  /// True when [path] is a cache copy made for us (camera, gallery or an OCR
+  /// copy), never the user's original file — only then is it deleted.
+  final bool ownsPath;
+  final bool viaFilePicker;
+
+  bool get isImage => mimeType.startsWith('image/');
+
+  Future<void> discard() async {
+    try {
+      if (viaFilePicker && _isMobile) {
+        await FilePicker.clearTemporaryFiles();
+      }
+      if (ownsPath && path != null) {
+        final file = File(path!);
+        if (await file.exists()) await file.delete();
+      }
+    } catch (_) {
+      // Best effort: the OS also clears the cache directory.
+    }
+  }
+}
+
+bool get _isMobile => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+
+/// Asks where to take the file from and returns it, or null if cancelled.
+/// Shows a message and returns null for unsupported or oversized files.
+Future<PickedAttachment?> pickAttachment(
+  BuildContext context, {
+  String title = 'Add a file',
+  bool imagesOnly = false,
+}) async {
+  final source = await showModalBottomSheet<String>(
+    context: context,
+    showDragHandle: true,
+    builder: (ctx) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(title, style: Theme.of(ctx).textTheme.titleMedium),
+          ),
+          if (_isMobile)
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Take a photo'),
+              onTap: () => Navigator.pop(ctx, 'camera'),
+            ),
+          if (_isMobile)
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Choose from photos'),
+              onTap: () => Navigator.pop(ctx, 'gallery'),
+            ),
+          ListTile(
+            leading: const Icon(Icons.folder_open_outlined),
+            title: Text(
+                imagesOnly ? 'Choose an image file' : 'Choose an image or PDF'),
+            onTap: () => Navigator.pop(ctx, 'file'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (source == null || !context.mounted) return null;
+
+  void tell(String message) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  PickedAttachment? picked;
+  if (source == 'file') {
+    final file = await FilePicker.pickFile(
+      type: FileType.custom,
+      allowedExtensions: imagesOnly
+          ? const ['jpg', 'jpeg', 'png', 'webp', 'heic']
+          : const ['jpg', 'jpeg', 'png', 'webp', 'heic', 'pdf'],
+    );
+    if (file == null) return null;
+    final mime = attachmentMimeType(file.name);
+    if (mime == null) {
+      tell('Only images and PDFs can be attached');
+      return null;
+    }
+    if ((await file.length() ?? 0) > attachmentMaxBytes) {
+      tell('Files must be 10 MB or smaller');
+      return null;
+    }
+    final bytes = await file.readAsBytes();
+
+    // Android often hands back a content:// link with no file path, but text
+    // recognition needs a file. Make a private cache copy (deleted on discard).
+    var path = file.path;
+    var ownsPath = false;
+    if (path == null && mime.startsWith('image/') && _isMobile) {
+      final copy = File(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}'
+        'tijori_scan_${DateTime.now().microsecondsSinceEpoch}.${file.extension ?? 'jpg'}',
+      );
+      await copy.writeAsBytes(bytes, flush: true);
+      path = copy.path;
+      ownsPath = true;
+    }
+    picked = PickedAttachment(
+      bytes: bytes,
+      name: file.name,
+      mimeType: mime,
+      path: path,
+      ownsPath: ownsPath,
+      viaFilePicker: true,
+    );
+  } else {
+    // Downscaled: plenty for reading a bill, and keeps uploads small.
+    final image = await ImagePicker().pickImage(
+      source: source == 'camera' ? ImageSource.camera : ImageSource.gallery,
+      maxWidth: 2400,
+      maxHeight: 2400,
+      imageQuality: 85,
+    );
+    if (image == null) return null;
+    final name = image.name;
+    picked = PickedAttachment(
+      bytes: await image.readAsBytes(),
+      name: name,
+      mimeType: attachmentMimeType(name) ?? 'image/jpeg',
+      path: image.path,
+      // image_picker always writes its own cache copy on mobile.
+      ownsPath: true,
+      viaFilePicker: false,
+    );
+  }
+
+  if (picked.bytes.length > attachmentMaxBytes) {
+    await picked.discard();
+    tell('Files must be 10 MB or smaller');
+    return null;
+  }
+  return picked;
+}
