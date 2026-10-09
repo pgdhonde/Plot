@@ -31,7 +31,7 @@ def aes_like_encrypt(dek: bytes, plaintext: bytes) -> tuple[bytes, bytes]:
     """
     nonce = os.urandom(12)
     keystream = _kdf(dek, nonce, len(plaintext))
-    ct = bytes(a ^ b for a, b in zip(plaintext, keystream))
+    ct = bytes(a ^ b for a, b in zip(plaintext, keystream, strict=True))
     tag = hmac.new(dek, nonce + ct, hashlib.sha256).digest()[:16]
     return nonce, ct + tag
 
@@ -42,7 +42,7 @@ def aes_like_decrypt(dek: bytes, nonce: bytes, blob: bytes) -> bytes:
     if not hmac.compare_digest(expected, tag):
         raise ValueError("authentication tag mismatch")
     keystream = _kdf(dek, nonce, len(ct))
-    return bytes(a ^ b for a, b in zip(ct, keystream))
+    return bytes(a ^ b for a, b in zip(ct, keystream, strict=True))
 
 
 def wrap_dek(recipient_public_key: bytes, dek: bytes) -> bytes:

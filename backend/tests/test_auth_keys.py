@@ -1,7 +1,7 @@
 """Auth, MFA lockout, token rotation, and zero-knowledge key storage."""
 from __future__ import annotations
 
-from tests.conftest import DeviceCrypto, make_user
+from tests.conftest import DeviceCrypto
 
 
 def test_register_and_login(client):

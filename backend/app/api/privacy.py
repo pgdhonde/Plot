@@ -13,7 +13,6 @@ from app.models import (
     ConsentLedger,
     ObjectCrypto,
     Record,
-    RecordField,
     User,
     UserKey,
     WrappedDEK,

@@ -1,10 +1,23 @@
 """Tijori.ai FastAPI application entrypoint."""
 from __future__ import annotations
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth, categories, emergency, families, flows, privacy, records, sharing
+from app.api import (
+    activities,
+    attachments,
+    auth,
+    categories,
+    crypto,
+    emergency,
+    families,
+    deliveries,
+    flows,
+    privacy,
+    records,
+    sharing,
+)
 from app.core.config import get_settings
 from app.core.db import init_db
 
@@ -14,29 +27,131 @@ settings = get_settings()
 def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.app_name,
-        version="0.1.0",
-        description="Zero-knowledge Family Information, Continuity & Support Platform API.",
+        version="0.2.0",
+        description=(
+            "Zero-knowledge Family Information, "
+            "Continuity & Support Platform API."
+        ),
+        # Interactive docs expose the full attack surface; keep them to dev.
+        docs_url="/docs" if settings.environment == "development" else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if settings.environment == "development" else None,
     )
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        # API responses carry ciphertext and metadata; never cache them.
+        response.headers.setdefault("Cache-Control", "no-store")
+        if settings.environment != "development":
+            response.headers.setdefault(
+                "Strict-Transport-Security", "max-age=63072000; includeSubDomains"
+            )
+        return response
+
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],  # tighten in prod; Flutter client calls via gateway
+        allow_origins=settings.cors_origin_list,
         allow_methods=["*"],
         allow_headers=["*"],
     )
 
     prefix = settings.api_v1_prefix
-    app.include_router(auth.router, prefix=prefix, tags=["auth"])
-    app.include_router(families.router, prefix=prefix, tags=["families"])
-    app.include_router(categories.router, prefix=prefix, tags=["categories"])
-    app.include_router(records.router, prefix=prefix, tags=["records"])
-    app.include_router(sharing.router, prefix=prefix, tags=["sharing"])
-    app.include_router(emergency.router, prefix=prefix, tags=["emergency"])
-    app.include_router(flows.router, prefix=prefix, tags=["flows"])
-    app.include_router(privacy.router, prefix=prefix, tags=["privacy"])
+
+    # Authentication
+    app.include_router(
+        auth.router,
+        prefix=prefix,
+        tags=["auth"],
+    )
+
+    # Zero-knowledge crypto V2
+    app.include_router(
+        crypto.router,
+        prefix=prefix,
+        tags=["crypto"],
+    )
+
+    # Families
+    app.include_router(
+        families.router,
+        prefix=prefix,
+        tags=["families"],
+    )
+
+    # Categories
+    app.include_router(
+        categories.router,
+        prefix=prefix,
+        tags=["categories"],
+    )
+
+    # Records
+    app.include_router(
+        records.router,
+        prefix=prefix,
+        tags=["records"],
+    )
+
+    # Sharing
+    app.include_router(
+        sharing.router,
+        prefix=prefix,
+        tags=["sharing"],
+    )
+
+    # Emergency access
+    app.include_router(
+        emergency.router,
+        prefix=prefix,
+        tags=["emergency"],
+    )
+
+    # Workflows / continuity flows
+    app.include_router(
+        flows.router,
+        prefix=prefix,
+        tags=["flows"],
+    )
+
+    # Privacy / consent
+    app.include_router(
+        privacy.router,
+        prefix=prefix,
+        tags=["privacy"],
+    )
+
+    # Tasks, reminders, alerts and risks
+    app.include_router(
+        activities.router,
+        prefix=prefix,
+        tags=["activities"],
+    )
+
+    # Encrypted attachments + field updates
+    app.include_router(
+        attachments.router,
+        prefix=prefix,
+        tags=["attachments"],
+    )
+
+    # Vendor deliveries + user inbox
+    app.include_router(
+        deliveries.router,
+        prefix=prefix,
+        tags=["deliveries"],
+    )
 
     @app.get("/health", tags=["ops"])
     def health() -> dict:
-        return {"status": "ok", "zero_knowledge": settings.zero_knowledge}
+        return {
+            "status": "ok",
+            "zero_knowledge": settings.zero_knowledge,
+            "crypto_version": 2,
+        }
 
     @app.on_event("startup")
     def _startup() -> None:

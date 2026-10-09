@@ -26,6 +26,21 @@ Continuity & Support Platform API, following `.kiro/specs/tijori-platform/`.
 > production AES-256-GCM + ECC P-256 scheme used by the Flutter client, so the
 > server code and schemas are exercised faithfully.
 
+- **Encrypted attachments** — bills, deeds and photos are encrypted on the
+  device (file name and content separately) and limited to images/PDFs up to
+  10 MB. Bill text is read on the phone (ML Kit), never on the server.
+- **Vendor document delivery** — builders, banks, insurers send encrypted
+  documents to a customer's opt-in Tijori ID; the customer accepts them from
+  an inbox. See [PARTNER_API.md](PARTNER_API.md).
+
+## Production configuration
+
+Set `TIJORI_ENVIRONMENT=production`. The app then **refuses to start** unless
+`TIJORI_JWT_SECRET` (32+ chars), `TIJORI_CORS_ORIGINS` (explicit origins) and
+a PostgreSQL `TIJORI_DATABASE_URL` (`postgresql+psycopg://…`) are set. API docs
+are disabled and HSTS is sent. Build with `docker build -t tijori-backend .`
+(non-root image).
+
 ## Run
 
 ```bash
@@ -39,7 +54,7 @@ uv pip install -e ".[dev]"
 ## Test
 
 ```bash
-.venv/bin/pytest            # 22 tests
+.venv/bin/pytest
 ```
 
 ## Layout

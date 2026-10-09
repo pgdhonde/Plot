@@ -3,22 +3,28 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEV_JWT_SECRET = "dev-only-change-me-in-production"  # noqa: S105 - rejected outside dev
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="TIJORI_", env_file=".env", extra="ignore")
 
     app_name: str = "Tijori.ai Backend"
+    # "development" | "staging" | "production". Non-development environments
+    # refuse to start with insecure defaults.
+    environment: str = "development"
     api_v1_prefix: str = "/api/v1"
 
     # SQLite by default so the app runs anywhere; swap for Postgres in prod.
     database_url: str = "sqlite:///./tijori.db"
 
     # JWT / auth
-    jwt_secret: str = "dev-only-change-me-in-production"
+    jwt_secret: str = _DEV_JWT_SECRET
     jwt_algorithm: str = "HS256"
-    access_token_minutes: int = 15
+    access_token_minutes: int = 120
     refresh_token_days: int = 30
 
     # Security policy
@@ -28,6 +34,68 @@ class Settings(BaseSettings):
     # Zero-knowledge policy: server must never persist these in plaintext.
     # This flag is asserted by tests, not a runtime toggle for behaviour.
     zero_knowledge: bool = True
+
+    # Comma-separated list of allowed browser origins. "*" is only accepted in
+    # development.
+    cors_origins: str = "*"
+
+    # Partner (vendor) delivery API
+    partner_rate_limit_per_minute: int = 60
+    partner_max_fields: int = 40
+    partner_max_payload_bytes: int = 256 * 1024
+    delivery_ttl_days: int = 30
+
+    # Attachments (plaintext size limit; ciphertext is 16 bytes larger)
+    attachment_max_bytes: int = 10 * 1024 * 1024
+
+    # Signup verification codes
+    # SMS via 2Factor.in. The key is a secret: set TIJORI_TWOFACTOR_API_KEY in
+    # the server environment, never in the app.
+    twofactor_api_key: str = ""
+    # Name of your DLT-approved OTP template in the 2Factor dashboard (leave
+    # empty to use the account default).
+    twofactor_template: str = ""
+    twofactor_base_url: str = "https://2factor.in/API/V1"
+    # Email via SMTP. For Gmail: smtp.gmail.com:587, your Gmail address and a
+    # Google "App password" (requires 2-Step Verification on that account).
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    # Push notifications via Firebase Cloud Messaging (HTTP v1). Path to the
+    # Firebase service-account JSON (Project settings -> Service accounts ->
+    # Generate new private key). Keep that file out of git. Empty = push off.
+    fcm_credentials_file: str = ""
+
+    # Abuse limits for sending codes (SMS costs money: prevents SMS pumping).
+    otp_resend_cooldown_seconds: int = 30
+    otp_sends_per_hour_per_contact: int = 5
+    signup_starts_per_hour_per_ip: int = 10
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @model_validator(mode="after")
+    def _refuse_insecure_defaults(self) -> Settings:
+        if self.environment != "development":
+            if self.jwt_secret == _DEV_JWT_SECRET or len(self.jwt_secret) < 32:
+                raise ValueError("TIJORI_JWT_SECRET must be set to a 32+ char secret")
+            if "*" in self.cors_origin_list:
+                raise ValueError("TIJORI_CORS_ORIGINS must list explicit origins")
+            if self.database_url.startswith("sqlite"):
+                raise ValueError("TIJORI_DATABASE_URL must point to PostgreSQL")
+            if not self.twofactor_api_key:
+                raise ValueError("TIJORI_TWOFACTOR_API_KEY is required to send SMS codes")
+            if not (self.smtp_username and self.smtp_password):
+                raise ValueError(
+                    "TIJORI_SMTP_USERNAME and TIJORI_SMTP_PASSWORD are required "
+                    "to send email codes"
+                )
+            if not self.twofactor_base_url.startswith("https://"):
+                raise ValueError("TIJORI_TWOFACTOR_BASE_URL must use https")
+        return self
 
 
 @lru_cache

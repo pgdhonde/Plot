@@ -1,10 +1,14 @@
-"""Authentication, MFA and device-key registration (R1, R3, R5)."""
+"""Authentication, signup verification, MFA and device-key registration."""
+
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
+import secrets
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -18,161 +22,1368 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
-from app.models import User, UserKey
+from app.models import (
+    NotificationPreference,
+    PushToken,
+    SignupVerification,
+    User,
+    UserKey,
+)
 from app.schemas import (
     KeyRegisterIn,
     LoginIn,
     PublicKeyOut,
     RefreshIn,
     RegisterIn,
+    SignupCompleteIn,
+    SignupStartIn,
+    NotificationPrefsIO,
+    PushTokenIn,
+    DeleteAccountIn,
+    SignupResendIn,
+    SignupResendOut,
+    SignupStartOut,
+    SignupVerifyOtpIn,
+    SignupVerifyOut,
     TokenOut,
 )
+from app.services.account_deletion import delete_account
 from app.services.audit import record_event
+from app.services.reminders import send_test_summary
+from app.core.ratelimit import limiter
+from app.services.notifications import DeliveryError, send_email_otp, send_sms_otp
+
 
 router = APIRouter()
 settings = get_settings()
 
 
-@router.post("/auth/register", response_model=TokenOut, status_code=201)
-def register(body: RegisterIn, db: Session = Depends(get_db)) -> TokenOut:
-    if db.scalars(select(User).where(User.email == body.email)).first():
-        raise HTTPException(status_code=409, detail="email already registered")
-    user = User(
-        email=body.email,
-        password_hash=hash_password(body.password),
-        display_name=body.display_name,
+# =============================================================================
+# Signup / OTP configuration
+# =============================================================================
+
+OTP_EXPIRY_MINUTES = 5
+OTP_MAX_ATTEMPTS = 5
+
+
+# =============================================================================
+# Helpers
+# =============================================================================
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _normalize_email(email: str) -> str:
+    return email.strip().lower()
+
+
+def _normalize_mobile(mobile: str) -> str:
+    """
+    Basic mobile normalization.
+
+    For India:
+    9860611156 -> +919860611156
+    919860611156 -> +919860611156
+    +919860611156 -> +919860611156
+
+    Later we can replace this with phonenumbers library for
+    international validation.
+    """
+
+    value = mobile.strip()
+
+    value = (
+        value.replace(" ", "")
+        .replace("-", "")
+        .replace("(", "")
+        .replace(")", "")
     )
+
+    if value.startswith("+"):
+        digits = value[1:]
+    else:
+        digits = value
+
+    if not digits.isdigit():
+        raise HTTPException(
+            status_code=422,
+            detail="invalid mobile number",
+        )
+
+    # India-focused normalization for current product.
+    if len(digits) == 10:
+        digits = f"91{digits}"
+
+    if len(digits) < 10 or len(digits) > 15:
+        raise HTTPException(
+            status_code=422,
+            detail="invalid mobile number",
+        )
+
+    return f"+{digits}"
+
+
+def _generate_otp() -> str:
+    """
+    Cryptographically secure six-digit OTP.
+    """
+
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def _otp_hash(
+    signup_id: str,
+    channel: str,
+    otp: str,
+) -> str:
+    """
+    HMAC the OTP using the server secret.
+
+    OTP itself is never stored in the database.
+    """
+
+    message = (
+        f"{signup_id}:{channel}:{otp}"
+    ).encode("utf-8")
+
+    return hmac.new(
+        settings.jwt_secret.encode("utf-8"),
+        message,
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _verify_otp_hash(
+    signup_id: str,
+    channel: str,
+    otp: str,
+    stored_hash: str | None,
+) -> bool:
+    if not stored_hash:
+        return False
+
+    candidate = _otp_hash(
+        signup_id,
+        channel,
+        otp,
+    )
+
+    return hmac.compare_digest(
+        candidate,
+        stored_hash,
+    )
+
+
+def _aware_datetime(
+    value: datetime | None,
+) -> datetime | None:
+    """
+    SQLite may return naive datetimes even though timezone=True
+    was requested.
+    """
+
+    if value is None:
+        return None
+
+    if value.tzinfo is None:
+        return value.replace(
+            tzinfo=timezone.utc
+        )
+
+    return value
+
+
+def _send_email_otp(
+    email: str,
+    otp: str,
+) -> None:
+    send_email_otp(email, otp)
+
+
+def _send_mobile_otp(
+    mobile: str,
+    otp: str,
+) -> None:
+    send_sms_otp(mobile, otp)
+
+
+def _require_indian_mobile(mobile: str) -> None:
+    """SMS goes through 2Factor.in (India only). Indian mobiles are +91
+    followed by ten digits starting 6-9; refusing anything else also stops
+    international SMS-pumping fraud."""
+    digits = mobile[3:]
+    if not (mobile.startswith("+91") and len(digits) == 10 and digits[0] in "6789"):
+        raise HTTPException(
+            status_code=422,
+            detail="enter a 10-digit Indian mobile number",
+        )
+
+
+def _start_resend_cooldown(signup_id: str, channel: str) -> None:
+    """Allow one send per channel per cooldown window."""
+    limiter.hit(
+        f"otp-resend:{signup_id}:{channel}",
+        1,
+        window_seconds=settings.otp_resend_cooldown_seconds,
+    )
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _limit_sends(email: str, mobile: str) -> None:
+    """Cap codes per email and per mobile so nobody can spam a person (or
+    run up SMS charges) by restarting signup."""
+    per_hour = settings.otp_sends_per_hour_per_contact
+    limiter.hit(f"otp-email:{email}", per_hour, window_seconds=3600)
+    limiter.hit(f"otp-mobile:{mobile}", per_hour, window_seconds=3600)
+
+
+
+def _get_signup(
+    db: Session,
+    signup_id: str,
+) -> SignupVerification:
+    signup = db.get(
+        SignupVerification,
+        signup_id,
+    )
+
+    if signup is None:
+        raise HTTPException(
+            status_code=404,
+            detail="signup verification not found",
+        )
+
+    return signup
+
+
+# =============================================================================
+# New verified signup flow
+# =============================================================================
+
+@router.post(
+    "/auth/signup/start",
+    response_model=SignupStartOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def signup_start(
+    body: SignupStartIn,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> SignupStartOut:
+    """
+    Begin signup.
+
+    No real User is created yet.
+
+    Instead:
+    - email/mobile are validated
+    - password is hashed
+    - separate OTPs are generated
+    - OTP hashes are stored
+    - OTPs are sent to email/mobile
+    """
+
+    email = _normalize_email(
+        str(body.email)
+    )
+
+    mobile = _normalize_mobile(
+        body.mobile
+    )
+
+    # -------------------------------------------------------------------------
+    # Prevent duplicate real accounts
+    # -------------------------------------------------------------------------
+
+    _require_indian_mobile(mobile)
+    limiter.hit(
+        f"signup-ip:{_client_ip(request)}",
+        settings.signup_starts_per_hour_per_ip,
+        window_seconds=3600,
+    )
+
+    existing_email = db.scalars(
+        select(User).where(
+            User.email == email
+        )
+    ).first()
+
+    if existing_email is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="email already registered",
+        )
+
+    existing_mobile = db.scalars(
+        select(User).where(
+            User.mobile == mobile
+        )
+    ).first()
+
+    if existing_mobile is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="mobile already registered",
+        )
+
+    # -------------------------------------------------------------------------
+    # Remove previous unfinished signup for same email/mobile
+    # -------------------------------------------------------------------------
+
+    old_signups = db.scalars(
+        select(SignupVerification).where(
+            (
+                SignupVerification.email
+                == email
+            )
+            |
+            (
+                SignupVerification.mobile
+                == mobile
+            )
+        )
+    ).all()
+
+    for old in old_signups:
+        db.delete(old)
+
+    db.flush()
+
+    # -------------------------------------------------------------------------
+    # Create pending signup
+    # -------------------------------------------------------------------------
+
+    signup = SignupVerification(
+        email=email,
+        mobile=mobile,
+        display_name=body.display_name.strip(),
+        password_hash=hash_password(
+            body.password
+        ),
+        email_verified=False,
+        mobile_verified=False,
+        email_attempts=0,
+        mobile_attempts=0,
+    )
+
+    db.add(signup)
+    db.flush()
+
+    # signup.id now exists.
+    _limit_sends(email, mobile)
+
+    email_otp = _generate_otp()
+    mobile_otp = _generate_otp()
+
+    expires_at = (
+        _now()
+        + timedelta(
+            minutes=OTP_EXPIRY_MINUTES
+        )
+    )
+
+    signup.email_otp_hash = (
+        _otp_hash(
+            signup.id,
+            "email",
+            email_otp,
+        )
+    )
+
+    signup.mobile_otp_hash = (
+        _otp_hash(
+            signup.id,
+            "mobile",
+            mobile_otp,
+        )
+    )
+
+    signup.email_otp_expires_at = (
+        expires_at
+    )
+
+    signup.mobile_otp_expires_at = (
+        expires_at
+    )
+
+    db.commit()
+    db.refresh(signup)
+
+    # -------------------------------------------------------------------------
+    # Deliver OTPs
+    # -------------------------------------------------------------------------
+
+    record_event(db, None, "auth.signup.started", {"signup_id": signup.id})
+
+    # The pending signup is kept even if delivery fails, so the user can
+    # use "Resend code" instead of starting over.
+    try:
+        _send_email_otp(email, email_otp)
+        _send_mobile_otp(mobile, mobile_otp)
+        for channel in ("email", "mobile"):
+            _start_resend_cooldown(signup.id, channel)
+    except DeliveryError as exc:
+        record_event(db, None, "auth.otp.send_failed", {"signup_id": signup.id})
+        raise HTTPException(
+            status_code=502,
+            detail=f"{exc}. Please try again in a moment.",
+        ) from None
+
+
+    return SignupStartOut(
+        signup_id=signup.id,
+        email=signup.email,
+        mobile=signup.mobile,
+        email_verified=False,
+        mobile_verified=False,
+    )
+
+
+# =============================================================================
+# Verify Email OTP
+# =============================================================================
+
+@router.post(
+    "/auth/signup/verify-email",
+    response_model=SignupVerifyOut,
+)
+def verify_signup_email(
+    body: SignupVerifyOtpIn,
+    db: Session = Depends(get_db),
+) -> SignupVerifyOut:
+    signup = _get_signup(
+        db,
+        body.signup_id,
+    )
+
+    if signup.email_verified:
+        return SignupVerifyOut(
+            signup_id=signup.id,
+            email_verified=True,
+            mobile_verified=(
+                signup.mobile_verified
+            ),
+        )
+
+    if signup.email_attempts >= (
+        OTP_MAX_ATTEMPTS
+    ):
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                "too many email verification "
+                "attempts"
+            ),
+        )
+
+    expires_at = _aware_datetime(
+        signup.email_otp_expires_at
+    )
+
+    if (
+        expires_at is None
+        or expires_at < _now()
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "email verification code "
+                "expired"
+            ),
+        )
+
+    signup.email_attempts += 1
+
+    valid = _verify_otp_hash(
+        signup.id,
+        "email",
+        body.otp,
+        signup.email_otp_hash,
+    )
+
+    if not valid:
+        db.commit()
+
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "invalid email verification "
+                "code"
+            ),
+        )
+
+    signup.email_verified = True
+
+    # OTP no longer needed after success.
+    signup.email_otp_hash = None
+    signup.email_otp_expires_at = None
+
+    db.commit()
+
+    return SignupVerifyOut(
+        signup_id=signup.id,
+        email_verified=True,
+        mobile_verified=(
+            signup.mobile_verified
+        ),
+    )
+
+
+# =============================================================================
+# Verify Mobile OTP
+# =============================================================================
+
+@router.post(
+    "/auth/signup/verify-mobile",
+    response_model=SignupVerifyOut,
+)
+def verify_signup_mobile(
+    body: SignupVerifyOtpIn,
+    db: Session = Depends(get_db),
+) -> SignupVerifyOut:
+    signup = _get_signup(
+        db,
+        body.signup_id,
+    )
+
+    if signup.mobile_verified:
+        return SignupVerifyOut(
+            signup_id=signup.id,
+            email_verified=(
+                signup.email_verified
+            ),
+            mobile_verified=True,
+        )
+
+    if signup.mobile_attempts >= (
+        OTP_MAX_ATTEMPTS
+    ):
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                "too many mobile verification "
+                "attempts"
+            ),
+        )
+
+    expires_at = _aware_datetime(
+        signup.mobile_otp_expires_at
+    )
+
+    if (
+        expires_at is None
+        or expires_at < _now()
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "mobile verification code "
+                "expired"
+            ),
+        )
+
+    signup.mobile_attempts += 1
+
+    valid = _verify_otp_hash(
+        signup.id,
+        "mobile",
+        body.otp,
+        signup.mobile_otp_hash,
+    )
+
+    if not valid:
+        db.commit()
+
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "invalid mobile verification "
+                "code"
+            ),
+        )
+
+    signup.mobile_verified = True
+
+    signup.mobile_otp_hash = None
+    signup.mobile_otp_expires_at = None
+
+    db.commit()
+
+    return SignupVerifyOut(
+        signup_id=signup.id,
+        email_verified=(
+            signup.email_verified
+        ),
+        mobile_verified=True,
+    )
+
+
+# =============================================================================
+# Complete verified signup
+# =============================================================================
+
+@router.post(
+    "/auth/signup/complete",
+    response_model=TokenOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def signup_complete(
+    body: SignupCompleteIn,
+    db: Session = Depends(get_db),
+) -> TokenOut:
+    """
+    Create the real user only after BOTH verification steps succeed.
+    """
+
+    signup = _get_signup(
+        db,
+        body.signup_id,
+    )
+
+    if not signup.email_verified:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "email verification required"
+            ),
+        )
+
+    if not signup.mobile_verified:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "mobile verification required"
+            ),
+        )
+
+    # Re-check uniqueness to prevent races.
+    existing_email = db.scalars(
+        select(User).where(
+            User.email == signup.email
+        )
+    ).first()
+
+    if existing_email is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="email already registered",
+        )
+
+    existing_mobile = db.scalars(
+        select(User).where(
+            User.mobile == signup.mobile
+        )
+    ).first()
+
+    if existing_mobile is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="mobile already registered",
+        )
+
+    user = User(
+        email=signup.email,
+        mobile=signup.mobile,
+        password_hash=(
+            signup.password_hash
+        ),
+        display_name=(
+            signup.display_name
+        ),
+        email_verified=True,
+        mobile_verified=True,
+        status="active",
+    )
+
     db.add(user)
+    db.flush()
+
+    user_id = user.id
+    email = user.email
+    mobile = user.mobile
+
+    # Pending signup no longer needed.
+    db.delete(signup)
+
     db.commit()
     db.refresh(user)
-    record_event(db, user.id, "auth.register", {"email": body.email})
+
+    record_event(
+        db,
+        user.id,
+        "auth.signup.completed",
+        {
+            "email": email,
+            "mobile": mobile,
+            "email_verified": True,
+            "mobile_verified": True,
+        },
+    )
+
     return TokenOut(
-        access_token=create_access_token(user.id),
-        refresh_token=create_refresh_token(user.id),
+        access_token=create_access_token(
+            user_id
+        ),
+        refresh_token=create_refresh_token(
+            user_id
+        ),
     )
 
 
-@router.post("/auth/login", response_model=TokenOut)
-def login(body: LoginIn, db: Session = Depends(get_db)) -> TokenOut:
-    user = db.scalars(select(User).where(User.email == body.email)).first()
-    if user is None:
-        raise HTTPException(status_code=401, detail="invalid credentials")
+# =============================================================================
+# Temporary development register endpoint
+# =============================================================================
 
-    now = datetime.now(timezone.utc)
-    locked_until = user.locked_until
-    if locked_until is not None and locked_until.tzinfo is None:
-        locked_until = locked_until.replace(tzinfo=timezone.utc)
-    if locked_until and locked_until > now:
-        raise HTTPException(status_code=423, detail="account locked")
+@router.post(
+    "/auth/register",
+    response_model=TokenOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def register(
+    body: RegisterIn,
+    db: Session = Depends(get_db),
+) -> TokenOut:
+    """
+    TEMPORARY DEVELOPMENT BYPASS.
 
-    if not verify_password(body.password, user.password_hash):
-        user.failed_logins += 1
-        if user.failed_logins >= settings.max_failed_logins:
-            user.locked_until = now + timedelta(minutes=settings.lockout_minutes)
-            record_event(db, user.id, "auth.lockout", {"email": user.email})
+    Creates an account without email/mobile OTP verification.
+
+    Remove this bypass before production and use the verified
+    /auth/signup/* flow instead.
+    """
+    if settings.environment != "development":
+        # Unverified signup is a development shortcut only.
+        raise HTTPException(status_code=404, detail="not found")
+
+
+    email = _normalize_email(
+        str(body.email)
+    )
+
+    # Check email uniqueness.
+    existing = db.scalars(
+        select(User).where(
+            User.email == email
+        )
+    ).first()
+
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="email already registered",
+        )
+
+    user = User(
+        email=email,
+
+        # Mobile is not required during temporary development signup.
+        mobile=None,
+
+        password_hash=hash_password(
+            body.password
+        ),
+
+        display_name=body.display_name.strip(),
+
+        # TEMPORARY:
+        # pretend verification is complete so the existing login
+        # and refresh-token checks continue to work.
+        email_verified=True,
+        mobile_verified=True,
+
+        status="active",
+    )
+
+    db.add(user)
+
+    try:
         db.commit()
-        raise HTTPException(status_code=401, detail="invalid credentials")
+    except Exception:
+        db.rollback()
+        raise
+
+    db.refresh(user)
+
+    record_event(
+        db,
+        user.id,
+        "auth.register.dev_bypass",
+        {
+            "email": user.email,
+            "verification_bypassed": True,
+        },
+    )
+
+    return TokenOut(
+        access_token=create_access_token(
+            user.id
+        ),
+        refresh_token=create_refresh_token(
+            user.id
+        ),
+    )
+
+# =============================================================================
+# Login
+# =============================================================================
+
+@router.post(
+    "/auth/login",
+    response_model=TokenOut,
+)
+def login(
+    body: LoginIn,
+    db: Session = Depends(get_db),
+) -> TokenOut:
+    email = _normalize_email(
+        str(body.email)
+    )
+
+    user = db.scalars(
+        select(User).where(
+            User.email == email
+        )
+    ).first()
+
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="invalid credentials",
+        )
+
+    # -------------------------------------------------------------------------
+    # Require verified account
+    # -------------------------------------------------------------------------
+
+    if (
+        not user.email_verified
+        or not user.mobile_verified
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "email and mobile verification "
+                "required"
+            ),
+        )
+
+    if user.status != "active":
+        raise HTTPException(
+            status_code=403,
+            detail="account inactive",
+        )
+
+    now = _now()
+
+    locked_until = _aware_datetime(
+        user.locked_until
+    )
+
+    if (
+        locked_until is not None
+        and locked_until > now
+    ):
+        raise HTTPException(
+            status_code=423,
+            detail="account locked",
+        )
+
+    # -------------------------------------------------------------------------
+    # Password verification
+    # -------------------------------------------------------------------------
+
+    if not verify_password(
+        body.password,
+        user.password_hash,
+    ):
+        user.failed_logins += 1
+
+        if (
+            user.failed_logins
+            >= settings.max_failed_logins
+        ):
+            user.locked_until = (
+                now
+                + timedelta(
+                    minutes=(
+                        settings.lockout_minutes
+                    )
+                )
+            )
+
+            record_event(
+                db,
+                user.id,
+                "auth.lockout",
+                {
+                    "email": user.email,
+                },
+            )
+
+        db.commit()
+
+        raise HTTPException(
+            status_code=401,
+            detail="invalid credentials",
+        )
+
+    # -------------------------------------------------------------------------
+    # Optional MFA
+    # -------------------------------------------------------------------------
 
     if user.mfa_enabled:
         if not body.totp:
-            return TokenOut(access_token="", refresh_token="", mfa_required=True)
-        if not _verify_totp(user.totp_secret, body.totp):
-            raise HTTPException(status_code=401, detail="invalid mfa code")
+            return TokenOut(
+                access_token="",
+                refresh_token="",
+                mfa_required=True,
+            )
+
+        if not _verify_totp(
+            user.totp_secret,
+            body.totp,
+        ):
+            raise HTTPException(
+                status_code=401,
+                detail="invalid mfa code",
+            )
 
     user.failed_logins = 0
     user.locked_until = None
+
     db.commit()
-    record_event(db, user.id, "auth.login", {"email": user.email})
+
+    record_event(
+        db,
+        user.id,
+        "auth.login",
+        {
+            "email": user.email,
+        },
+    )
+
     return TokenOut(
-        access_token=create_access_token(user.id),
-        refresh_token=create_refresh_token(user.id),
+        access_token=create_access_token(
+            user.id
+        ),
+        refresh_token=create_refresh_token(
+            user.id
+        ),
     )
 
 
-@router.post("/auth/token/refresh", response_model=TokenOut)
-def refresh(body: RefreshIn, db: Session = Depends(get_db)) -> TokenOut:
+# =============================================================================
+# Refresh Token
+# =============================================================================
+
+@router.post(
+    "/auth/token/refresh",
+    response_model=TokenOut,
+)
+def refresh(
+    body: RefreshIn,
+    db: Session = Depends(get_db),
+) -> TokenOut:
     try:
-        payload = decode_token(body.refresh_token)
+        payload = decode_token(
+            body.refresh_token
+        )
     except ValueError:
-        raise HTTPException(status_code=401, detail="invalid token")
+        raise HTTPException(
+            status_code=401,
+            detail="invalid token",
+        ) from None
+
     if payload.get("type") != "refresh":
-        raise HTTPException(status_code=401, detail="wrong token type")
-    user = db.get(User, payload.get("sub"))
+        raise HTTPException(
+            status_code=401,
+            detail="wrong token type",
+        )
+
+    user = db.get(
+        User,
+        payload.get("sub"),
+    )
+
     if user is None:
-        raise HTTPException(status_code=401, detail="user not found")
+        raise HTTPException(
+            status_code=401,
+            detail="user not found",
+        )
+
+    if user.status != "active":
+        raise HTTPException(
+            status_code=403,
+            detail="account inactive",
+        )
+
+    if (
+        not user.email_verified
+        or not user.mobile_verified
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "account verification required"
+            ),
+        )
+
     return TokenOut(
-        access_token=create_access_token(user.id),
-        refresh_token=create_refresh_token(user.id),  # rotation
+        access_token=create_access_token(
+            user.id
+        ),
+        refresh_token=create_refresh_token(
+            user.id
+        ),
     )
 
 
-@router.post("/keys", status_code=201)
+# =============================================================================
+# Legacy / Compatibility Key Registration
+# =============================================================================
+
+@router.post(
+    "/keys",
+    status_code=status.HTTP_201_CREATED,
+)
 def register_key(
     body: KeyRegisterIn,
-    user: User = Depends(get_current_user),
+    user: User = Depends(
+        get_current_user
+    ),
     db: Session = Depends(get_db),
 ) -> dict:
-    """Store ONLY the public key, KDF salt and wrapped (opaque) private blob.
-
-    The server never receives the plaintext private key, master secret or KEK.
     """
-    # Deactivate older active keys of same version lineage (simple model).
-    for k in db.scalars(select(UserKey).where(UserKey.user_id == user.id, UserKey.active)):
-        if k.version == body.version:
-            k.active = False
+    Store only public/encrypted cryptographic material.
+
+    Server never receives:
+    - plaintext private key
+    - URK
+    - Recovery Key
+    - plaintext DEK
+    """
+
+    active_keys = db.scalars(
+        select(UserKey).where(
+            UserKey.user_id == user.id,
+            UserKey.active,
+        )
+    )
+
+    for key in active_keys:
+        if key.version == body.version:
+            key.active = False
+
     key = UserKey(
         user_id=user.id,
         version=body.version,
         alg=body.alg,
         kdf=body.kdf,
-        public_key=_b64d(body.public_key),
-        wrapped_private_key=_b64d(body.wrapped_private_key),
-        kdf_salt=_b64d(body.kdf_salt),
+        public_key=_b64d(
+            body.public_key
+        ),
+        wrapped_private_key=_b64d(
+            body.wrapped_private_key
+        ),
+        kdf_salt=_b64d(
+            body.kdf_salt
+        ),
     )
+
     db.add(key)
     db.commit()
     db.refresh(key)
-    record_event(db, user.id, "keys.register", {"key_id": key.id, "version": key.version})
-    return {"id": key.id, "version": key.version}
 
+    record_event(
+        db,
+        user.id,
+        "keys.register",
+        {
+            "key_id": key.id,
+            "version": key.version,
+        },
+    )
+
+    return {
+        "id": key.id,
+        "version": key.version,
+    }
+
+
+# =============================================================================
+# Current User
+# =============================================================================
 
 @router.get("/auth/me")
-def me(user: User = Depends(get_current_user)) -> dict:
-    return {"id": user.id, "email": user.email, "display_name": user.display_name}
+def me(
+    user: User = Depends(
+        get_current_user
+    ),
+) -> dict:
+    return {
+        "id": user.id,
+        "email": user.email,
+        "mobile": user.mobile,
+        "display_name": user.display_name,
+        "email_verified": (
+            user.email_verified
+        ),
+        "mobile_verified": (
+            user.mobile_verified
+        ),
+    }
 
 
-@router.get("/keys/{user_id}/public", response_model=PublicKeyOut)
+# =============================================================================
+# Public Encryption Key
+# =============================================================================
+
+@router.get(
+    "/keys/{user_id}/public",
+    response_model=PublicKeyOut,
+)
 def get_public_key(
     user_id: str,
-    _: User = Depends(get_current_user),
+    _: User = Depends(
+        get_current_user
+    ),
     db: Session = Depends(get_db),
 ) -> PublicKeyOut:
     key = db.scalars(
-        select(UserKey).where(UserKey.user_id == user_id, UserKey.active).order_by(
+        select(UserKey)
+        .where(
+            UserKey.user_id
+            == user_id,
+            UserKey.active,
+        )
+        .order_by(
             UserKey.version.desc()
         )
     ).first()
+
     if key is None:
-        raise HTTPException(status_code=404, detail="no key")
+        raise HTTPException(
+            status_code=404,
+            detail="no key",
+        )
+
     return PublicKeyOut(
-        user_id=user_id, version=key.version, public_key=_b64e(key.public_key), alg=key.alg
+        user_id=user_id,
+        version=key.version,
+        public_key=_b64e(
+            key.public_key
+        ),
+        alg=key.alg,
     )
 
 
-def _b64d(s: str) -> bytes:
-    return base64.b64decode(s)
+# =============================================================================
+# Utility functions
+# =============================================================================
+
+def _b64d(value: str) -> bytes:
+    try:
+        return base64.b64decode(
+            value,
+            validate=True,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="invalid base64 payload",
+        ) from exc
 
 
-def _b64e(b: bytes) -> str:
-    return base64.b64encode(b).decode()
+def _b64e(value: bytes) -> str:
+    return base64.b64encode(
+        value
+    ).decode("ascii")
 
 
-def _verify_totp(secret: str | None, code: str) -> bool:
+def _verify_totp(
+    secret: str | None,
+    code: str,
+) -> bool:
     if not secret:
         return False
+
     try:
         import pyotp
 
-        return pyotp.TOTP(secret).verify(code, valid_window=1)
+        return pyotp.TOTP(
+            secret
+        ).verify(
+            code,
+            valid_window=1,
+        )
     except Exception:
         return False
+
+
+# =============================================================================
+# Resend a signup code
+# =============================================================================
+
+
+@router.post("/auth/signup/resend", response_model=SignupResendOut)
+def resend_signup_code(
+    body: SignupResendIn,
+    db: Session = Depends(get_db),
+) -> SignupResendOut:
+    """Send a fresh code for one channel. The old code stops working and the
+    attempt counter resets; sends are capped per contact per hour."""
+    signup = _get_signup(db, body.signup_id)
+    channel = body.channel
+    if getattr(signup, f"{channel}_verified"):
+        raise HTTPException(status_code=409, detail=f"{channel} already verified")
+
+    _start_resend_cooldown(signup.id, channel)
+    per_hour = settings.otp_sends_per_hour_per_contact
+    contact = signup.email if channel == "email" else signup.mobile
+    limiter.hit(f"otp-{channel}:{contact}", per_hour, window_seconds=3600)
+
+    otp = _generate_otp()
+    setattr(signup, f"{channel}_otp_hash", _otp_hash(signup.id, channel, otp))
+    setattr(
+        signup,
+        f"{channel}_otp_expires_at",
+        _now() + timedelta(minutes=OTP_EXPIRY_MINUTES),
+    )
+    setattr(signup, f"{channel}_attempts", 0)
+    db.commit()
+
+    try:
+        if channel == "email":
+            _send_email_otp(signup.email, otp)
+        else:
+            _send_mobile_otp(signup.mobile, otp)
+    except DeliveryError as exc:
+        record_event(
+            db, None, "auth.otp.send_failed", {"signup_id": signup.id, "channel": channel}
+        )
+        raise HTTPException(
+            status_code=502, detail=f"{exc}. Please try again in a moment."
+        ) from None
+
+    record_event(db, None, "auth.otp.resent", {"signup_id": signup.id, "channel": channel})
+    return SignupResendOut(
+        signup_id=signup.id,
+        channel=channel,
+        resend_after_seconds=settings.otp_resend_cooldown_seconds,
+    )
+
+
+# =============================================================================
+# Notification preferences
+# =============================================================================
+
+
+@router.get("/me/notification-preferences", response_model=NotificationPrefsIO)
+def get_notification_preferences(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> NotificationPrefsIO:
+    pref = db.get(NotificationPreference, user.id)
+    return NotificationPrefsIO(email_summary=pref.email_summary if pref else True)
+
+
+@router.put("/me/notification-preferences", response_model=NotificationPrefsIO)
+def set_notification_preferences(
+    body: NotificationPrefsIO,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> NotificationPrefsIO:
+    pref = db.get(NotificationPreference, user.id)
+    if pref is None:
+        pref = NotificationPreference(user_id=user.id)
+        db.add(pref)
+    pref.email_summary = body.email_summary
+    pref.updated_at = _now()
+    db.commit()
+    record_event(
+        db, user.id, "notifications.preferences", {"email_summary": body.email_summary}
+    )
+    return NotificationPrefsIO(email_summary=pref.email_summary)
+
+
+# =============================================================================
+# Delete account
+# =============================================================================
+
+
+@router.post("/me/delete-account")
+def delete_my_account(
+    body: DeleteAccountIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Permanently delete the account and everything the user created.
+
+    Requires the password again (a stolen session token alone can't do it)
+    and the word DELETE.
+    """
+    limiter.hit(f"delete-account:{user.id}", 5, window_seconds=3600)
+    if body.confirm != "DELETE":
+        raise HTTPException(status_code=422, detail='Type DELETE to confirm.')
+    if not verify_password(body.password, user.password_hash):
+        record_event(db, user.id, "account.delete_denied", {"reason": "wrong password"})
+        raise HTTPException(status_code=403, detail="Incorrect password.")
+    counts = delete_account(db, user)
+    return {"deleted": True, **counts}
+
+
+@router.post("/me/reminders/test-email")
+def send_test_reminder_email(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Send the daily summary now, so the user can check it arrives."""
+    limiter.hit(f"test-email:{user.id}", 3, window_seconds=3600)
+    try:
+        counts = send_test_summary(db, user)
+    except DeliveryError as exc:
+        raise HTTPException(status_code=502, detail=f"{exc}.") from None
+    return {"sent_to": user.email, **counts}
+
+
+# =============================================================================
+# Push notification tokens (one per device)
+# =============================================================================
+
+
+@router.post("/me/push-tokens", status_code=204, response_class=Response)
+def register_push_token(
+    body: PushTokenIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Register this device for push. A token moves to whoever signs in last."""
+    existing = db.scalars(select(PushToken).where(PushToken.token == body.token)).first()
+    if existing is None:
+        db.add(PushToken(user_id=user.id, token=body.token, platform=body.platform))
+    else:
+        existing.user_id = user.id
+        existing.platform = body.platform
+        existing.last_seen_at = _now()
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/me/push-tokens/remove", status_code=204, response_class=Response)
+def remove_push_token(
+    body: PushTokenIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Called on sign-out so the device stops getting this user's pushes."""
+    token = db.scalars(
+        select(PushToken).where(PushToken.token == body.token, PushToken.user_id == user.id)
+    ).first()
+    if token is not None:
+        db.delete(token)
+        db.commit()
+    return Response(status_code=204)

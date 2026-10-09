@@ -95,11 +95,12 @@ def test_links_bidirectional(client):
         "/api/v1/records", json={"family_id": fam, "category": "loans"}, headers=u["headers"]
     ).json()["id"]
     r = client.post(
-        f"/api/v1/records/{a}/links", json={"to_record": b, "topic": "mortgage"},
+        f"/api/v1/records/{a}/links", json={"to_record": b, "relationship": "mortgage"},
         headers=u["headers"],
     )
     assert r.status_code == 201
     la = client.get(f"/api/v1/records/{a}/links", headers=u["headers"]).json()
     lb = client.get(f"/api/v1/records/{b}/links", headers=u["headers"]).json()
     assert any(x["to_record"] == b for x in la)
-    assert any(x["to_record"] == a for x in lb)
+    # Links are directional but visible from both ends.
+    assert any(x["from_record"] == a and x["to_record"] == b for x in lb)

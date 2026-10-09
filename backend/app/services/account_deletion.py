@@ -1,0 +1,178 @@
+"""Delete a user's account and everything they created (DPDP erasure, R21).
+
+What is deleted:
+- every record the user owns, with its encrypted fields, wrapped keys,
+  attachments, activities, guided plans, continuity notes, links, shares
+  and emergency rules;
+- families where the user is the only member (with their people list);
+  in families that have other members, the user just leaves;
+- everything else tied to the account: keys, devices, recovery package,
+  Tijori ID, inbox deliveries, shares received, preferences, consents.
+
+What is kept: the hash-chained audit log. Removing events would break the
+tamper check; events hold ids, categories and counts, never record content.
+The deletion itself is logged with counts only.
+"""
+from __future__ import annotations
+
+from sqlalchemy import delete, or_, select
+from sqlalchemy.orm import Session
+
+from app.models import (
+    AccountCryptoProfile,
+    Activity,
+    ConsentLedger,
+    ContinuityInstruction,
+    DeviceKey,
+    EmergencyRequest,
+    EmergencyRule,
+    Family,
+    FamilyContact,
+    FamilyMember,
+    FlowRun,
+    NotificationPreference,
+    ObjectCrypto,
+    PartnerDelivery,
+    PushToken,
+    Record,
+    RecordAttachment,
+    RecordField,
+    RecordLink,
+    RecoveryPackage,
+    ReminderDispatch,
+    ShareGrant,
+    SignupVerification,
+    TijoriHandle,
+    User,
+    UserKey,
+    WrappedDEK,
+)
+from app.services.audit import record_event
+
+
+def _delete_crypto(db: Session, crypto_ids: list[str]) -> None:
+    ids = [c for c in crypto_ids if c]
+    if not ids:
+        return
+    db.execute(delete(WrappedDEK).where(WrappedDEK.crypto_id.in_(ids)))
+    db.execute(delete(ObjectCrypto).where(ObjectCrypto.id.in_(ids)))
+
+
+def _delete_records(db: Session, record_ids: list[str]) -> None:
+    if not record_ids:
+        return
+    field_crypto = list(
+        db.scalars(select(RecordField.crypto_id).where(RecordField.record_id.in_(record_ids)))
+    )
+    activity_crypto = list(
+        db.scalars(select(Activity.crypto_id).where(Activity.record_id.in_(record_ids)))
+    )
+    continuity_crypto = list(
+        db.scalars(
+            select(ContinuityInstruction.crypto_id).where(
+                ContinuityInstruction.record_id.in_(record_ids)
+            )
+        )
+    )
+    rule_ids = list(
+        db.scalars(select(EmergencyRule.id).where(EmergencyRule.record_id.in_(record_ids)))
+    )
+
+    db.execute(delete(RecordField).where(RecordField.record_id.in_(record_ids)))
+    db.execute(delete(Activity).where(Activity.record_id.in_(record_ids)))
+    db.execute(
+        delete(ContinuityInstruction).where(ContinuityInstruction.record_id.in_(record_ids))
+    )
+    _delete_crypto(db, field_crypto + activity_crypto + continuity_crypto)
+
+    if rule_ids:
+        db.execute(delete(EmergencyRequest).where(EmergencyRequest.rule_id.in_(rule_ids)))
+        db.execute(delete(EmergencyRule).where(EmergencyRule.id.in_(rule_ids)))
+    db.execute(delete(RecordAttachment).where(RecordAttachment.record_id.in_(record_ids)))
+    db.execute(delete(FlowRun).where(FlowRun.record_id.in_(record_ids)))
+    db.execute(delete(ShareGrant).where(ShareGrant.record_id.in_(record_ids)))
+    db.execute(
+        delete(RecordLink).where(
+            or_(RecordLink.from_record.in_(record_ids), RecordLink.to_record.in_(record_ids))
+        )
+    )
+    db.execute(delete(Record).where(Record.id.in_(record_ids)))
+
+
+def delete_account(db: Session, user: User) -> dict[str, int]:
+    """Delete `user` and everything they created. Returns counts for the log."""
+    user_id, email = user.id, user.email
+
+    # 1. Everything the user created.
+    own_records = list(db.scalars(select(Record.id).where(Record.owner_user_id == user_id)))
+    _delete_records(db, own_records)
+
+    # 2. Families: delete when the user is the only member, otherwise leave.
+    families_deleted = 0
+    memberships = db.scalars(select(FamilyMember).where(FamilyMember.user_id == user_id)).all()
+    for m in memberships:
+        others = db.scalars(
+            select(FamilyMember).where(
+                FamilyMember.family_id == m.family_id, FamilyMember.user_id != user_id
+            )
+        ).all()
+        if others:
+            # The people list stays with the family; credit a remaining member.
+            successor = next((o for o in others if o.role == "owner"), others[0])
+            for c in db.scalars(
+                select(FamilyContact).where(
+                    FamilyContact.family_id == m.family_id, FamilyContact.added_by == user_id
+                )
+            ).all():
+                c.added_by = successor.user_id
+            db.delete(m)
+        else:
+            leftover = list(
+                db.scalars(select(Record.id).where(Record.family_id == m.family_id))
+            )
+            _delete_records(db, leftover)
+            db.execute(delete(FamilyContact).where(FamilyContact.family_id == m.family_id))
+            db.delete(m)
+            db.flush()
+            family = db.get(Family, m.family_id)
+            if family is not None:
+                db.delete(family)
+            families_deleted += 1
+
+    # 3. Things others shared with or sent to this user.
+    key_ids = list(db.scalars(select(UserKey.id).where(UserKey.user_id == user_id)))
+    if key_ids:
+        db.execute(delete(WrappedDEK).where(WrappedDEK.user_key_id.in_(key_ids)))
+    db.execute(delete(ShareGrant).where(ShareGrant.recipient_user_id == user_id))
+    received_rules = list(
+        db.scalars(select(EmergencyRule.id).where(EmergencyRule.recipient_user_id == user_id))
+    )
+    if received_rules:
+        db.execute(delete(EmergencyRequest).where(EmergencyRequest.rule_id.in_(received_rules)))
+        db.execute(delete(EmergencyRule).where(EmergencyRule.id.in_(received_rules)))
+    db.execute(delete(EmergencyRequest).where(EmergencyRequest.requester_user_id == user_id))
+    db.execute(delete(PartnerDelivery).where(PartnerDelivery.recipient_user_id == user_id))
+    # Files they uploaded to other people's records are theirs too.
+    db.execute(delete(RecordAttachment).where(RecordAttachment.uploaded_by == user_id))
+
+    # 4. Account data.
+    for model in (
+        UserKey,
+        DeviceKey,
+        AccountCryptoProfile,
+        RecoveryPackage,
+        TijoriHandle,
+        NotificationPreference,
+        ReminderDispatch,
+        ConsentLedger,
+        PushToken,
+    ):
+        db.execute(delete(model).where(model.user_id == user_id))
+    db.execute(delete(SignupVerification).where(SignupVerification.email == email))
+    db.delete(user)
+    db.commit()
+
+    counts = {"records_deleted": len(own_records), "families_deleted": families_deleted}
+    # Ids only: the account row (with email) is gone.
+    record_event(db, None, "account.deleted", {"user_id": user_id, **counts})
+    return counts

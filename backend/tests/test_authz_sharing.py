@@ -61,6 +61,14 @@ def test_share_grants_only_scoped_fields(client):
         headers=owner["headers"],
     ).json()["id"]
 
+    # Sharing is only with the family's people: add the adviser first.
+    client.post(
+        f"/api/v1/families/{fam}/contacts",
+        json={"email": adviser_email(client, adviser),
+              "relation": "trusted"},
+        headers=owner["headers"],
+    )
+
     # Owner fetches adviser public key and re-wraps the DEK for the shared field.
     pub = client.get(
         f"/api/v1/keys/{adviser['id']}/public", headers=owner["headers"]
@@ -102,6 +110,10 @@ def test_share_grants_only_scoped_fields(client):
     assert rv.json()["deks_deleted"] >= 1
     after = client.get(f"/api/v1/records/{rec_id}", headers=adviser["headers"])
     assert after.status_code == 404
+
+
+def adviser_email(client, user):
+    return client.get("/api/v1/auth/me", headers=user["headers"]).json()["email"]
 
 
 def test_server_never_sees_plaintext_dek_in_share(client):

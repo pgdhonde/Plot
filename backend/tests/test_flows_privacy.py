@@ -3,6 +3,9 @@ from __future__ import annotations
 
 from tests.conftest import make_user
 
+# Sealed on the device in real use; the server only checks it is present.
+SEALED = {"ciphertext": "c2VhbGVk", "nonce": "bm9uY2U=", "wrapped_dek": "a2V5"}
+
 
 def _family_record(client, u):
     fam = client.post(
@@ -25,7 +28,7 @@ def test_flow_authority_gate(client):
     for i in (0, 1):
         r = client.post(
             f"/api/v1/flows/{flow}/steps",
-            json={"step": i, "status": "Completed", "notes": "done", "reviewed": True},
+            json={"step": i, "status": "Completed", "content": SEALED, "reviewed": True},
             headers=u["headers"],
         )
         assert r.status_code == 200, r.text
@@ -33,7 +36,7 @@ def test_flow_authority_gate(client):
     # Step 2 requires recorded authority first.
     r = client.post(
         f"/api/v1/flows/{flow}/steps",
-        json={"step": 2, "status": "Completed", "notes": "x", "reviewed": True},
+        json={"step": 2, "status": "Completed", "content": SEALED, "reviewed": True},
         headers=u["headers"],
     )
     assert r.status_code == 409
@@ -41,12 +44,12 @@ def test_flow_authority_gate(client):
     # Record authority (needs a note), then step 2 succeeds.
     assert client.post(
         f"/api/v1/flows/{flow}/authority",
-        json={"authority": True, "authority_note": "Confirmed by lawyer ref 42"},
+        json={"authority": True, "content": SEALED},
         headers=u["headers"],
     ).status_code == 200
     r = client.post(
         f"/api/v1/flows/{flow}/steps",
-        json={"step": 2, "status": "Completed", "notes": "proceeded", "reviewed": True},
+        json={"step": 2, "status": "Completed", "content": SEALED, "reviewed": True},
         headers=u["headers"],
     )
     assert r.status_code == 200
@@ -61,7 +64,7 @@ def test_flow_completed_step_requires_review_and_notes(client):
     # Missing review flag.
     r = client.post(
         f"/api/v1/flows/{flow}/steps",
-        json={"step": 0, "status": "Completed", "notes": "x", "reviewed": False},
+        json={"step": 0, "status": "Completed", "content": SEALED, "reviewed": False},
         headers=u["headers"],
     )
     assert r.status_code == 422

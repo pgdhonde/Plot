@@ -1,232 +1,1109 @@
 """SQLAlchemy models for the zero-knowledge data model (see design.md §3)."""
+
 from __future__ import annotations
 
+
+
 import uuid
+
 from datetime import datetime, timezone
 
+
+
 from sqlalchemy import (
+
     JSON,
+
     Boolean,
+
     DateTime,
+
     ForeignKey,
+
     Integer,
+
     LargeBinary,
+
     String,
-    Text,
+
+
     UniqueConstraint,
+
 )
+
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+
 
 from app.core.db import Base
 
 
+
+
+
 def _uuid() -> str:
+
     return uuid.uuid4().hex
 
 
+
+
+
 def _now() -> datetime:
+
     return datetime.now(timezone.utc)
 
 
+
+
+
 class User(Base):
+
     __tablename__ = "users"
+
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+
     email: Mapped[str] = mapped_column(String, unique=True, index=True)
+
+    mobile: Mapped[str | None] = mapped_column(
+        String(20),
+        unique=True,
+        index=True,
+        nullable=True,
+    )
+
+    email_verified: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False,
+    )
+
+    mobile_verified: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False,
+    )
+
     password_hash: Mapped[str] = mapped_column(String)
+
     display_name: Mapped[str] = mapped_column(String, default="")
+
     status: Mapped[str] = mapped_column(String, default="active")
+
     totp_secret: Mapped[str | None] = mapped_column(String, nullable=True)
+
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+
     failed_logins: Mapped[int] = mapped_column(Integer, default=0)
+
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+
 
 
 class UserKey(Base):
+
     """Device recipient key. Server stores ONLY public key + wrapped private blob."""
 
+
+
     __tablename__ = "user_keys"
+
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+
     version: Mapped[int] = mapped_column(Integer, default=1)
+
     alg: Mapped[str] = mapped_column(String, default="ECC-P256+AES-256-GCM")
+
     public_key: Mapped[bytes] = mapped_column(LargeBinary)
+
     wrapped_private_key: Mapped[bytes] = mapped_column(LargeBinary)  # opaque to server
+
     kdf_salt: Mapped[bytes] = mapped_column(LargeBinary)
+
     kdf: Mapped[str] = mapped_column(String, default="argon2id")
+
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+
 
 
 class Family(Base):
+
     __tablename__ = "families"
+
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+
     name_meta: Mapped[str] = mapped_column(String)  # non-sensitive label
+
     region: Mapped[str] = mapped_column(String, default="IN")
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+
 
 
 class FamilyMember(Base):
+
     __tablename__ = "family_members"
+
     __table_args__ = (UniqueConstraint("family_id", "user_id", name="uq_family_user"),)
+
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+
     family_id: Mapped[str] = mapped_column(ForeignKey("families.id"), index=True)
+
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+
     role: Mapped[str] = mapped_column(String, default="member")  # owner|member|adviser|viewer
+
     attributes: Mapped[dict] = mapped_column(JSON, default=dict)
+
     joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
+
+
+
 class ObjectCrypto(Base):
+
     """Crypto descriptor for one protected object. Enables crypto agility."""
 
+
+
     __tablename__ = "object_crypto"
+
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+
     alg: Mapped[str] = mapped_column(String, default="AES-256-GCM")
-    dek_wrap_alg: Mapped[str] = mapped_column(String, default="ECIES-P256")
+
+    dek_wrap_alg: Mapped[str] = mapped_column(String, default="X25519+HKDF-SHA256+AES-256-GCM")
+
     key_version: Mapped[int] = mapped_column(Integer, default=1)
+
     nonce: Mapped[bytes] = mapped_column(LargeBinary)
+
     checksum: Mapped[str] = mapped_column(String, default="")
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+
 
 
 class WrappedDEK(Base):
+
     """A DEK wrapped to one recipient key. Server never stores a plaintext DEK."""
 
+
+
     __tablename__ = "wrapped_deks"
+
     __table_args__ = (UniqueConstraint("crypto_id", "user_key_id", name="uq_crypto_key"),)
+
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+
     crypto_id: Mapped[str] = mapped_column(ForeignKey("object_crypto.id"), index=True)
+
     user_key_id: Mapped[str] = mapped_column(ForeignKey("user_keys.id"), index=True)
+
     wrapped_dek: Mapped[bytes] = mapped_column(LargeBinary)  # opaque to server
+
+    key_version: Mapped[int] = mapped_column(Integer, default=1)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+
+
+
+class Record(Base):
+
+    __tablename__ = "records"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+
+    family_id: Mapped[str] = mapped_column(ForeignKey("families.id"), index=True)
+
+    category: Mapped[str] = mapped_column(String, index=True)
+
+    subtype_meta: Mapped[str] = mapped_column(String, default="")
+
+    title_meta: Mapped[str] = mapped_column(String, default="")  # non-sensitive label
+
+    owner_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+
+    sensitivity: Mapped[str] = mapped_column(String, default="protected")
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    updated_at: Mapped[datetime] = mapped_column(
+
+        DateTime(timezone=True), default=_now, onupdate=_now
+
+    )
+
+    fields: Mapped[list[RecordField]] = relationship(
+
+        back_populates="record", cascade="all, delete-orphan"
+
+    )
+
+
+
+
+
+class RecordField(Base):
+
+    __tablename__ = "record_fields"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+
+    record_id: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
+
+    field_key: Mapped[str] = mapped_column(String)
+
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary)  # opaque to server
+
+    crypto_id: Mapped[str] = mapped_column(ForeignKey("object_crypto.id"))
+
+    sensitivity: Mapped[str] = mapped_column(String, default="protected")
+
+    record: Mapped[Record] = relationship(back_populates="fields")
+
+
+
+
+
+class RecordLink(Base):
+
+    __tablename__ = "record_links"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+
+    from_record: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
+
+    to_record: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
+
+    topic: Mapped[str] = mapped_column(String, default="")
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+
+
+
+class Activity(Base):
+
+    __tablename__ = "activities"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+
+    record_id: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
+
+    kind: Mapped[str] = mapped_column(String)  # Task|Alert|Risk|Notification
+
+    priority: Mapped[str] = mapped_column(String, default="Medium")
+
+    due: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    assignee_meta: Mapped[str] = mapped_column(String, default="")
+
+    status: Mapped[str] = mapped_column(String, default="Open")
+
+    title_meta: Mapped[str] = mapped_column(String, default="")
+
+    ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+
+    crypto_id: Mapped[str | None] = mapped_column(ForeignKey("object_crypto.id"), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+
+
+
+class ContinuityInstruction(Base):
+
+    __tablename__ = "continuity_instructions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+
+    record_id: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
+
+    trigger: Mapped[str] = mapped_column(String)
+
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+
+    crypto_id: Mapped[str] = mapped_column(ForeignKey("object_crypto.id"))
+
+    helper_meta: Mapped[str] = mapped_column(String, default="")
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+
+
+
+class ShareGrant(Base):
+
+    __tablename__ = "share_grants"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+
+    record_id: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
+
+    recipient_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+
+    field_scope: Mapped[list] = mapped_column(JSON, default=list)
+
+    expires_at: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    status: Mapped[str] = mapped_column(String, default="active")  # default: private->explicit
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+
+
+
+class EmergencyRule(Base):
+
+    __tablename__ = "emergency_rules"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+
+    record_id: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
+
+    recipient_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+
+    verification: Mapped[str] = mapped_column(String, default="time-delay")
+
+    delay_hours: Mapped[int] = mapped_column(Integer, default=24)
+
+    field_scope: Mapped[list] = mapped_column(JSON, default=list)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+
+
+
+class EmergencyRequest(Base):
+
+    __tablename__ = "emergency_requests"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+
+    rule_id: Mapped[str] = mapped_column(ForeignKey("emergency_rules.id"), index=True)
+
+    requester_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+
+    status: Mapped[str] = mapped_column(String, default="pending")  # pending|released|denied
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+
+
+
+class FlowRun(Base):
+
+    __tablename__ = "flow_runs"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+
+    record_id: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
+
+    variant: Mapped[str] = mapped_column(String)
+
+    scenario: Mapped[str] = mapped_column(String, default="")
+
+    steps: Mapped[dict] = mapped_column(JSON, default=dict)
+
+    authority: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+
+
+
+class ConsentLedger(Base):
+
+    __tablename__ = "consent_ledger"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+
+    purpose: Mapped[str] = mapped_column(String, index=True)
+
+    notice_version: Mapped[str] = mapped_column(String, default="1.0")
+
+    action: Mapped[str] = mapped_column(String)  # grant|withdraw
+
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+
+
+
+class AuditEvent(Base):
+
+    __tablename__ = "audit_events"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+
+    actor_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    type: Mapped[str] = mapped_column(String, index=True)
+
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+
+    prev_hash: Mapped[str] = mapped_column(String, default="")
+
+    hash: Mapped[str] = mapped_column(String, default="")
+
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    at_iso: Mapped[str] = mapped_column(String, default="")
+
+
+
+class AccountCryptoProfile(Base):
+
+    """
+
+    Long-term account encryption identity.
+
+
+
+    The server stores:
+
+    - account public key
+
+    - AES-256-GCM encrypted account private key
+
+
+
+    The server NEVER stores:
+
+    - plaintext private key
+
+    - User Root Key (URK)
+
+    - Recovery Key
+
+    """
+
+
+
+    __tablename__ = "account_crypto_profiles"
+
+
+
+    id: Mapped[str] = mapped_column(
+
+        String,
+
+        primary_key=True,
+
+        default=_uuid,
+
+    )
+
+
+
+    user_id: Mapped[str] = mapped_column(
+
+        ForeignKey("users.id"),
+
+        unique=True,
+
+        index=True,
+
+    )
+
+
+
+    version: Mapped[int] = mapped_column(
+
+        Integer,
+
+        default=2,
+
+    )
+
+
+
+    key_alg: Mapped[str] = mapped_column(
+
+        String,
+
+        default="X25519",
+
+    )
+
+
+
+    private_key_wrap_alg: Mapped[str] = mapped_column(
+
+        String,
+
+        default="AES-256-GCM",
+
+    )
+
+
+
+    public_key: Mapped[bytes] = mapped_column(
+
+        LargeBinary,
+
+    )
+
+
+
+    encrypted_private_key: Mapped[bytes] = mapped_column(
+
+        LargeBinary,
+
+    )
+
+
+
+    private_key_nonce: Mapped[bytes] = mapped_column(
+
+        LargeBinary,
+
+    )
+
+
+
+    created_at: Mapped[datetime] = mapped_column(
+
+        DateTime(timezone=True),
+
+        default=_now,
+
+    )
+
+
+
+    updated_at: Mapped[datetime] = mapped_column(
+
+        DateTime(timezone=True),
+
+        default=_now,
+
+        onupdate=_now,
+
+    )
+
+
+
+
+
+class DeviceKey(Base):
+
+    """
+
+    One cryptographic identity per trusted device.
+
+
+
+    Each phone/laptop/tablet gets its own X25519 key pair.
+
+
+
+    Only the public key and a URK envelope are stored server-side.
+
+    Device private keys remain on the device.
+
+    """
+
+
+
+    __tablename__ = "device_keys"
+
+
+
+    id: Mapped[str] = mapped_column(
+
+        String,
+
+        primary_key=True,
+
+        default=_uuid,
+
+    )
+
+
+
+    user_id: Mapped[str] = mapped_column(
+
+        ForeignKey("users.id"),
+
+        index=True,
+
+    )
+
+
+
+    device_name: Mapped[str] = mapped_column(
+
+        String,
+
+        default="",
+
+    )
+
+
+
+    device_public_key: Mapped[bytes] = mapped_column(
+
+        LargeBinary,
+
+    )
+
+
+
+    wrapped_urk: Mapped[bytes] = mapped_column(
+
+        LargeBinary,
+
+    )
+
+
+
+    wrapped_urk_nonce: Mapped[bytes] = mapped_column(
+
+        LargeBinary,
+
+    )
+
+
+
+    wrap_alg: Mapped[str] = mapped_column(
+
+        String,
+
+        default="X25519+HKDF-SHA256+AES-256-GCM",
+
+    )
+
+
+
+    status: Mapped[str] = mapped_column(
+
+        String,
+
+        default="active",
+
+    )
+
+
+
+    created_at: Mapped[datetime] = mapped_column(
+
+        DateTime(timezone=True),
+
+        default=_now,
+
+    )
+
+
+
+    last_seen_at: Mapped[datetime | None] = mapped_column(
+
+        DateTime(timezone=True),
+
+        nullable=True,
+
+    )
+
+
+
+    revoked_at: Mapped[datetime | None] = mapped_column(
+
+        DateTime(timezone=True),
+
+        nullable=True,
+
+    )
+
+
+
+
+
+class RecoveryPackage(Base):
+
+    """
+
+    Zero-knowledge recovery package.
+
+
+
+    The server stores an encrypted/wrapped copy of the User Root Key.
+
+
+
+    The Recovery Key itself is NEVER uploaded.
+
+    """
+
+
+
+    __tablename__ = "recovery_packages"
+
+
+
+    id: Mapped[str] = mapped_column(
+
+        String,
+
+        primary_key=True,
+
+        default=_uuid,
+
+    )
+
+
+
+    user_id: Mapped[str] = mapped_column(
+
+        ForeignKey("users.id"),
+
+        unique=True,
+
+        index=True,
+
+    )
+
+
+
+    wrapped_urk: Mapped[bytes] = mapped_column(
+
+        LargeBinary,
+
+    )
+
+
+
+    nonce: Mapped[bytes] = mapped_column(
+
+        LargeBinary,
+
+    )
+
+
+
+    wrap_alg: Mapped[str] = mapped_column(
+
+        String,
+
+        default="AES-256-GCM",
+
+    )
+
+
+
+    version: Mapped[int] = mapped_column(
+
+        Integer,
+
+        default=1,
+
+    )
+
+
+
+    created_at: Mapped[datetime] = mapped_column(
+
+        DateTime(timezone=True),
+
+        default=_now,
+
+    )
+
+
+
+    updated_at: Mapped[datetime] = mapped_column(
+
+        DateTime(timezone=True),
+
+        default=_now,
+
+        onupdate=_now,
+
+    )
+
+
+class SignupVerification(Base):
+    """Temporary state for email/mobile verification during signup."""
+
+    __tablename__ = "signup_verifications"
+
+    id: Mapped[str] = mapped_column(
+        String,
+        primary_key=True,
+        default=_uuid,
+    )
+
+    email: Mapped[str] = mapped_column(
+        String,
+        index=True,
+        nullable=False,
+    )
+
+    mobile: Mapped[str] = mapped_column(
+        String(20),
+        index=True,
+        nullable=False,
+    )
+
+    display_name: Mapped[str] = mapped_column(
+        String,
+        default="",
+        nullable=False,
+    )
+
+    password_hash: Mapped[str] = mapped_column(
+        String,
+        nullable=False,
+    )
+
+    email_otp_hash: Mapped[str | None] = mapped_column(
+        String,
+        nullable=True,
+    )
+
+    mobile_otp_hash: Mapped[str | None] = mapped_column(
+        String,
+        nullable=True,
+    )
+
+    email_verified: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False,
+    )
+
+    mobile_verified: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False,
+    )
+
+    email_otp_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    mobile_otp_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    email_attempts: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        nullable=False,
+    )
+
+    mobile_attempts: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        nullable=False,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=_now,
+        nullable=False,
+    )
+
+# =============================================================================
+# Partner (vendor) document delivery
+# =============================================================================
+
+
+class TijoriHandle(Base):
+    """Opt-in, rotatable public address a user shares with vendors.
+
+    Kept separate from `users` so it can be revoked/rotated without touching
+    the account, and so vendors never learn the user's email or internal id.
+    """
+
+    __tablename__ = "tijori_handles"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    handle: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Partner(Base):
+    """A vetted vendor (builder, bank, insurer, utility) allowed to deliver."""
+
+    __tablename__ = "partners"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    name: Mapped[str] = mapped_column(String)
+    kind: Mapped[str] = mapped_column(String, default="")
+    # Only the SHA-256 of the high-entropy secret is stored; the key is shown
+    # once at creation time.
+    key_prefix: Mapped[str] = mapped_column(String(16), unique=True, index=True)
+    key_hash: Mapped[str] = mapped_column(String(64))
+    # Categories this partner may deliver into (least privilege).
+    allowed_categories: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String, default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class PartnerDelivery(Base):
+    """Encrypted payload waiting in a user's inbox.
+
+    Fields are sealed on the vendor side to the recipient's account public key
+    using the same envelope as client-encrypted record fields, so the server
+    only ever holds ciphertext.
+    """
+
+    __tablename__ = "partner_deliveries"
+    __table_args__ = (UniqueConstraint("partner_id", "idempotency_key"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    partner_id: Mapped[str] = mapped_column(ForeignKey("partners.id"), index=True)
+    recipient_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128))
+    category: Mapped[str] = mapped_column(String)
+    subtype_meta: Mapped[str] = mapped_column(String, default="")
+    title_meta: Mapped[str] = mapped_column(String, default="")
+    # [{field_key, ciphertext, nonce, wrapped_dek, key_version}] — base64 strings.
+    # Cleared once the delivery is accepted or rejected (data minimisation).
+    fields: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String, default="pending", index=True)
+    record_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+# =============================================================================
+# Encrypted attachments (bills, deeds, photos)
+# =============================================================================
+
+
+class RecordAttachment(Base):
+    """A file attached to a record, encrypted on the device.
+
+    The file name and the content are sealed separately (each with its own
+    DEK) so listing attachments never requires downloading content. Only the
+    MIME type, size and kind are visible to the server.
+
+    Content is kept in the database for portability; in production move
+    `content_ciphertext` to object storage and keep a reference here.
+    """
+
+    __tablename__ = "record_attachments"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    record_id: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
+    uploaded_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    kind: Mapped[str] = mapped_column(String(32), default="document")
+    mime_type: Mapped[str] = mapped_column(String(100), default="application/octet-stream")
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+
+    name_ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    name_nonce: Mapped[bytes] = mapped_column(LargeBinary)
+    name_wrapped_dek: Mapped[bytes] = mapped_column(LargeBinary)
+
+    content_ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    content_nonce: Mapped[bytes] = mapped_column(LargeBinary)
+    content_wrapped_dek: Mapped[bytes] = mapped_column(LargeBinary)
+
     key_version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
-class Record(Base):
-    __tablename__ = "records"
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    family_id: Mapped[str] = mapped_column(ForeignKey("families.id"), index=True)
-    category: Mapped[str] = mapped_column(String, index=True)
-    subtype_meta: Mapped[str] = mapped_column(String, default="")
-    title_meta: Mapped[str] = mapped_column(String, default="")  # non-sensitive label
-    owner_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
-    sensitivity: Mapped[str] = mapped_column(String, default="protected")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_now, onupdate=_now
-    )
-    fields: Mapped[list[RecordField]] = relationship(
-        back_populates="record", cascade="all, delete-orphan"
-    )
+# =============================================================================
+# Reminders & notifications
+# =============================================================================
 
 
-class RecordField(Base):
-    __tablename__ = "record_fields"
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    record_id: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
-    field_key: Mapped[str] = mapped_column(String)
-    ciphertext: Mapped[bytes] = mapped_column(LargeBinary)  # opaque to server
-    crypto_id: Mapped[str] = mapped_column(ForeignKey("object_crypto.id"))
-    sensitivity: Mapped[str] = mapped_column(String, default="protected")
-    record: Mapped[Record] = relationship(back_populates="fields")
+class NotificationPreference(Base):
+    """Per-user notification choices. No row means the defaults."""
+
+    __tablename__ = "notification_preferences"
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    # Daily email when something is overdue or due within 3 days. Counts
+    # only: titles are encrypted and never leave the user's devices.
+    email_summary: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
-class RecordLink(Base):
-    __tablename__ = "record_links"
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    from_record: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
-    to_record: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
-    topic: Mapped[str] = mapped_column(String, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+class ReminderDispatch(Base):
+    """One row per reminder sent, so a re-run never sends it twice."""
 
+    __tablename__ = "reminder_dispatches"
+    __table_args__ = (UniqueConstraint("user_id", "kind", "sent_on"),)
 
-class Activity(Base):
-    __tablename__ = "activities"
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    record_id: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
-    kind: Mapped[str] = mapped_column(String)  # Task|Alert|Risk|Notification
-    priority: Mapped[str] = mapped_column(String, default="Medium")
-    due: Mapped[str | None] = mapped_column(String, nullable=True)
-    assignee_meta: Mapped[str] = mapped_column(String, default="")
-    status: Mapped[str] = mapped_column(String, default="Open")
-    title_meta: Mapped[str] = mapped_column(String, default="")
-    ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
-    crypto_id: Mapped[str | None] = mapped_column(ForeignKey("object_crypto.id"), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-
-
-class ContinuityInstruction(Base):
-    __tablename__ = "continuity_instructions"
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    record_id: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
-    trigger: Mapped[str] = mapped_column(String)
-    ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
-    crypto_id: Mapped[str] = mapped_column(ForeignKey("object_crypto.id"))
-    helper_meta: Mapped[str] = mapped_column(String, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-
-
-class ShareGrant(Base):
-    __tablename__ = "share_grants"
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    record_id: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
-    recipient_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
-    field_scope: Mapped[list] = mapped_column(JSON, default=list)
-    expires_at: Mapped[str | None] = mapped_column(String, nullable=True)
-    status: Mapped[str] = mapped_column(String, default="active")  # default: private->explicit
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-
-
-class EmergencyRule(Base):
-    __tablename__ = "emergency_rules"
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    record_id: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
-    recipient_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
-    verification: Mapped[str] = mapped_column(String, default="time-delay")
-    delay_hours: Mapped[int] = mapped_column(Integer, default=24)
-    field_scope: Mapped[list] = mapped_column(JSON, default=list)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-
-
-class EmergencyRequest(Base):
-    __tablename__ = "emergency_requests"
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    rule_id: Mapped[str] = mapped_column(ForeignKey("emergency_rules.id"), index=True)
-    requester_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
-    status: Mapped[str] = mapped_column(String, default="pending")  # pending|released|denied
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-
-
-class FlowRun(Base):
-    __tablename__ = "flow_runs"
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    record_id: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
-    variant: Mapped[str] = mapped_column(String)
-    scenario: Mapped[str] = mapped_column(String, default="")
-    steps: Mapped[dict] = mapped_column(JSON, default=dict)
-    authority: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-
-
-class ConsentLedger(Base):
-    __tablename__ = "consent_ledger"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
-    purpose: Mapped[str] = mapped_column(String, index=True)
-    notice_version: Mapped[str] = mapped_column(String, default="1.0")
-    action: Mapped[str] = mapped_column(String)  # grant|withdraw
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    kind: Mapped[str] = mapped_column(String(32))
+    sent_on: Mapped[str] = mapped_column(String(10))  # YYYY-MM-DD
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
-class AuditEvent(Base):
-    __tablename__ = "audit_events"
+# =============================================================================
+# People: family members and trusted contacts
+# =============================================================================
+
+
+class FamilyContact(Base):
+    """Someone the family may share records with.
+
+    Being on this list grants no access by itself; records are shared one
+    at a time. The person may not have a Tijori account yet ("pending");
+    sharing becomes possible once they sign up.
+    """
+
+    __tablename__ = "family_contacts"
+    __table_args__ = (UniqueConstraint("family_id", "email"),)
+
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
-    actor_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    type: Mapped[str] = mapped_column(String, index=True)
-    detail: Mapped[dict] = mapped_column(JSON, default=dict)
-    prev_hash: Mapped[str] = mapped_column(String, default="")
-    hash: Mapped[str] = mapped_column(String, default="")
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    at_iso: Mapped[str] = mapped_column(String, default="")
+    family_id: Mapped[str] = mapped_column(ForeignKey("families.id"), index=True)
+    email: Mapped[str] = mapped_column(String, index=True)
+    name: Mapped[str] = mapped_column(String(80), default="")
+    relation: Mapped[str] = mapped_column(String(16))  # family | trusted
+    relationship: Mapped[str] = mapped_column(String(40), default="")
+    added_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class PushToken(Base):
+    """A device's Firebase Cloud Messaging token, for event notifications."""
+
+    __tablename__ = "push_tokens"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    token: Mapped[str] = mapped_column(String(4096), unique=True)
+    platform: Mapped[str] = mapped_column(String(16), default="android")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
