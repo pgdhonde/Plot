@@ -1,0 +1,51 @@
+# Starter workflow. Align folders and pin action SHA digests before production use.
+name: Quality and security starter
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  inspect-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure repository standards exist
+        run: |
+          test -f CLAUDE.md
+          test -f docs/SECURITY_ARCHITECTURE.md
+          test -f docs/ZERO_KNOWLEDGE_CRYPTO_SPEC.md
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Python backend checks if detected
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT=''
+          if [ -f backend/pyproject.toml ] || [ -f backend/requirements.txt ]; then ROOT=backend
+          elif [ -f server/pyproject.toml ] || [ -f server/requirements.txt ]; then ROOT=server
+          fi
+          if [ -n "$ROOT" ]; then
+            python -m pip install --upgrade pip
+            if [ -f "$ROOT/requirements.txt" ]; then python -m pip install -r "$ROOT/requirements.txt"; fi
+            python -m pip install ruff pytest bandit pip-audit
+            ruff check "$ROOT"
+            bandit -r "$ROOT" -q -x '*/tests/*'
+            if [ -d "$ROOT/tests" ]; then python -m pytest "$ROOT/tests" -q; else echo 'No backend tests found: baseline gap'; fi
+            if [ -f "$ROOT/requirements.txt" ]; then python -m pip_audit -r "$ROOT/requirements.txt"; fi
+          else
+            echo 'No backend detected; configure mandatory paths before production'
+          fi
+      - name: Flutter checks if detected
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f flutter/pubspec.yaml ] || [ -f app/pubspec.yaml ]; then
+            echo 'Flutter project detected. Add subosito/flutter-action and run flutter pub get, flutter analyze, flutter test before enforcing this gate.'
+          else
+            echo 'No Flutter project at starter paths. Configure actual paths before production.'
+          fi
+  # Add Gitleaks, Semgrep/CodeQL, container/IaC and authorized staging DAST.
+  # This skeleton is deliberately NOT advertised as a complete security gate.

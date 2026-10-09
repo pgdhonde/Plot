@@ -1,0 +1,14 @@
+# Security Review Checklist — Complete for High-Risk Features
+- [ ] Specific user story, data classification and attacker model identified
+- [ ] Trust boundary and zero-knowledge dataflow diagram updated
+- [ ] No protected plaintext/private keys/OTP/tokens in server logs/telemetry/email
+- [ ] Public-key authenticity and key-substitution threat evaluated
+- [ ] Authentication + object/family authorization verified on **every** endpoint and list operation
+- [ ] Revocation semantics correctly state limits of previously decrypted material
+- [ ] Invitation/recovery/emergency abuses and replays covered
+- [ ] Negative tests: cross-family, token tamper, privilege escalation, replay, malformed ciphertext
+- [ ] Dependencies and supply chain reviewed; no high/critical unmitigated vulnerabilities
+- [ ] DB migration compatible with old clients/envelope formats; restore and rollback plan
+- [ ] Performance/capacity impact tested or an explicit test owner assigned
+- [ ] Legal/privacy and retention impacts evaluated
+- [ ] Independent reviewer, outcome, residual risks and follow-up ticket recorded
