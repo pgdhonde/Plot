@@ -10,18 +10,19 @@ def _family(client, u):
     return r.json()["id"]
 
 
-def test_26_categories_served(client):
+def test_34_categories_served(client):
     u = make_user(client, "cat@example.com")
     r = client.get("/api/v1/categories", headers=u["headers"])
     assert r.status_code == 200
     body = r.json()
-    assert body["count"] == 26
+    assert body["count"] == 34
     ids = {c["id"] for c in body["categories"]}
     expected = {
         "property", "insurance", "vehicles", "investments", "bank", "savings", "loans",
         "crypto", "jewellery", "collectibles", "companies", "legal", "evidence", "wills",
         "contacts", "relatives", "friends", "caution", "providers", "health", "history",
         "emergency", "pets", "secrets", "digital", "recipes",
+        "tax", "ids", "vault", "education", "career", "utilities", "traditions", "memories",
     }
     assert ids == expected
 

@@ -125,10 +125,9 @@ from app.services.authz import (
 
 
 
+    owns_record,
     readable_field_scope,
-
-
-
+    readable_record_ids,
     require_membership,
 
 
@@ -363,10 +362,9 @@ def list_records(
 
 
     require_membership(db, user, family_id)
-
-
-
-    q = select(Record).where(Record.family_id == family_id)
+    # Own records plus those shared with this user — not every record in
+    # the family.
+    q = select(Record).where(Record.id.in_(readable_record_ids(db, user, family_id)))
 
 
 
@@ -378,7 +376,9 @@ def list_records(
 
 
 
-    return [_serialize(db, user, r) for r in db.scalars(q)]
+    return [
+        _serialize(db, user, r) for r in db.scalars(q) if can_read_record(db, user, r)
+    ]
 
 
 
@@ -643,14 +643,17 @@ def _serialize(db: Session, user: User, rec: Record) -> RecordOut:
 
 
         owner_user_id=rec.owner_user_id,
-
-
-
+        owner_name=_owner_name(db, user, rec),
         fields=out_fields,
-
-
-
     )
+
+
+def _owner_name(db: Session, user: User, rec: Record) -> str:
+    """Who shared it, for records owned by someone else."""
+    if rec.owner_user_id == user.id:
+        return ""
+    owner = db.get(User, rec.owner_user_id)
+    return (owner.display_name or owner.email) if owner else ""
 
 
 
@@ -1011,7 +1014,8 @@ def list_family_links(
 ) -> list[LinkOut]:
     """All links between records of a family, in one call (readiness scoring)."""
     require_membership(db, user, family_id)
-    record_ids = select(Record.id).where(Record.family_id == family_id)
+    # Only links between records this user can read.
+    record_ids = readable_record_ids(db, user, family_id)
     links = db.scalars(
         select(RecordLink).where(
             RecordLink.from_record.in_(record_ids),
@@ -1154,7 +1158,7 @@ def link_candidates(
 
     for candidate in candidates:
 
-        if not can_read_record(db, user, candidate):
+        if not owns_record(db, user, candidate):
 
             continue
 

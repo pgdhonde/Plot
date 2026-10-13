@@ -27,16 +27,15 @@ def require_membership(db: Session, user: User, family_id: str) -> FamilyMember:
     return member
 
 
-def can_read_record(db: Session, user: User, record: Record) -> bool:
-    # Family members can read records in their family.
-    member = db.scalars(
+def _membership(db: Session, user: User, family_id: str) -> FamilyMember | None:
+    return db.scalars(
         select(FamilyMember).where(
-            FamilyMember.family_id == record.family_id, FamilyMember.user_id == user.id
+            FamilyMember.family_id == family_id, FamilyMember.user_id == user.id
         )
     ).first()
-    if member:
-        return True
-    # Otherwise require an active, unexpired share grant to this user.
+
+
+def _active_grant(db: Session, user: User, record: Record) -> ShareGrant | None:
     grant = db.scalars(
         select(ShareGrant).where(
             ShareGrant.record_id == record.id,
@@ -44,40 +43,56 @@ def can_read_record(db: Session, user: User, record: Record) -> bool:
             ShareGrant.status == "active",
         )
     ).first()
-    if grant and not _expired(grant.expires_at):
-        return True
-    return False
+    if grant is None or _expired(grant.expires_at):
+        return None
+    return grant
+
+
+def owns_record(db: Session, user: User, record: Record) -> bool:
+    """The record's owner, while still in its family, has full access.
+
+    Belonging to the same family is not enough: other members see a record
+    only when it is shared with them (model A — sharing grants access).
+    """
+    return record.owner_user_id == user.id and (
+        _membership(db, user, record.family_id) is not None
+    )
+
+
+def can_read_record(db: Session, user: User, record: Record) -> bool:
+    # The owner, or someone with an active, unexpired share grant.
+    return owns_record(db, user, record) or _active_grant(db, user, record) is not None
 
 
 def can_write_record(db: Session, user: User, record: Record) -> bool:
-    # Only family members with a writing role may mutate.
-    member = db.scalars(
-        select(FamilyMember).where(
-            FamilyMember.family_id == record.family_id, FamilyMember.user_id == user.id
-        )
-    ).first()
+    # Only the owner, and only with a writing role in the family.
+    if record.owner_user_id != user.id:
+        return False
+    member = _membership(db, user, record.family_id)
     return bool(member and member.role in {"owner", "member"})
 
 
 def readable_field_scope(db: Session, user: User, record: Record) -> set[str] | None:
-    """Return None = all fields (family member); set = granted field keys only."""
-    member = db.scalars(
-        select(FamilyMember).where(
-            FamilyMember.family_id == record.family_id, FamilyMember.user_id == user.id
-        )
-    ).first()
-    if member:
+    """Return None = all fields (owner); set = granted field keys only."""
+    if owns_record(db, user, record):
         return None
-    grant = db.scalars(
-        select(ShareGrant).where(
-            ShareGrant.record_id == record.id,
-            ShareGrant.recipient_user_id == user.id,
-            ShareGrant.status == "active",
-        )
-    ).first()
-    if grant and not _expired(grant.expires_at):
+    grant = _active_grant(db, user, record)
+    if grant is not None:
         return set(grant.field_scope or [])
     return set()
+
+
+def readable_record_ids(db: Session, user: User, family_id: str):
+    """SELECT of the ids of a family's records this user may read: their own
+    plus those shared with them (active grants; expiry is checked by callers
+    that need it, via can_read_record)."""
+    shared = select(ShareGrant.record_id).where(
+        ShareGrant.recipient_user_id == user.id, ShareGrant.status == "active"
+    )
+    return select(Record.id).where(
+        Record.family_id == family_id,
+        (Record.owner_user_id == user.id) | Record.id.in_(shared),
+    )
 
 
 def _expired(expires_at: str | None) -> bool:

@@ -313,6 +313,9 @@ class RecordOut(BaseModel):
 
     owner_user_id: str
 
+    # Display name of the owner, set only on records shared by someone else.
+    owner_name: str = ""
+
     fields: list[RecordFieldOut] = []
 
 
@@ -604,9 +607,18 @@ class AttachmentContentOut(BaseModel):
 
 
 class FieldsUpsertIn(BaseModel):
-    """Add fields to a record, replacing any existing field with the same key."""
+    """Add fields to a record, replacing any existing field with the same key,
+    and remove the fields named in ``remove_field_keys``."""
 
-    fields: list[EncField] = Field(min_length=1, max_length=50)
+    fields: list[EncField] = Field(default=[], max_length=50)
+    remove_field_keys: list[str] = Field(default=[], max_length=50)
+
+
+class RecordUpdateIn(BaseModel):
+    """Rename a record or change its type. Omitted values stay as they are."""
+
+    title_meta: str | None = Field(default=None, max_length=120)
+    subtype_meta: str | None = Field(default=None, max_length=80)
 
 
 class SignupResendIn(BaseModel):

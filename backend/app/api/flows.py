@@ -21,7 +21,12 @@ from app.core.db import get_db
 from app.models import FlowRun, Record, User
 from app.schemas import AuthorityIn, FlowIn, FlowStepIn, Sealed
 from app.services.audit import record_event
-from app.services.authz import can_read_record, can_write_record, require_membership
+from app.services.authz import (
+    can_read_record,
+    can_write_record,
+    owns_record,
+    require_membership,
+)
 from app.services.categories import by_id
 from app.services.flow_blueprints import (
     AUTHORITY_GATE_STEP,
@@ -123,7 +128,7 @@ def list_flows(
     record_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> list[dict]:
     rec = db.get(Record, record_id)
-    if rec is None or not can_read_record(db, user, rec):
+    if rec is None or not owns_record(db, user, rec):
         raise HTTPException(status_code=404, detail="not found")
     runs = db.scalars(select(FlowRun).where(FlowRun.record_id == record_id)).all()
     return [_out(r, rec) for r in runs]
@@ -137,7 +142,7 @@ def list_family_flows(
     rows = db.execute(
         select(FlowRun, Record)
         .join(Record, Record.id == FlowRun.record_id)
-        .where(Record.family_id == family_id)
+        .where(Record.family_id == family_id, Record.owner_user_id == user.id)
     ).all()
     return [_out(run, rec) for run, rec in rows]
 

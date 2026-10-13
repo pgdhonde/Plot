@@ -26,7 +26,9 @@ from app.api.deps import get_current_user
 from app.core.db import get_db
 from app.core.ratelimit import limiter
 from app.models import (
+    Family,
     FamilyContact,
+    FamilyMember,
     Record,
     RecordField,
     ShareGrant,
@@ -264,24 +266,32 @@ def revoke_share(
 def shared_with_me(
     user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> list[dict]:
-    """Records other people have shared with me (active, not expired)."""
+    """Records other people have shared with me (active, not expired), with
+    the family each comes from. Records from families I belong to are left
+    out: they appear in that family's own space."""
     grants = db.scalars(
         select(ShareGrant).where(
             ShareGrant.recipient_user_id == user.id, ShareGrant.status == "active"
         )
     ).all()
+    my_families = set(
+        db.scalars(select(FamilyMember.family_id).where(FamilyMember.user_id == user.id))
+    )
     out = []
     for g in grants:
         if _expired(g.expires_at):
             continue
         rec = db.get(Record, g.record_id)
-        if rec is None:
+        if rec is None or rec.family_id in my_families:
             continue
         owner = db.get(User, rec.owner_user_id)
+        family = db.get(Family, rec.family_id)
         out.append(
             {
                 "id": g.id,
                 "record_id": g.record_id,
+                "family_id": rec.family_id,
+                "family_name": family.name_meta if family else "",
                 "category": rec.category,
                 "subtype_meta": rec.subtype_meta,
                 "title_meta": rec.title_meta,

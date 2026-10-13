@@ -37,7 +37,7 @@ KIND = "daily_summary"
 
 
 def counts_for(db: Session, user: User, today: date) -> dict[str, int]:
-    """Open activities in the user's families, by urgency."""
+    """Open activities on the user's own records, by urgency."""
     family_ids = select(FamilyMember.family_id).where(FamilyMember.user_id == user.id)
     soon = (today + timedelta(days=SOON_DAYS)).isoformat()
     dues = db.scalars(
@@ -45,6 +45,7 @@ def counts_for(db: Session, user: User, today: date) -> dict[str, int]:
         .join(Record, Record.id == Activity.record_id)
         .where(
             Record.family_id.in_(family_ids),
+            Record.owner_user_id == user.id,
             Activity.status == "Open",
             Activity.due.is_not(None),
             Activity.due <= soon,  # ISO dates compare correctly as text

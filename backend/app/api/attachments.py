@@ -25,6 +25,7 @@ from app.schemas import (
     AttachmentOut,
     FieldsUpsertIn,
     RecordOut,
+    RecordUpdateIn,
     Sealed,
 )
 from app.services.audit import record_event
@@ -205,16 +206,22 @@ def upsert_fields(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> RecordOut:
-    """Add or replace encrypted fields on an existing record.
+    """Add, replace or remove encrypted fields on an existing record.
 
     A replaced field gets a fresh DEK, so any share grant on the old value
-    stops covering it (the recipient must be re-granted).
+    stops covering it (the recipient must be re-granted). A removed field's
+    ciphertext and every wrapped copy of its DEK are deleted.
     """
     rec = _writable_record(db, user, record_id)
     key = _owner_key(db, user.id)
     keys = {f.field_key for f in body.fields}
+    removed = set(body.remove_field_keys) - keys
+    if not keys and not removed:
+        raise HTTPException(status_code=422, detail="nothing to update")
     old = db.scalars(
-        select(RecordField).where(RecordField.record_id == rec.id, RecordField.field_key.in_(keys))
+        select(RecordField).where(
+            RecordField.record_id == rec.id, RecordField.field_key.in_(keys | removed)
+        )
     ).all()
     for field in old:
         for wrapped in db.scalars(
@@ -232,6 +239,29 @@ def upsert_fields(
         db,
         user.id,
         "record.fields_updated",
-        {"record_id": rec.id, "field_keys": sorted(keys), "replaced": len(old)},
+        {
+            "record_id": rec.id,
+            "field_keys": sorted(keys),
+            "removed_field_keys": sorted(removed),
+            "replaced": len(old),
+        },
     )
+    return _serialize(db, user, rec)
+
+
+@router.patch("/records/{record_id}", response_model=RecordOut)
+def update_record(
+    record_id: str,
+    body: RecordUpdateIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> RecordOut:
+    """Rename a record or change its type (plaintext labels only)."""
+    rec = _writable_record(db, user, record_id)
+    if body.title_meta is not None:
+        rec.title_meta = body.title_meta.strip()
+    if body.subtype_meta is not None:
+        rec.subtype_meta = body.subtype_meta.strip()
+    db.commit()
+    record_event(db, user.id, "record.updated", {"record_id": rec.id})
     return _serialize(db, user, rec)

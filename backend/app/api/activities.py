@@ -19,7 +19,12 @@ from app.core.db import get_db
 from app.models import Activity, ObjectCrypto, Record, User, UserKey, WrappedDEK
 from app.schemas import ActivityIn, ActivityOut, ActivityUpdate, Sealed
 from app.services.audit import record_event
-from app.services.authz import can_read_record, can_write_record, require_membership
+from app.services.authz import (
+    can_read_record,
+    can_write_record,
+    owns_record,
+    require_membership,
+)
 
 router = APIRouter()
 
@@ -149,7 +154,9 @@ def list_record_activities(
     db: Session = Depends(get_db),
 ) -> list[ActivityOut]:
     rec = db.get(Record, record_id)
-    if rec is None or not can_read_record(db, user, rec):
+    # A record's tasks and reminders are the owner's; sharing the record
+    # doesn't share them.
+    if rec is None or not owns_record(db, user, rec):
         raise HTTPException(status_code=404, detail="not found")
     key = _active_key(db, user)
     acts = db.scalars(select(Activity).where(Activity.record_id == rec.id)).all()
@@ -166,7 +173,7 @@ def list_family_activities(
     """Everything across the family, for the Activity tab and dashboard."""
     require_membership(db, user, family_id)
     q = select(Activity).join(Record, Record.id == Activity.record_id).where(
-        Record.family_id == family_id
+        Record.family_id == family_id, Record.owner_user_id == user.id
     )
     if status in ("Open", "Done"):
         q = q.where(Activity.status == status)

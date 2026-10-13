@@ -133,3 +133,87 @@ def test_upsert_fields_replaces_value(client):
     assert d.decrypt_field(fields[0]) == "Flat 1203, Lodha Park"
 
     assert client.get("/api/v1/audit/verify", headers=u["headers"]).json()["intact"] is True
+
+
+def test_upsert_removes_cleared_fields_and_their_keys(client):
+    from app.models import ObjectCrypto, RecordField, WrappedDEK
+
+    u = make_user(client, "clear@example.com")
+    rec = _record(client, u, _family(client, u))
+    d = u["device"]
+    client.post(
+        f"/api/v1/records/{rec}/fields",
+        json={
+            "fields": [
+                d.encrypt_field("Lender", "HDFC"),
+                d.encrypt_field("Loan reference", "LN-1"),
+            ]
+        },
+        headers=u["headers"],
+    )
+    db = _db(client)
+    old = db.scalars(
+        select(RecordField).where(RecordField.record_id == rec, RecordField.field_key == "Lender")
+    ).one()
+    old_crypto = old.crypto_id
+
+    r = client.post(
+        f"/api/v1/records/{rec}/fields",
+        json={
+            "fields": [d.encrypt_field("Loan reference", "LN-2")],
+            "remove_field_keys": ["Lender"],
+        },
+        headers=u["headers"],
+    )
+    assert r.status_code == 200, r.text
+    fields = r.json()["fields"]
+    assert [f["field_key"] for f in fields] == ["Loan reference"]
+    assert d.decrypt_field(fields[0]) == "LN-2"
+
+    db = _db(client)
+    assert db.get(ObjectCrypto, old_crypto) is None
+    assert db.scalars(select(WrappedDEK).where(WrappedDEK.crypto_id == old_crypto)).all() == []
+
+    # Removing alone works; an empty update is rejected.
+    r = client.post(
+        f"/api/v1/records/{rec}/fields",
+        json={"remove_field_keys": ["Loan reference"]},
+        headers=u["headers"],
+    )
+    assert r.status_code == 200 and r.json()["fields"] == []
+    assert client.post(
+        f"/api/v1/records/{rec}/fields", json={}, headers=u["headers"]
+    ).status_code == 422
+
+
+def test_rename_record_family_only(client):
+    owner = make_user(client, "rename@example.com")
+    outsider = make_user(client, "rename-out@example.com")
+    rec = _record(client, owner, _family(client, owner))
+
+    r = client.patch(
+        f"/api/v1/records/{rec}",
+        json={"title_meta": "  Pune flat ", "subtype_meta": "Residential"},
+        headers=owner["headers"],
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["title_meta"] == "Pune flat"
+    assert r.json()["subtype_meta"] == "Residential"
+
+    # Omitted values stay as they are.
+    r = client.patch(
+        f"/api/v1/records/{rec}", json={"title_meta": "Home"}, headers=owner["headers"]
+    )
+    assert r.json()["subtype_meta"] == "Residential"
+
+    assert client.patch(
+        f"/api/v1/records/{rec}", json={"title_meta": "x"}, headers=outsider["headers"]
+    ).status_code in (403, 404)
+    assert client.post(
+        f"/api/v1/records/{rec}/fields",
+        json={"remove_field_keys": ["Lender"]},
+        headers=outsider["headers"],
+    ).status_code in (403, 404)
+    assert client.patch(
+        f"/api/v1/records/{rec}", json={"title_meta": "x" * 121}, headers=owner["headers"]
+    ).status_code == 422
