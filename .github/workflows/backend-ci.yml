@@ -4,7 +4,7 @@ on:
   pull_request:
     paths: ["backend/**", ".github/workflows/backend-ci.yml"]
   push:
-    branches: [main, feat/family-os-frontend-mockup]
+    branches: [main, feat/tijori-full-app, feat/family-os-frontend-mockup]
     paths: ["backend/**", ".github/workflows/backend-ci.yml"]
 
 permissions:

@@ -4,7 +4,7 @@ on:
   pull_request:
     paths: ["mobile/**", ".github/workflows/mobile-ci.yml"]
   push:
-    branches: [main, feat/family-os-frontend-mockup]
+    branches: [main, feat/tijori-full-app, feat/family-os-frontend-mockup]
     paths: ["mobile/**", ".github/workflows/mobile-ci.yml"]
 
 permissions:
