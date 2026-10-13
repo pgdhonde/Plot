@@ -125,6 +125,12 @@ class ReminderService {
   /// off by default for most apps). Asks for whichever is missing — Android
   /// opens its settings page — and reports what is now allowed.
   Future<({bool exact, bool fullScreen})> ensureAlarmPermissions() async {
+    if (isSupported && Platform.isIOS) {
+      // iOS rings at the exact minute and has no full-screen alarms for
+      // ordinary apps; only notification permission is needed.
+      final allowed = await requestPermission();
+      return (exact: allowed, fullScreen: allowed);
+    }
     if (!isSupported || !Platform.isAndroid) {
       return (exact: false, fullScreen: false);
     }
@@ -143,6 +149,10 @@ class ReminderService {
       fullScreen: fullScreen ?? false,
     );
   }
+
+  /// Android alarms open full screen over the lock screen; iOS ones are
+  /// time-sensitive notifications with an alarm sound and buttons.
+  bool get alarmsOpenFullScreen => isSupported && Platform.isAndroid;
 
   Future<bool> canRingExactly() async {
     if (!isSupported || !Platform.isAndroid) return false;
@@ -399,12 +409,35 @@ const snoozeMinutes = 10;
 /// clears lower ids) never cancels a snooze.
 const alarmSnoozeIdBase = 50000;
 
-const _initSettings = InitializationSettings(
-  android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+/// iOS shows an alarm's Snooze / Dismiss buttons from this category.
+const alarmCategoryId = 'tijori_alarm';
+
+/// Bundled with the iOS app (ios/Runner/tijori_alarm.wav): iOS can't use the
+/// phone's alarm tone, and custom notification sounds must be under 30 s.
+const iosAlarmSound = 'tijori_alarm.wav';
+
+final _initSettings = InitializationSettings(
+  android: const AndroidInitializationSettings('@mipmap/ic_launcher'),
   iOS: DarwinInitializationSettings(
     requestAlertPermission: false,
     requestBadgePermission: false,
     requestSoundPermission: false,
+    notificationCategories: [
+      DarwinNotificationCategory(
+        alarmCategoryId,
+        actions: [
+          DarwinNotificationAction.plain(
+            alarmSnoozeAction,
+            'Snooze $snoozeMinutes min',
+          ),
+          DarwinNotificationAction.plain(
+            alarmDismissAction,
+            'Dismiss',
+            options: const {DarwinNotificationActionOption.destructive},
+          ),
+        ],
+      ),
+    ],
   ),
 );
 
@@ -479,8 +512,14 @@ final _alarmDetails = NotificationDetails(
       ),
     ],
   ),
+  // iOS has no full-screen alarms for ordinary apps: a time-sensitive
+  // notification (breaks through Focus once the capability is enabled) with
+  // its own sound and Snooze / Dismiss buttons is the closest.
   iOS: const DarwinNotificationDetails(
     interruptionLevel: InterruptionLevel.timeSensitive,
+    categoryIdentifier: alarmCategoryId,
+    presentSound: true,
+    sound: iosAlarmSound,
   ),
 );
 

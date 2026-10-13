@@ -63,8 +63,11 @@ class PushService {
   Future<void> register(ApiClient api) async {
     if (!await init()) return;
     try {
-      await FirebaseMessaging.instance.requestPermission();
-      final token = await FirebaseMessaging.instance.getToken();
+      final messaging = FirebaseMessaging.instance;
+      final settings = await messaging.requestPermission();
+      if (settings.authorizationStatus == AuthorizationStatus.denied) return;
+      if (Platform.isIOS && !await _apnsReady(messaging)) return;
+      final token = await messaging.getToken();
       if (token == null) return;
       _token = token;
       await _send(api, token);
@@ -76,6 +79,17 @@ class PushService {
     } catch (_) {
       // Push is optional; never block sign-in on it.
     }
+  }
+
+  /// On iOS, Firebase can only issue a token once Apple's push token has
+  /// arrived, which can take a moment after permission is granted. False if
+  /// it never comes (simulator, or push not enabled for the app).
+  Future<bool> _apnsReady(FirebaseMessaging messaging) async {
+    for (var i = 0; i < 10; i++) {
+      if (await messaging.getAPNSToken() != null) return true;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    return false;
   }
 
   Future<void> _send(ApiClient api, String token) =>

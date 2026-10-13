@@ -294,6 +294,17 @@ class _ActivityEditorState extends State<_ActivityEditor> {
     final reminders = context.read<AppState>().reminders;
     final allowed = await reminders.ensureAlarmPermissions();
     if (!mounted) return;
+    if (!reminders.alarmsOpenFullScreen) {
+      // iOS: only notification permission matters.
+      if (!allowed.exact) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          duration: Duration(seconds: 8),
+          content: Text('Turn on notifications for Tijori in Settings so '
+              'the alarm can ring.'),
+        ));
+      }
+      return;
+    }
     final missing = [
       if (!allowed.fullScreen)
         "'Full screen notifications' (so it opens full screen)",
@@ -511,9 +522,12 @@ class _ActivityEditorState extends State<_ActivityEditor> {
                   onChanged: _setAlarm,
                   secondary: const Icon(Icons.alarm_on),
                   title: const Text('Ring like an alarm'),
-                  subtitle: const Text(
-                    'Rings until you dismiss or snooze it, full screen — '
-                    'even when the phone is locked.',
+                  subtitle: Text(
+                    context.read<AppState>().reminders.alarmsOpenFullScreen
+                        ? 'Rings until you dismiss or snooze it, full screen '
+                            '— even when the phone is locked.'
+                        : 'Rings with an alarm sound and Snooze / Dismiss '
+                            'buttons — even when the phone is locked.',
                   ),
                 ),
               const SizedBox(height: 14),
