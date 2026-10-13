@@ -183,40 +183,15 @@ class _InboxScreenState extends State<InboxScreen> {
                       child: Padding(
                         padding: EdgeInsets.all(20),
                         child: Text(
-                          'When someone shares a record with you, it appears '
-                          'here. Only the details they chose are visible.',
+                          'Records shared with you from families you are '
+                          "not part of appear here, grouped by family. Only "
+                          'the details they chose are visible.',
                           style: TextStyle(color: TijoriTheme.muted),
                         ),
                       ),
                     )
                   else
-                    Card(
-                      child: Column(
-                        children: [
-                          for (final s in _shared)
-                            ListTile(
-                              leading: const Icon(Icons.folder_shared_outlined),
-                              title: Text(
-                                s.title.isEmpty
-                                    ? context
-                                        .read<AppState>()
-                                        .categoryName(s.category)
-                                    : s.title,
-                              ),
-                              subtitle: Text(
-                                'From ${s.sharedBy} · ${s.fields.length} '
-                                '${s.fields.length == 1 ? 'detail' : 'details'}',
-                              ),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => SharedRecordScreen(item: s),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
+                    SharedWithYouList(items: _shared),
                 ],
               ),
             ),

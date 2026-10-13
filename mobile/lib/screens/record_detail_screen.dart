@@ -2,13 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
+import '../models/record_link_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import 'edit_record_screen.dart';
 import '../widgets/connected_information_section.dart';
 import '../widgets/activity_widgets.dart';
 import '../widgets/attachments_section.dart';
 import '../widgets/flow_widgets.dart';
 import '../widgets/readiness_widgets.dart';
+import '../widgets/record_form.dart';
 import '../widgets/share_widgets.dart';
 
 /// Shows a record's decrypted fields (decryption happens on-device).
@@ -28,6 +31,7 @@ class RecordDetailScreen extends StatefulWidget {
 class _RecordDetailScreenState
     extends State<RecordDetailScreen> {
   Map<String, String>? _decrypted;
+  late Record _record = widget.record;
 
   @override
   void initState() {
@@ -35,10 +39,26 @@ class _RecordDetailScreenState
     _decrypt();
   }
 
+  Future<void> _edit() async {
+    final values = _decrypted;
+    if (values == null) return;
+    final result = await Navigator.of(context).push<RecordEditResult>(
+      MaterialPageRoute(
+        builder: (_) => EditRecordScreen(record: _record, values: values),
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      _record = result.record;
+      _decrypted = null;
+    });
+    await _decrypt();
+  }
+
   Future<void> _decrypt() async {
     final Map<String, String> values;
     try {
-      values = await context.read<AppState>().decryptRecord(widget.record);
+      values = await context.read<AppState>().decryptRecord(_record);
     } on StateError {
       // This device doesn't hold the account's keys.
       if (mounted) setState(() => _decrypted = const {});
@@ -54,11 +74,19 @@ class _RecordDetailScreenState
 
   @override
   Widget build(BuildContext context) {
-    final r = widget.record;
+    final r = _record;
+    final state = context.watch<AppState>();
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(r.title.isEmpty ? r.category : r.title),
+        title: Text(r.title.isEmpty ? state.categoryName(r.category) : r.title),
+        actions: [
+          IconButton(
+            tooltip: 'Edit',
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: _decrypted == null ? null : _edit,
+          ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(20),
@@ -67,7 +95,7 @@ class _RecordDetailScreenState
             spacing: 8,
             runSpacing: 8,
             children: [
-              _Pill(text: r.category),
+              _Pill(text: state.categoryName(r.category)),
               if (r.subtype.isNotEmpty) _Pill(text: r.subtype),
               const _Pill(
                 text: 'encrypted',
@@ -105,51 +133,29 @@ class _RecordDetailScreenState
               ),
             )
           else
-            Card(
-              child: Column(
-                children: _decrypted!.entries
-                    .map(
-                      (e) => ListTile(
-                        title: Text(
-                          e.key,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: TijoriTheme.muted,
-                          ),
-                        ),
-                        subtitle: Text(
-                          e.value,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            color: TijoriTheme.ink,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    )
-                    .toList(),
-              ),
-            ),
-          const SizedBox(height: 26),
-
-          RecordReadinessCard(record: widget.record),
+            RecordDetailsView(values: _decrypted!),
+          const SizedBox(height: 12),
 
           const SizedBox(height: 26),
 
-          AttachmentsSection(record: widget.record),
+          RecordReadinessCard(record: r),
 
           const SizedBox(height: 26),
 
-          RecordActivitiesSection(record: widget.record),
+          AttachmentsSection(record: r),
 
           const SizedBox(height: 26),
 
-          RecordPlansSection(record: widget.record),
+          RecordActivitiesSection(record: r),
+
+          const SizedBox(height: 26),
+
+          RecordPlansSection(record: r),
 
           const SizedBox(height: 26),
 
           ConnectedInformationSection(
-            record: widget.record,
+            record: r,
           ),
 
           const SizedBox(height: 30),

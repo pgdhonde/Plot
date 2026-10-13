@@ -5,6 +5,7 @@ import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/readiness_widgets.dart';
+import '../widgets/share_widgets.dart';
 import 'add_record_screen.dart';
 import 'record_detail_screen.dart';
 
@@ -68,6 +69,7 @@ class CategoryDetailScreen extends StatelessWidget {
                     ),
                   ),
                 )),
+          SharedInFamilyList(records: state.sharedForCategory(category.id)),
           const SizedBox(height: 80),
         ],
       ),

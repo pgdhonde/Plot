@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/models.dart';
 import '../state/app_state.dart';
 import 'activity_screen.dart';
 import 'categories_screen.dart';
@@ -80,10 +81,36 @@ class _HomeShellState extends State<HomeShell> {
             const SizedBox(width: 10),
             if (state.activeFamily != null)
               Flexible(
-                child: Text('· ${state.activeFamily!.name} family',
-                    overflow: TextOverflow.ellipsis,
-                    style:
-                        const TextStyle(fontSize: 12, color: Colors.black54)),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () => showFamilySwitcher(context),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEEF4FD),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            '${state.activeFamily!.name} family',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF204F9E),
+                            ),
+                          ),
+                        ),
+                        const Icon(Icons.expand_more,
+                            size: 18, color: Color(0xFF204F9E)),
+                      ],
+                    ),
+                  ),
+                ),
               ),
           ],
         ),
@@ -194,3 +221,110 @@ class _KeysMissingBanner extends StatelessWidget {
     );
   }
 }
+
+/// Lists the families this user belongs to; picking one shows its records.
+/// Also links to records shared from families they aren't part of.
+Future<void> showFamilySwitcher(BuildContext context) async {
+  final state = context.read<AppState>();
+  final choice = await showModalBottomSheet<Object>(
+    context: context,
+    showDragHandle: true,
+    builder: (ctx) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 0, 20, 4),
+            child: Text(
+              'Your families',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Text(
+              "Each family has its own records. Others in a family only see "
+              'what you share with them.',
+              style: TextStyle(color: Colors.black54, fontSize: 12.5),
+            ),
+          ),
+          for (final f in state.families)
+            ListTile(
+              leading: CircleAvatar(
+                backgroundColor: const Color(0xFFEEF4FD),
+                child: Text(
+                  f.name.isEmpty ? '?' : f.name[0].toUpperCase(),
+                  style: const TextStyle(color: Color(0xFF204F9E)),
+                ),
+              ),
+              title: Text('${f.name} family'),
+              subtitle: Text(_roleLabel(f.role)),
+              trailing: f.id == state.activeFamily?.id
+                  ? const Icon(Icons.check_circle, color: Color(0xFF1E8E3E))
+                  : null,
+              onTap: () => Navigator.pop(ctx, f),
+            ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.folder_shared_outlined),
+            title: const Text('Shared with you'),
+            subtitle: const Text("From families you aren't part of"),
+            onTap: () => Navigator.pop(ctx, 'shared'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.add),
+            title: const Text('Start a new family'),
+            onTap: () => Navigator.pop(ctx, 'new'),
+          ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    ),
+  );
+  if (!context.mounted) return;
+  if (choice is Family) {
+    if (choice.id != state.activeFamily?.id) await state.switchFamily(choice);
+  } else if (choice == 'shared') {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const InboxScreen()),
+    );
+  } else if (choice == 'new') {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Start a new family'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(
+            labelText: 'Family name',
+            hintText: 'e.g. Kulkarni',
+            helperText: "People you share records with will see this name.",
+            helperMaxLines: 2,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: const Text('Create'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name != null && name.isNotEmpty) await state.createFamily(name);
+  }
+}
+
+String _roleLabel(String role) => switch (role) {
+      'owner' => 'You manage this family',
+      'viewer' => 'Viewer',
+      _ => 'Member',
+    };

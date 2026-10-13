@@ -22,6 +22,8 @@ import '../models/models.dart';
 
 import '../models/record_link_models.dart';
 
+import '../core/family_plan.dart';
+
 import '../core/readiness.dart';
 
 import '../core/push_service.dart';
@@ -152,6 +154,13 @@ SecretKey? _userRootKey;// ignore: unused_field
   List<Category> categories = [];
 
   List<Family> families = [];
+
+  /// Records in the active family that other members shared with me.
+  List<Record> sharedInFamily = [];
+
+  /// Setup answers and checklist progress for the active family. Kept on
+  /// this device only (encrypted storage), never sent to the server.
+  FamilyPlan plan = FamilyPlan();
 
 
 
@@ -1241,6 +1250,8 @@ SecretKey? _userRootKey;// ignore: unused_field
     families = [];
 
     records = [];
+    sharedInFamily = [];
+    plan = FamilyPlan();
 
     activeFamily = null;
 
@@ -1310,6 +1321,8 @@ SecretKey? _userRootKey;// ignore: unused_field
     families = [];
 
     records = [];
+    sharedInFamily = [];
+    plan = FamilyPlan();
 
     activeFamily = null;
 
@@ -1497,18 +1510,14 @@ SecretKey? _userRootKey;// ignore: unused_field
 
 
 
-  void switchFamily(
-
-    Family family,
-
-  ) {
-
+  /// Shows [family]'s records (and what its members shared with me).
+  Future<void> switchFamily(Family family) async {
     activeFamily = family;
-
-
-
-    loadRecords();
-
+    records = [];
+    sharedInFamily = [];
+    plan = FamilyPlan();
+    notifyListeners();
+    await loadRecords();
   }
 
 
@@ -1545,27 +1554,18 @@ SecretKey? _userRootKey;// ignore: unused_field
 
 
 
-    records =
-
-        res
-
-            .map(
-
-              (r) =>
-
-                  Record.fromJson(
-
-                r as Map<
-
-                    String,
-
-                    dynamic>,
-
-              ),
-
-            )
-
-            .toList();
+    final all = [
+      for (final r in res) Record.fromJson(r as Map<String, dynamic>),
+    ];
+    // My own records drive readiness, tasks and plans; records family
+    // members shared with me are listed separately.
+    records = [for (final r in all) if (r.ownerUserId == userId) r];
+    sharedInFamily = [for (final r in all) if (r.ownerUserId != userId) r];
+    try {
+      plan = FamilyPlan.decode(await store.readFamilyPlan(activeFamily!.id));
+    } catch (_) {
+      plan = FamilyPlan();
+    }
 
 
 
@@ -1596,6 +1596,10 @@ SecretKey? _userRootKey;// ignore: unused_field
     }
     return categoryId;
   }
+
+  /// Records in [categoryId] that family members shared with me.
+  List<Record> sharedForCategory(String categoryId) =>
+      [for (final r in sharedInFamily) if (r.category == categoryId) r];
 
   List<Record> recordsForCategory(
 
@@ -2082,6 +2086,114 @@ SecretKey? _userRootKey;// ignore: unused_field
     return updated;
   }
 
+  /// Saves an edit to [record]. Changed values are encrypted here with fresh
+  /// keys, cleared values are deleted, and the name/type are updated when
+  /// given. People the record is shared with keep seeing the details they
+  /// were given: their keys for the new values are re-wrapped on this device.
+  Future<RecordEditResult> editRecord({
+    required Record record,
+    required Map<String, String> changed,
+    String? title,
+    String? subtype,
+  }) async {
+    var updated = record;
+    if (title != null || subtype != null) {
+      final res = await api.patch('/records/${record.id}', {
+        if (title != null) 'title_meta': title,
+        if (subtype != null) 'subtype_meta': subtype,
+      });
+      updated = Record.fromJson(res as Map<String, dynamic>);
+    }
+
+    final values = {
+      for (final e in changed.entries)
+        if (e.value.trim().isNotEmpty) e.key: e.value.trim(),
+    };
+    final removed = [
+      for (final e in changed.entries)
+        if (e.value.trim().isEmpty) e.key,
+    ];
+    if (values.isNotEmpty || removed.isNotEmpty) {
+      final (keyPair, publicKey) = _identity();
+      final fields = [
+        for (final e in values.entries)
+          (await crypto.encryptField(
+            fieldKey: e.key,
+            plaintext: e.value,
+            recipientPublicKey: publicKey,
+            senderKeyPair: keyPair,
+          ))
+              .toJson(),
+      ];
+      final res = await api.post('/records/${record.id}/fields', {
+        'fields': fields,
+        'remove_field_keys': removed,
+      });
+      updated = Record.fromJson(res as Map<String, dynamic>);
+    }
+    records = [for (final r in records) r.id == record.id ? updated : r];
+    notifyListeners();
+
+    if (values.isEmpty) return RecordEditResult(record: updated);
+    var sharedWith = 0;
+    var failures = 0;
+    final present = {for (final f in updated.fields) f.fieldKey};
+    for (final grant in await loadRecordShares(record.id)) {
+      if (!grant.fields.any(values.containsKey)) continue;
+      final scope = grant.fields.where(present.contains).toList();
+      try {
+        await shareRecord(
+          record: updated,
+          email: grant.email,
+          fieldKeys: scope,
+          expiresAt: grant.expiresAt,
+        );
+        sharedWith++;
+      } catch (e) {
+        debugPrint('Re-sharing edited details failed: $e');
+        failures++;
+      }
+    }
+    return RecordEditResult(
+      record: updated,
+      sharedWith: sharedWith,
+      shareFailures: failures,
+    );
+  }
+
+  /// Saves the setup answers / progress for the active family.
+  Future<void> savePlan(FamilyPlan updated) async {
+    plan = updated;
+    notifyListeners();
+    final family = activeFamily;
+    if (family == null) return;
+    try {
+      await store.saveFamilyPlan(family.id, updated.encode());
+    } catch (e) {
+      debugPrint('Saving the family plan failed: $e');
+    }
+  }
+
+  /// A plan item was added (or the user said it doesn't apply).
+  Future<void> markPlanItem(String itemId, {bool skipped = false}) async {
+    if (skipped) {
+      plan.skipped.add(itemId);
+    } else {
+      plan.completed.add(itemId);
+    }
+    await savePlan(plan);
+  }
+
+  /// The active family's records connected to [recordId].
+  List<Record> connectedRecords(String recordId) {
+    final ids = {
+      for (final l in familyLinks)
+        if (l.fromRecord == recordId || l.toRecord == recordId)
+          l.otherRecordId(recordId),
+    };
+    return [for (final r in records) if (ids.contains(r.id)) r];
+  }
+
   // ---------------------------------------------------------------------------
   // Activities (tasks, reminders, alerts, risks)
   // ---------------------------------------------------------------------------
@@ -2517,6 +2629,71 @@ SecretKey? _userRootKey;// ignore: unused_field
     await api.delete('/shares/$grantId');
   }
 
+  /// Shares each of [connected] with [email]: the details in [fieldKeys]
+  /// for that record, or all of them when it isn't listed. Returns the
+  /// records that could not be shared.
+  Future<List<Record>> shareConnectedRecords({
+    required List<Record> connected,
+    required String email,
+    DateTime? expiresAt,
+    Map<String, List<String>> fieldKeys = const {},
+  }) async {
+    final failed = <Record>[];
+    for (final record in connected) {
+      final keys = fieldKeys[record.id] ??
+          [for (final f in record.fields) f.fieldKey];
+      if (keys.isEmpty) continue;
+      try {
+        await shareRecord(
+          record: record,
+          email: email,
+          fieldKeys: keys,
+          expiresAt: expiresAt,
+        );
+      } catch (e) {
+        debugPrint('Sharing connected record failed: $e');
+        failed.add(record);
+      }
+    }
+    return failed;
+  }
+
+  /// Removes [email]'s access to the records connected to [recordId].
+  Future<void> revokeConnectedShares(String recordId, String email) async {
+    for (final record in connectedRecords(recordId)) {
+      for (final grant in await loadRecordShares(record.id)) {
+        if (grant.email.toLowerCase() == email.toLowerCase()) {
+          await revokeShare(grant.id);
+        }
+      }
+    }
+  }
+
+  /// For a record shared with me: the records connected to it that were
+  /// shared with me too, decrypted on this device. Connected records that
+  /// weren't shared stay hidden (the server doesn't list them).
+  Future<List<SharedConnection>> loadSharedConnections(String recordId) async {
+    final result = <SharedConnection>[];
+    for (final link in await loadRecordLinks(recordId)) {
+      try {
+        final record = Record.fromJson(
+          await api.get('/records/${link.otherRecordId(recordId)}')
+              as Map<String, dynamic>,
+        );
+        final values = await decryptRecord(record);
+        if (values.isEmpty) continue;
+        result.add(SharedConnection(
+          record: record,
+          relationship: link.relationship,
+          values: values,
+        ));
+      } on ApiException {
+        // No longer shared with me.
+      }
+    }
+    return result;
+  }
+
   Future<List<SharedWithMeItem>> loadSharedWithMe() async {
     final res = await api.get('/shares') as List;
     return [
@@ -2545,6 +2722,7 @@ SecretKey? _userRootKey;// ignore: unused_field
       'confirm': 'DELETE',
     });
     await reminders.cancelAll().catchError((_) {});
+    await store.deleteFamilyPlans().catchError((_) {});
     await store.wipeCryptoIdentity(); // scoped to this account
     await store.clearSession();
     authenticated = false;

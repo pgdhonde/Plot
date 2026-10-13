@@ -57,6 +57,7 @@ class Record {
     required this.title,
     required this.ownerUserId,
     required this.fields,
+    this.ownerName = '',
   });
 
   final String id;
@@ -67,6 +68,9 @@ class Record {
   final String ownerUserId;
   final List<EncryptedField> fields;
 
+  /// Who shared it, on records owned by someone else (empty for my own).
+  final String ownerName;
+
   factory Record.fromJson(Map<String, dynamic> j) => Record(
         id: j['id'] as String,
         familyId: j['family_id'] as String,
@@ -74,6 +78,7 @@ class Record {
         subtype: (j['subtype_meta'] ?? '') as String,
         title: (j['title_meta'] ?? '') as String,
         ownerUserId: j['owner_user_id'] as String,
+        ownerName: (j['owner_name'] ?? '') as String,
         fields: (j['fields'] as List)
             .map((f) => EncryptedField.fromJson(f as Map<String, dynamic>))
             .toList(),

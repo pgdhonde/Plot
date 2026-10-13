@@ -3,10 +3,13 @@ import 'package:provider/provider.dart';
 
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/share_widgets.dart';
 import '../widgets/activity_widgets.dart';
 import '../widgets/readiness_widgets.dart';
 import 'category_detail_screen.dart';
-import 'people_screen.dart';
+import 'family_plan_screen.dart';
+import 'family_universe_screen.dart';
+import 'onboarding_screen.dart';
 import 'record_detail_screen.dart';
 
 class DashboardScreen extends StatelessWidget {
@@ -41,6 +44,10 @@ class DashboardScreen extends StatelessWidget {
                   fontWeight: FontWeight.w700,
                   color: TijoriTheme.brand)),
           const SizedBox(height: 20),
+          const _PlanCard(),
+          const SizedBox(height: 16),
+          const UniverseEntryCard(),
+          const SizedBox(height: 16),
           _ReadinessCard(score: score, ready: ready, total: records.length),
           Align(
             alignment: Alignment.centerRight,
@@ -116,6 +123,7 @@ class DashboardScreen extends StatelessWidget {
                     ),
                   ),
                 )),
+          SharedInFamilyList(records: state.sharedInFamily),
         ],
       ),
     );
@@ -203,8 +211,7 @@ class _CreateFamilyPromptState extends State<_CreateFamilyPrompt> {
     super.dispose();
   }
 
-  /// Create the family, then go straight to adding family members and
-  /// trusted contacts (skippable).
+  /// Create the family, then go straight to the short setup (skippable).
   Future<void> _create() async {
     // This prompt disappears once the family exists; keep the navigator.
     final navigator = Navigator.of(context);
@@ -213,7 +220,7 @@ class _CreateFamilyPromptState extends State<_CreateFamilyPrompt> {
     if (state.families.isEmpty) return;
     await state.loadContacts();
     navigator.push(MaterialPageRoute(
-      builder: (_) => const PeopleScreen(onboarding: true),
+      builder: (_) => const OnboardingScreen(),
     ));
   }
 
@@ -235,7 +242,12 @@ class _CreateFamilyPromptState extends State<_CreateFamilyPrompt> {
             const SizedBox(height: 20),
             TextField(
                 controller: _name,
-                decoration: const InputDecoration(labelText: 'Family name')),
+                decoration: const InputDecoration(
+                  labelText: 'Family name',
+                  helperText: 'People you share records with will see this '
+                      'name.',
+                  helperMaxLines: 2,
+                )),
             const SizedBox(height: 16),
             FilledButton(
               onPressed: state.loading ? null : _create,
@@ -244,6 +256,82 @@ class _CreateFamilyPromptState extends State<_CreateFamilyPrompt> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Before setup: an invitation to the 1-minute setup. After: progress on
+/// the family plan and the next thing to add.
+class _PlanCard extends StatelessWidget {
+  const _PlanCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final plan = state.plan;
+    if (!plan.answered) {
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.auto_awesome, color: TijoriTheme.accent),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      "Not sure where to start?",
+                      style: TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                "Answer two quick questions — who's in your family and what "
+                "you have — and we'll make you a checklist. Include your "
+                "parents' and children's things too.",
+                style: TextStyle(color: TijoriTheme.muted),
+              ),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const OnboardingScreen()),
+                ),
+                icon: const Icon(Icons.play_arrow_rounded),
+                label: const Text('Set up in 1 minute'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    final (done, total) = plan.progress(state.records);
+    final remaining = plan.remaining(state.records);
+    final next = remaining.isEmpty ? null : remaining.first;
+    void openPlan() => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const FamilyPlanScreen()),
+        );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PlanProgressCard(
+          done: done,
+          total: total,
+          next: next,
+          onTap: next == null ? openPlan : () => addPlanItem(context, next),
+        ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: openPlan,
+            child: const Text('See full plan'),
+          ),
+        ),
+      ],
     );
   }
 }

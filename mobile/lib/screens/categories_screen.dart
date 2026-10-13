@@ -5,8 +5,9 @@ import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import 'category_detail_screen.dart';
+import 'family_universe_screen.dart';
 
-/// Kya Hai — the 26 categories grouped by life pillar.
+/// Kya Hai — every category, grouped by life pillar.
 class CategoriesScreen extends StatelessWidget {
   const CategoriesScreen({super.key});
 
@@ -34,6 +35,8 @@ class CategoriesScreen extends StatelessWidget {
         const Text('Everything your family owns, knows and relies on.',
             style: TextStyle(color: TijoriTheme.muted)),
         const SizedBox(height: 16),
+        const UniverseEntryCard(),
+        const SizedBox(height: 8),
         for (final pillar in pillars) ...[
           Padding(
             padding: const EdgeInsets.only(top: 10, bottom: 10),

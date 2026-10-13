@@ -4,12 +4,15 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api_client.dart';
+import '../core/connected_information_registry.dart';
 import '../models/contact_models.dart';
 import '../models/models.dart';
+import '../models/record_link_models.dart';
 import '../models/share_models.dart';
 import '../screens/people_screen.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import 'record_form.dart';
 
 const _avatarColors = [
   Color(0xFF245BC1),
@@ -164,30 +167,52 @@ class _ShareSheetState extends State<_ShareSheet> {
       .firstOrNull;
 
   Future<void> _removeAccess(ContactItem c, ShareGrantItem grant) async {
+    var alsoConnected = _connected.isNotEmpty;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text("Remove ${c.displayName}'s access?"),
-        content: const Text(
-          'They will no longer see this record. You can share it with them '
-          'again later.',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text("Remove ${c.displayName}'s access?"),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'They will no longer see this record. You can share it with '
+                'them again later.',
+              ),
+              if (_connected.isNotEmpty)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: alsoConnected,
+                  onChanged: (v) => setLocal(() => alsoConnected = v ?? false),
+                  title: const Text(
+                    'Also remove access to its connected information',
+                  ),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Remove access'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Remove access'),
-          ),
-        ],
       ),
     );
     if (ok != true || !mounted) return;
     setState(() => _removingId = grant.id);
     try {
-      await context.read<AppState>().revokeShare(grant.id);
+      final state = context.read<AppState>();
+      await state.revokeShare(grant.id);
+      if (alsoConnected) {
+        await state.revokeConnectedShares(widget.record.id, grant.email);
+      }
       if (!mounted) return;
       setState(() {
         _granted.removeWhere((g) => g.id == grant.id);
@@ -207,6 +232,20 @@ class _ShareSheetState extends State<_ShareSheet> {
     for (final f in widget.record.fields) f.fieldKey,
   ];
   late final Set<String> _chosen = {..._fields};
+
+  /// Records connected to this one (e.g. a property's insurance and loan),
+  /// which can be shared alongside it.
+  late final List<Record> _connected = context
+      .read<AppState>()
+      .connectedRecords(widget.record.id)
+      .where((r) => r.fields.isNotEmpty)
+      .toList();
+  // Linked entries are shared only when ticked (nothing by default), and
+  // then only the details ticked under them.
+  final Set<String> _chosenConnected = {};
+  late final Map<String, Set<String>> _connectedFields = {
+    for (final r in _connected) r.id: {for (final f in r.fields) f.fieldKey},
+  };
   DateTime? _expires;
   bool _saving = false;
   String? _error;
@@ -227,13 +266,42 @@ class _ShareSheetState extends State<_ShareSheet> {
       _error = null;
     });
     try {
-      await context.read<AppState>().shareRecord(
-            record: widget.record,
-            email: email,
-            fieldKeys: _fields.where(_chosen.contains).toList(),
-            expiresAt: _expires,
-          );
-      if (mounted) Navigator.pop(context, true);
+      final state = context.read<AppState>();
+      await state.shareRecord(
+        record: widget.record,
+        email: email,
+        fieldKeys: _fields.where(_chosen.contains).toList(),
+        expiresAt: _expires,
+      );
+      final failed = await state.shareConnectedRecords(
+        connected: [
+          for (final r in _connected)
+            if (_chosenConnected.contains(r.id) &&
+                _connectedFields[r.id]!.isNotEmpty)
+              r,
+        ],
+        email: email,
+        expiresAt: _expires,
+        fieldKeys: {
+          for (final r in _connected)
+            r.id: [
+              for (final f in r.fields)
+                if (_connectedFields[r.id]!.contains(f.fieldKey)) f.fieldKey,
+            ],
+        },
+      );
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.pop(context, true);
+      if (failed.isNotEmpty) {
+        final what = failed.length == 1 ? 'entry' : 'entries';
+        messenger.showSnackBar(SnackBar(
+          content: Text(
+            "Shared, but ${failed.length} connected $what couldn't be "
+            'shared. Open them to share again.',
+          ),
+        ));
+      }
     } on ApiException catch (e) {
       setState(() {
         _saving = false;
@@ -388,6 +456,51 @@ class _ShareSheetState extends State<_ShareSheet> {
                 ),
                 title: Text(f),
               ),
+            if (_connected.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              const Text('Connected information',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              const Text(
+                'Linked to this record. Nothing here is shared unless you '
+                'tick it — then choose which of its details they see.',
+                style: TextStyle(color: TijoriTheme.muted, fontSize: 12),
+              ),
+              for (final r in _connected) ...[
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: _chosenConnected.contains(r.id),
+                  onChanged: (v) => setState(() => v == true
+                      ? _chosenConnected.add(r.id)
+                      : _chosenConnected.remove(r.id)),
+                  secondary: Icon(
+                    ConnectedInformationRegistry.iconForCategory(
+                      _categoryIcon(context, r.category),
+                    ),
+                  ),
+                  title: Text(_recordName(context, r)),
+                  subtitle: Text(
+                    [
+                      context.read<AppState>().categoryName(r.category),
+                      r.subtype,
+                    ].where((s) => s.isNotEmpty).join(' → '),
+                  ),
+                ),
+                if (_chosenConnected.contains(r.id))
+                  for (final f in r.fields)
+                    CheckboxListTile(
+                      dense: true,
+                      visualDensity: VisualDensity.compact,
+                      contentPadding: const EdgeInsets.only(left: 40),
+                      value: _connectedFields[r.id]!.contains(f.fieldKey),
+                      onChanged: (v) => setState(() => v == true
+                          ? _connectedFields[r.id]!.add(f.fieldKey)
+                          : _connectedFields[r.id]!.remove(f.fieldKey)),
+                      title: Text(f.fieldKey,
+                          style: const TextStyle(fontSize: 13.5)),
+                    ),
+              ],
+            ],
             const SizedBox(height: 6),
             Row(
               children: [
@@ -423,8 +536,9 @@ class _ShareSheetState extends State<_ShareSheet> {
             ),
             const SizedBox(height: 8),
             const Text(
-              'Details are re-encrypted for them on this phone. Details you '
-              'add later stay private unless you share again.',
+              'Details are re-encrypted for them on this phone. When you '
+              'edit a shared detail they see the new value; new details stay '
+              'private unless you share them.',
               style: TextStyle(color: TijoriTheme.muted, fontSize: 12),
             ),
             const SizedBox(height: 14),
@@ -450,11 +564,23 @@ class _GrantSheet extends StatefulWidget {
 
 class _GrantSheetState extends State<_GrantSheet> {
   bool _busy = false;
+  late final bool _hasConnected = context
+      .read<AppState>()
+      .connectedRecords(widget.grant.recordId)
+      .isNotEmpty;
+  late bool _alsoConnected = _hasConnected;
 
   Future<void> _revoke() async {
     setState(() => _busy = true);
     try {
-      await context.read<AppState>().revokeShare(widget.grant.id);
+      final state = context.read<AppState>();
+      await state.revokeShare(widget.grant.id);
+      if (_alsoConnected) {
+        await state.revokeConnectedShares(
+          widget.grant.recordId,
+          widget.grant.email,
+        );
+      }
       if (mounted) Navigator.pop(context, true);
     } catch (_) {
       if (mounted) {
@@ -501,6 +627,17 @@ class _GrantSheetState extends State<_GrantSheet> {
                   : 'Until ${DateFormat('d MMM yyyy').format(g.expiresAt!)}',
               style: const TextStyle(color: TijoriTheme.muted),
             ),
+            if (_hasConnected)
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _alsoConnected,
+                onChanged: _busy
+                    ? null
+                    : (v) => setState(() => _alsoConnected = v ?? false),
+                title: const Text(
+                  'Also stop sharing its connected information',
+                ),
+              ),
             const SizedBox(height: 16),
             SizedBox(
               width: double.infinity,
@@ -517,7 +654,8 @@ class _GrantSheetState extends State<_GrantSheet> {
   }
 }
 
-/// Read-only view of a record someone shared with me.
+/// Read-only view of a record someone shared with me, with the connected
+/// information (insurance, loan, bills…) that was shared along with it.
 class SharedRecordScreen extends StatefulWidget {
   const SharedRecordScreen({super.key, required this.item});
 
@@ -529,18 +667,47 @@ class SharedRecordScreen extends StatefulWidget {
 
 class _SharedRecordScreenState extends State<SharedRecordScreen> {
   Map<String, String>? _values;
+  List<SharedConnection>? _connections;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    context.read<AppState>().openSharedRecord(widget.item.recordId).then((v) {
-      if (mounted) setState(() => _values = v);
-    }).catchError((_) {
+    _load();
+  }
+
+  Future<void> _load() async {
+    final state = context.read<AppState>();
+    try {
+      final values = await state.openSharedRecord(widget.item.recordId);
+      if (mounted) setState(() => _values = values);
+    } catch (_) {
       if (mounted) {
         setState(() => _error = 'This is no longer shared with you.');
       }
-    });
+      return;
+    }
+    try {
+      final connections =
+          await state.loadSharedConnections(widget.item.recordId);
+      if (mounted) setState(() => _connections = connections);
+    } catch (_) {
+      if (mounted) setState(() => _connections = const []);
+    }
+  }
+
+  /// "Building & home insurance" for a property's cover, otherwise the
+  /// connected record's category.
+  String _label(SharedConnection c) {
+    final state = context.read<AppState>();
+    final topics = ConnectedInformationRegistry.topicsFor(
+      widget.item.category,
+      state.categories,
+    );
+    for (final t in topics) {
+      if (t.relationship == c.relationship) return t.label;
+    }
+    return state.categoryName(c.record.category);
   }
 
   @override
@@ -554,35 +721,429 @@ class _SharedRecordScreenState extends State<SharedRecordScreen> {
             : item.title),
       ),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(16),
         children: [
-          Text(
-            'Shared by ${item.sharedBy} · ${state.categoryName(item.category)}',
-            style: const TextStyle(color: TijoriTheme.muted),
+          Card(
+            margin: const EdgeInsets.only(bottom: 14),
+            child: ListTile(
+              leading: CircleAvatar(
+                backgroundColor: _colorFor(item.sharedBy),
+                child: Text(
+                  emailInitials(item.sharedBy),
+                  style: const TextStyle(color: Colors.white),
+                ),
+              ),
+              title: Text('Shared by ${item.sharedBy}'),
+              subtitle: Text(
+                [
+                  if (item.familyName.isNotEmpty) 'From ${item.familyName} family',
+                  [state.categoryName(item.category), item.subtype]
+                      .where((s) => s.isNotEmpty)
+                      .join(' → '),
+                  if (item.expiresAt != null)
+                    'until ${DateFormat('d MMM yyyy').format(item.expiresAt!)}',
+                ].join(' · '),
+              ),
+              trailing: const Icon(Icons.visibility_outlined,
+                  color: TijoriTheme.muted),
+            ),
           ),
-          const SizedBox(height: 14),
           if (_error != null)
             Text(_error!)
           else if (_values == null)
             const Center(child: CircularProgressIndicator())
-          else
-            Card(
-              child: Column(
-                children: [
-                  for (final e in _values!.entries)
-                    ListTile(
-                      title: Text(e.key,
-                          style: const TextStyle(
-                              fontSize: 13, color: TijoriTheme.muted)),
-                      subtitle: Text(e.value,
-                          style: const TextStyle(
-                              fontSize: 15, color: TijoriTheme.ink)),
-                    ),
-                ],
+          else ...[
+            if (_values!.isEmpty)
+              const Text('No details were shared from this record.',
+                  style: TextStyle(color: TijoriTheme.muted))
+            else
+              RecordDetailsView(values: _values!),
+            const SizedBox(height: 10),
+            if (_connections == null)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_connections!.isNotEmpty) ...[
+              const Text(
+                'Connected information',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
               ),
-            ),
+              const SizedBox(height: 4),
+              const Text(
+                'Linked to this record and shared with you too.',
+                style: TextStyle(color: TijoriTheme.muted, fontSize: 12.5),
+              ),
+              const SizedBox(height: 12),
+              for (final c in _connections!) _ConnectionCard(
+                label: _label(c),
+                connection: c,
+              ),
+            ],
+          ],
         ],
       ),
     );
+  }
+}
+
+class _ConnectionCard extends StatelessWidget {
+  const _ConnectionCard({required this.label, required this.connection});
+
+  final String label;
+  final SharedConnection connection;
+
+  @override
+  Widget build(BuildContext context) {
+    final record = connection.record;
+    final state = context.read<AppState>();
+    final name = record.title.isEmpty
+        ? state.categoryName(record.category)
+        : record.title;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      clipBehavior: Clip.antiAlias,
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          leading: Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: const Color(0xFFEEF4FD),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              ConnectedInformationRegistry.iconForCategory(
+                _categoryIcon(context, record.category),
+              ),
+              color: TijoriTheme.accent,
+              size: 20,
+            ),
+          ),
+          title: Text(label,
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text(name),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+          children: [
+            for (final e in connection.values.entries)
+              DetailRow(field: e.key, value: e.value),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+String _recordName(BuildContext context, Record r) => r.title.isEmpty
+    ? context.read<AppState>().categoryName(r.category)
+    : r.title;
+
+String _categoryIcon(BuildContext context, String categoryId) {
+  for (final c in context.read<AppState>().categories) {
+    if (c.id == categoryId) return c.icon;
+  }
+  return '';
+}
+
+/// Records in the active family that other members shared with me, each
+/// marked with who shared it. Opens the read-only shared view.
+class SharedInFamilyList extends StatelessWidget {
+  const SharedInFamilyList({super.key, required this.records});
+
+  final List<Record> records;
+
+  @override
+  Widget build(BuildContext context) {
+    if (records.isEmpty) return const SizedBox.shrink();
+    final state = context.watch<AppState>();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 22),
+        const Text(
+          'Shared with you by family members',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Only the details they chose. You can view these but not change '
+          'them.',
+          style: TextStyle(color: TijoriTheme.muted, fontSize: 12.5),
+        ),
+        const SizedBox(height: 10),
+        for (final r in records)
+          Card(
+            child: ListTile(
+              leading: CircleAvatar(
+                backgroundColor: _colorFor(r.ownerName),
+                child: Text(
+                  emailInitials(r.ownerName),
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                ),
+              ),
+              title: Text(_recordName(context, r)),
+              subtitle: Text(
+                [
+                  state.categoryName(r.category),
+                  if (r.subtype.isNotEmpty) r.subtype,
+                  'Shared by ${r.ownerName}',
+                ].join(' · '),
+              ),
+              trailing: const Icon(Icons.visibility_outlined,
+                  color: TijoriTheme.muted),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => SharedRecordScreen(
+                    item: SharedWithMeItem.fromRecord(
+                      r,
+                      familyName: state.activeFamily?.name ?? '',
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// "Shared with you", grouped by the family each record comes from, with
+/// connected entries (a property's insurance, loan…) nested under the
+/// record they belong to.
+class SharedWithYouList extends StatefulWidget {
+  const SharedWithYouList({super.key, required this.items});
+
+  final List<SharedWithMeItem> items;
+
+  @override
+  State<SharedWithYouList> createState() => _SharedWithYouListState();
+}
+
+class _SharedWithYouListState extends State<SharedWithYouList> {
+  /// record id -> ids of shared records connected under it.
+  Map<String, List<String>> _children = {};
+  String? _family; // filter; null = all
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLinks();
+  }
+
+  @override
+  void didUpdateWidget(SharedWithYouList old) {
+    super.didUpdateWidget(old);
+    if (old.items != widget.items) _loadLinks();
+  }
+
+  Future<void> _loadLinks() async {
+    final state = context.read<AppState>();
+    final ids = {for (final i in widget.items) i.recordId};
+    final children = <String, List<String>>{};
+    await Future.wait([
+      for (final item in widget.items)
+        state.loadRecordLinks(item.recordId).then((links) {
+          for (final l in links) {
+            // Links point from the main record to its connected entries.
+            if (l.fromRecord == item.recordId && ids.contains(l.toRecord)) {
+              children.putIfAbsent(item.recordId, () => []).add(l.toRecord);
+            }
+          }
+        }).catchError((_) {}),
+    ]);
+    if (mounted) setState(() => _children = children);
+  }
+
+  void _open(SharedWithMeItem item) => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => SharedRecordScreen(item: item)),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.read<AppState>();
+    final byId = {for (final i in widget.items) i.recordId: i};
+    final nested = {for (final c in _children.values) ...c};
+
+    final families = <String, List<SharedWithMeItem>>{};
+    for (final item in widget.items) {
+      if (nested.contains(item.recordId)) continue;
+      final name = item.familyName.isEmpty ? 'Other' : item.familyName;
+      families.putIfAbsent(name, () => []).add(item);
+    }
+    final shown = _family == null || !families.containsKey(_family)
+        ? families.keys.toList()
+        : [_family!];
+
+    String name(SharedWithMeItem i) =>
+        i.title.isEmpty ? state.categoryName(i.category) : i.title;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (families.length > 1) ...[
+          Wrap(
+            spacing: 8,
+            children: [
+              ChoiceChip(
+                label: const Text('All'),
+                selected: _family == null,
+                onSelected: (_) => setState(() => _family = null),
+              ),
+              for (final f in families.keys)
+                ChoiceChip(
+                  label: Text(f),
+                  selected: _family == f,
+                  onSelected: (_) => setState(() => _family = f),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+        ],
+        for (final family in shown) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 6),
+            child: Row(
+              children: [
+                const Icon(Icons.home_work_outlined,
+                    size: 18, color: TijoriTheme.muted),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    family == 'Other' ? 'Other' : '$family family',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                Text(
+                  'shared by ${{
+                    for (final i in families[family]!) i.sharedBy
+                  }.join(', ')}',
+                  style: const TextStyle(
+                      color: TijoriTheme.muted, fontSize: 12.5),
+                ),
+              ],
+            ),
+          ),
+          Card(
+            child: Column(
+              children: [
+                for (final item in families[family]!) ...[
+                  ListTile(
+                    leading: Icon(
+                      ConnectedInformationRegistry.iconForCategory(
+                        _categoryIcon(context, item.category),
+                      ),
+                      color: TijoriTheme.accent,
+                    ),
+                    title: Text(name(item)),
+                    subtitle: Text(
+                      [
+                        state.categoryName(item.category),
+                        '${item.fields.length} '
+                            '${item.fields.length == 1 ? 'detail' : 'details'}',
+                        if (item.expiresAt != null)
+                          'until ${DateFormat('d MMM yyyy').format(item.expiresAt!)}',
+                      ].join(' · '),
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _open(item),
+                  ),
+                  for (final childId in _children[item.recordId] ?? const [])
+                    if (byId[childId] case final child?)
+                      ListTile(
+                        dense: true,
+                        contentPadding:
+                            const EdgeInsets.only(left: 56, right: 16),
+                        leading: const Icon(Icons.subdirectory_arrow_right,
+                            size: 18, color: TijoriTheme.muted),
+                        title: Text(name(child)),
+                        subtitle:
+                            Text('${state.categoryName(child.category)} · connected'),
+                        onTap: () => _open(child),
+                      ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
+      ],
+    );
+  }
+}
+
+/// [connected] was just added or linked to [source]. If [source] is shared
+/// with anyone, ask whether they should see [connected] too — nobody is
+/// ticked, so nothing is shared unless the user chooses.
+Future<void> offerToShareConnected(
+  BuildContext context, {
+  required Record source,
+  required Record connected,
+  required String what,
+}) async {
+  final state = context.read<AppState>();
+  final List<ShareGrantItem> grants;
+  try {
+    grants = await state.loadRecordShares(source.id);
+  } catch (_) {
+    return;
+  }
+  if (grants.isEmpty || !context.mounted) return;
+  final chosen = <String>{};
+  final sourceName = _recordName(context, source);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setLocal) => AlertDialog(
+        title: const Text('Share this too?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('$sourceName is shared with these people. Tick anyone who '
+                'should also see this ${what.toLowerCase()} entry.'),
+            const SizedBox(height: 8),
+            for (final g in grants)
+              CheckboxListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: chosen.contains(g.id),
+                onChanged: (v) => setLocal(
+                  () => v == true ? chosen.add(g.id) : chosen.remove(g.id),
+                ),
+                title: Text(g.email),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Share'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (ok != true || chosen.isEmpty || !context.mounted) return;
+  var failed = 0;
+  for (final g in grants.where((g) => chosen.contains(g.id))) {
+    final missed = await state.shareConnectedRecords(
+      connected: [connected],
+      email: g.email,
+      expiresAt: g.expiresAt,
+    );
+    failed += missed.length;
+  }
+  if (failed > 0 && context.mounted) {
+    final who = failed == 1 ? 'person' : 'people';
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text("Saved, but couldn't share it with $failed $who. "
+          'Share it from the record.'),
+    ));
   }
 }

@@ -323,6 +323,26 @@ class SecureStore {
   }
 
   // ---------------------------------------------------------------------------
+  // Family plan (setup answers) — kept on this device only, per account
+  // ---------------------------------------------------------------------------
+
+  String _planKey(String familyId) => _scoped('plan.$familyId');
+
+  Future<void> saveFamilyPlan(String familyId, String json) =>
+      _storage.write(key: _planKey(familyId), value: json);
+
+  Future<String?> readFamilyPlan(String familyId) =>
+      _storage.read(key: _planKey(familyId));
+
+  /// Removes this account's setup answers for every family.
+  Future<void> deleteFamilyPlans() async {
+    final prefix = _scoped('plan.');
+    for (final key in (await _storage.readAll()).keys) {
+      if (key.startsWith(prefix)) await _storage.delete(key: key);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Explicit device wipe
   // ---------------------------------------------------------------------------
 

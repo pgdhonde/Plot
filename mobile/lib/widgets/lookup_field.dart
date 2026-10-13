@@ -14,6 +14,11 @@ class LookupTextField extends StatefulWidget {
     this.keyboardType,
     this.border,
     this.note,
+    this.prefixIcon,
+    this.prefixText,
+    this.minLines,
+    this.maxLines = 1,
+    this.enabled = true,
   });
 
   final String field;
@@ -24,6 +29,12 @@ class LookupTextField extends StatefulWidget {
 
   /// Helper text under the field (e.g. "From your bill — please check").
   final String? note;
+
+  final IconData? prefixIcon;
+  final String? prefixText;
+  final int? minLines;
+  final int maxLines;
+  final bool enabled;
 
   @override
   State<LookupTextField> createState() => _LookupTextFieldState();
@@ -69,9 +80,12 @@ class _LookupTextFieldState extends State<LookupTextField> {
       return TextFormField(
         controller: widget.controller,
         readOnly: true,
+        enabled: widget.enabled,
         onTap: _pickDate,
         decoration: InputDecoration(
           labelText: widget.field,
+          prefixIcon:
+              widget.prefixIcon == null ? null : Icon(widget.prefixIcon),
           hintText: 'Tap to choose a date',
           border: widget.border,
           helperText: widget.note,
@@ -85,7 +99,7 @@ class _LookupTextFieldState extends State<LookupTextField> {
                     setState(() {});
                   },
                 )
-              : const Icon(Icons.event_outlined),
+              : const Icon(Icons.expand_more),
         ),
       );
     }
@@ -94,11 +108,19 @@ class _LookupTextFieldState extends State<LookupTextField> {
     return TextFormField(
       controller: widget.controller,
       keyboardType: widget.keyboardType,
-      textCapitalization: lookup == null
-          ? TextCapitalization.none
-          : TextCapitalization.characters,
+      enabled: widget.enabled,
+      minLines: widget.minLines,
+      maxLines: widget.maxLines,
+      textCapitalization: lookup != null
+          ? TextCapitalization.characters
+          : widget.keyboardType == TextInputType.text ||
+                  widget.keyboardType == TextInputType.multiline
+              ? TextCapitalization.sentences
+              : TextCapitalization.none,
       decoration: InputDecoration(
         labelText: widget.field,
+        prefixIcon: widget.prefixIcon == null ? null : Icon(widget.prefixIcon),
+        prefixText: widget.prefixText,
         border: widget.border,
         helperText: widget.note ?? lookup?.privacyNote,
         helperMaxLines: 2,

@@ -6,10 +6,12 @@ import '../core/connected_information_registry.dart';
 import '../core/text_recognition_service.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
+import '../theme.dart';
 import '../widgets/activity_widgets.dart';
 import '../widgets/attachment_picker.dart';
 import '../widgets/document_scan_card.dart';
-import '../widgets/lookup_field.dart';
+import '../widgets/record_form.dart';
+import '../widgets/share_widgets.dart';
 
 /// Topics whose information usually arrives as a bill.
 const _billTopics = {'maintenance', 'tax', 'utilities'};
@@ -33,6 +35,10 @@ class AddConnectedRecordScreen extends StatefulWidget {
 class _AddConnectedRecordScreenState extends State<AddConnectedRecordScreen> {
   final _formKey = GlobalKey<FormState>();
   final Map<String, TextEditingController> _controllers = {};
+
+  /// Optional name. Names aren't encrypted, so it is never filled in from
+  /// the details (e.g. the insurer or lender) — the user chooses it.
+  final _name = TextEditingController();
 
   bool _saving = false;
   late String _subtype;
@@ -73,6 +79,7 @@ class _AddConnectedRecordScreenState extends State<AddConnectedRecordScreen> {
     for (final controller in _controllers.values) {
       controller.dispose();
     }
+    _name.dispose();
     _bill?.discard();
     super.dispose();
   }
@@ -163,7 +170,9 @@ class _AddConnectedRecordScreenState extends State<AddConnectedRecordScreen> {
       final newRecord = await state.createRecord(
         categoryId: widget.topic.destinationCategory,
         subtype: _subtype,
-        title: _titleFrom(fieldValues, state),
+        title: _name.text.trim().isEmpty
+            ? widget.topic.label
+            : _name.text.trim(),
         fieldValues: fieldValues,
       );
 
@@ -206,6 +215,13 @@ class _AddConnectedRecordScreenState extends State<AddConnectedRecordScreen> {
           SnackBar(content: Text('Saved, but ${problems.join(' and ')}.')),
         );
       }
+      await offerToShareConnected(
+        context,
+        source: widget.sourceRecord,
+        connected: newRecord,
+        what: widget.topic.label,
+      );
+      if (!mounted) return;
       await offerDateReminders(
         context,
         record: newRecord,
@@ -231,10 +247,9 @@ class _AddConnectedRecordScreenState extends State<AddConnectedRecordScreen> {
 
   /// Apply lookup results without overwriting anything the user typed,
   /// except normalising the looked-up code itself.
-  void _applyLookup(Map<String, TextEditingController> controllers,
-      String sourceField, Map<String, String> values) {
+  void _applyLookup(String sourceField, Map<String, String> values) {
     values.forEach((field, value) {
-      final controller = controllers[field];
+      final controller = _controllers[field];
       if (controller == null) return;
       if (field == sourceField || controller.text.trim().isEmpty) {
         controller.text = value;
@@ -245,55 +260,56 @@ class _AddConnectedRecordScreenState extends State<AddConnectedRecordScreen> {
   @override
   Widget build(BuildContext context) {
     final topic = widget.topic;
+    final state = context.watch<AppState>();
+    final source = widget.sourceRecord.title.isEmpty
+        ? state.categoryName(widget.sourceRecord.category)
+        : widget.sourceRecord.title;
+    final where = state.categoryName(topic.destinationCategory) +
+        (_subtype.isEmpty ? '' : ' → $_subtype');
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(topic.label),
+      appBar: AppBar(title: Text(topic.label)),
+      bottomNavigationBar: FormSaveBar(
+        label: 'Save & connect',
+        icon: Icons.link,
+        saving: _saving,
+        onPressed: _scanning ? null : _save,
       ),
       body: Form(
         key: _formKey,
         child: ListView(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
           children: [
+            RecordFormHeader(
+              icon: topic.icon,
+              title: topic.label,
+              subtitle: topic.helpText,
+            ),
+            const SizedBox(height: 12),
             Container(
-              padding: const EdgeInsets.all(16),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(16),
+                color: const Color(0xFFEEF4FD),
+                borderRadius: BorderRadius.circular(12),
               ),
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(topic.icon, size: 28),
-                  const SizedBox(width: 12),
+                  const Icon(Icons.link, size: 18, color: TijoriTheme.accent),
+                  const SizedBox(width: 10),
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          topic.label,
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(topic.helpText),
-                        const SizedBox(height: 8),
-                        Text(
-                          'This will be saved under '
-                          '${context.watch<AppState>().categoryName(topic.destinationCategory)} → '
-                          '$_subtype and linked to '
-                          '${widget.sourceRecord.title}.',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
+                    child: Text(
+                      'Linked to $source · also saved under $where',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: Color(0xFF34507A),
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 16),
             if (_isBillTopic) ...[
               DocumentScanCard(
                 heading: 'Have the bill? Scan it to fill this in',
@@ -307,98 +323,39 @@ class _AddConnectedRecordScreenState extends State<AddConnectedRecordScreen> {
                 onScan: _saving || _scanning ? null : _scanBill,
                 onRemove: _saving || _scanning ? null : _removeBill,
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 16),
             ],
-            if (topic.subtypeOptions.length > 1) ...[
-              DropdownButtonFormField<String>(
-                initialValue: _subtype,
-                decoration: const InputDecoration(
-                  labelText: 'Type',
-                  border: OutlineInputBorder(),
-                ),
-                items: [
-                  for (final option in topic.subtypeOptions)
-                    DropdownMenuItem(value: option, child: Text(option)),
-                ],
-                onChanged: _saving
-                    ? null
-                    : (value) {
-                        if (value != null) setState(() => _subtype = value);
-                      },
-              ),
-              const SizedBox(height: 18),
-            ],
-            ...topic.fields.map(
-              (field) => Padding(
-                padding: const EdgeInsets.only(bottom: 18),
-                child: LookupTextField(
-                  field: field,
-                  controller: _controllers[field]!,
-                  keyboardType: _keyboardFor(field),
-                  border: const OutlineInputBorder(),
-                  note: _fromBill.contains(field)
-                      ? 'From your bill — please check'
-                      : null,
-                  onFill: (values) => _applyLookup(_controllers, field, values),
-                ),
-              ),
+            RecordBasicsCard(
+              nameController: _name,
+              nameHint: topic.label,
+              types: topic.subtypeOptions,
+              type: _subtype,
+              enabled: !_saving,
+              onTypeChanged: (v) => setState(() => _subtype = v),
+            ),
+            RecordFieldSections(
+              fields: topic.fields,
+              controllers: _controllers,
+              enabled: !_saving,
+              notes: {
+                for (final f in _fromBill) f: 'From your bill — please check',
+              },
+              onFill: _applyLookup,
             ),
             if (_canOfferAddress)
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: _saveAddressToSource,
-                onChanged: (v) =>
-                    setState(() => _saveAddressToSource = v ?? false),
-                title: Text(
-                    'Also save this address to ${widget.sourceRecord.title}'),
-                subtitle: Text(_billAddress!),
+              Card(
+                child: CheckboxListTile(
+                  value: _saveAddressToSource,
+                  onChanged: (v) =>
+                      setState(() => _saveAddressToSource = v ?? false),
+                  title: Text('Also save this address to $source'),
+                  subtitle: Text(_billAddress!),
+                ),
               ),
-            const SizedBox(height: 8),
-            FilledButton.icon(
-              onPressed: _saving ? null : _save,
-              icon: _saving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.link),
-              label: Text(
-                _saving ? 'Saving...' : 'Save & Connect',
-              ),
-            ),
-            const SizedBox(height: 30),
           ],
         ),
       ),
     );
   }
 
-  /// The record is named after the first detail filled in (e.g. the insurer
-  /// or lender); if none is usable, after its destination category.
-  String _titleFrom(Map<String, String> fieldValues, AppState state) {
-    for (final field in widget.topic.fields) {
-      final value = fieldValues[field];
-      if (value != null && value.isNotEmpty) return value;
-    }
-    return state.categoryName(widget.topic.destinationCategory);
-  }
-
-  TextInputType _keyboardFor(String field) {
-    final value = field.toLowerCase();
-
-    if (value.contains('email')) {
-      return TextInputType.emailAddress;
-    }
-
-    if (value.contains('phone') ||
-        value.contains('amount') ||
-        value.contains('premium') ||
-        value.contains('instalment') ||
-        value.contains('sum insured')) {
-      return TextInputType.number;
-    }
-
-    return TextInputType.text;
-  }
 }

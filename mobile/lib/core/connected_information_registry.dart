@@ -79,6 +79,29 @@ class ConnectedInformationRegistry {
         helpText: 'Show the family which borrowing is linked to this property and when the next payment is due.',
       ),
       ConnectedTopic(
+        id: 'bank',
+        label: 'Linked bank account',
+        destinationCategory: 'bank',
+        destinationSubtype: 'Savings account',
+        subtypeOptions: [
+          'Savings account',
+          'Current account',
+          'Joint account',
+          'NRE / NRO account',
+        ],
+        relationship: 'bank',
+        fields: [
+          'Bank name',
+          'Branch',
+          'Masked account number',
+          'IFSC',
+          'What it pays for',
+        ],
+        icon: Icons.account_balance_wallet_outlined,
+        helpText: 'The account that pays this property’s EMI, tax, bills or '
+            'receives its rent.',
+      ),
+      ConnectedTopic(
         id: 'lawyer',
         label: 'Property lawyer',
         destinationCategory: 'providers',
@@ -366,6 +389,22 @@ class ConnectedInformationRegistry {
         return Icons.cloud_outlined;
       case 'book':
         return Icons.menu_book_outlined;
+      case 'receipt':
+        return Icons.receipt_long_outlined;
+      case 'id-card':
+        return Icons.badge_outlined;
+      case 'archive':
+        return Icons.inventory_2_outlined;
+      case 'school':
+        return Icons.school_outlined;
+      case 'badge':
+        return Icons.work_outline;
+      case 'bolt':
+        return Icons.bolt_outlined;
+      case 'flame':
+        return Icons.local_fire_department_outlined;
+      case 'camera':
+        return Icons.photo_library_outlined;
       default:
         return Icons.link_outlined;
     }

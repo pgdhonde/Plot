@@ -1,3 +1,5 @@
+import 'models.dart';
+
 /// Someone a record is shared with.
 class ShareGrantItem {
   const ShareGrantItem({
@@ -37,7 +39,23 @@ class SharedWithMeItem {
     required this.sharedBy,
     required this.fields,
     required this.expiresAt,
+    this.familyId = '',
+    this.familyName = '',
   });
+
+  /// A record a family member shared with me, opened from the family space.
+  factory SharedWithMeItem.fromRecord(Record r, {String familyName = ''}) =>
+      SharedWithMeItem(
+        recordId: r.id,
+        category: r.category,
+        subtype: r.subtype,
+        title: r.title,
+        sharedBy: r.ownerName,
+        fields: [for (final f in r.fields) f.fieldKey],
+        expiresAt: null,
+        familyId: r.familyId,
+        familyName: familyName,
+      );
 
   final String recordId;
   final String category;
@@ -47,8 +65,14 @@ class SharedWithMeItem {
   final List<String> fields;
   final DateTime? expiresAt;
 
+  /// The family the record belongs to.
+  final String familyId;
+  final String familyName;
+
   factory SharedWithMeItem.fromJson(Map<String, dynamic> j) => SharedWithMeItem(
         recordId: j['record_id'] as String,
+        familyId: (j['family_id'] ?? '') as String,
+        familyName: (j['family_name'] ?? '') as String,
         category: j['category'] as String,
         subtype: (j['subtype_meta'] ?? '') as String,
         title: (j['title_meta'] ?? '') as String,

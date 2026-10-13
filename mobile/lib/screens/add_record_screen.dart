@@ -2,27 +2,44 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/bill_parser.dart';
+import '../core/connected_information_registry.dart';
 import '../core/property_document_parser.dart';
 import '../core/text_recognition_service.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
-import '../theme.dart';
 import '../widgets/activity_widgets.dart';
 import '../widgets/attachment_picker.dart';
 import '../widgets/document_scan_card.dart';
-import '../widgets/lookup_field.dart';
+import '../widgets/record_form.dart';
 
 /// Add a record. Field values are encrypted on-device before upload.
+/// Pops with the new [Record] once saved.
 class AddRecordScreen extends StatefulWidget {
-  const AddRecordScreen({super.key, required this.category});
+  const AddRecordScreen({
+    super.key,
+    required this.category,
+    this.initialSubtype,
+    this.belongsTo,
+  });
+
   final Category category;
+
+  /// Type to start with (e.g. Health for "Parents' health insurance").
+  final String? initialSubtype;
+
+  /// Whose it is, when known (e.g. Parents).
+  final String? belongsTo;
 
   @override
   State<AddRecordScreen> createState() => _AddRecordScreenState();
 }
 
 class _AddRecordScreenState extends State<AddRecordScreen> {
-  late String _subtype = widget.category.types.first;
+  late String _subtype =
+      widget.category.types.contains(widget.initialSubtype)
+          ? widget.initialSubtype!
+          : widget.category.types.first;
+  late String _whose = widget.belongsTo ?? whoseOptions.first;
   final _title = TextEditingController();
   final Map<String, TextEditingController> _fields = {};
   bool _saving = false;
@@ -92,11 +109,6 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
             widget.category.types.contains(subtype)) {
           _subtype = subtype;
         }
-        // Name the record after the first part of its address.
-        final address = scan.address;
-        if (_title.text.trim().isEmpty && address != null) {
-          _title.text = address.split(',').take(2).join(',').trim();
-        }
         message = _fromDocument.isEmpty
             ? "Couldn't read property details from this document. It is "
                 'still attached — please type the details.'
@@ -152,6 +164,8 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
             title: _title.text.trim(),
             fieldValues: {
               for (final e in _fields.entries) e.key: e.value.text,
+              // Encrypted like every other detail.
+              if (_whose != whoseOptions.first) belongsToField: _whose,
             },
           );
       final document = _document;
@@ -179,7 +193,7 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
           fieldValues: {for (final e in _fields.entries) e.key: e.value.text},
         );
       }
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) Navigator.of(context).pop(record);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -193,10 +207,9 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
 
   /// Apply lookup results without overwriting anything the user typed,
   /// except normalising the looked-up code itself.
-  void _applyLookup(Map<String, TextEditingController> controllers,
-      String sourceField, Map<String, String> values) {
+  void _applyLookup(String sourceField, Map<String, String> values) {
     values.forEach((field, value) {
-      final controller = controllers[field];
+      final controller = _fields[field];
       if (controller == null) return;
       if (field == sourceField || controller.text.trim().isEmpty) {
         controller.text = value;
@@ -206,31 +219,24 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final category = widget.category;
     return Scaffold(
-      appBar: AppBar(title: Text('Add ${widget.category.name.toLowerCase()}')),
+      appBar: AppBar(title: Text('Add ${category.name.toLowerCase()}')),
+      bottomNavigationBar: FormSaveBar(
+        label: 'Encrypt & save',
+        saving: _saving,
+        onPressed: _scanning ? null : _save,
+      ),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
         children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFEEF4FD),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Row(
-              children: [
-                Icon(Icons.lock_outline, size: 18, color: TijoriTheme.accent),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Field values are encrypted on your device before upload.',
-                    style: TextStyle(fontSize: 12, color: Color(0xFF4B6687)),
-                  ),
-                ),
-              ],
-            ),
+          RecordFormHeader(
+            icon: ConnectedInformationRegistry.iconForCategory(category.icon),
+            title: 'New ${category.name.toLowerCase()} record',
+            subtitle: 'Fill in only what you remember — you can edit it '
+                'and add documents any time later.',
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
           if (_canScan) ...[
             DocumentScanCard(
               heading: 'Have a tax bill or sale deed? Scan it to fill this in',
@@ -244,48 +250,32 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
               onScan: _saving || _scanning ? null : _scanDocument,
               onRemove: _saving || _scanning ? null : _removeDocument,
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 16),
           ],
-          TextField(
-            controller: _title,
-            decoration: const InputDecoration(labelText: 'Record name'),
+          WhoseCard(
+            value: _whose,
+            enabled: !_saving,
+            onChanged: (v) => setState(() => _whose = v),
           ),
-          const SizedBox(height: 14),
-          DropdownButtonFormField<String>(
-            // Keyed so a subtype guessed from a scan shows up.
-            key: ValueKey(_subtype),
-            initialValue: _subtype,
-            decoration: const InputDecoration(labelText: 'Subtype'),
-            items: widget.category.types
-                .map((t) => DropdownMenuItem(value: t, child: Text(t)))
-                .toList(),
-            onChanged: (v) => setState(() {
-              _subtype = v ?? _subtype;
+          RecordBasicsCard(
+            nameController: _title,
+            types: category.types,
+            type: _subtype,
+            enabled: !_saving,
+            onTypeChanged: (v) => setState(() {
+              _subtype = v;
               _subtypeChosen = true;
             }),
           ),
-          const SizedBox(height: 14),
-          for (final f in widget.category.fields) ...[
-            LookupTextField(
-              field: f,
-              controller: _fields[f]!,
-              note: _fromDocument.contains(f)
-                  ? 'From your document — please check'
-                  : null,
-              onFill: (values) => _applyLookup(_fields, f, values),
-            ),
-            const SizedBox(height: 12),
-          ],
-          const SizedBox(height: 8),
-          FilledButton(
-            onPressed: _saving || _scanning ? null : _save,
-            child: _saving
-                ? const SizedBox(
-                    height: 20,
-                    width: 20,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: Colors.white))
-                : const Text('Encrypt & save'),
+          RecordFieldSections(
+            fields: category.fields,
+            controllers: _fields,
+            enabled: !_saving,
+            notes: {
+              for (final f in _fromDocument)
+                f: 'From your document — please check',
+            },
+            onFill: _applyLookup,
           ),
         ],
       ),

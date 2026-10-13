@@ -1,3 +1,5 @@
+import 'models.dart';
+
 class RecordLinkModel {
   const RecordLinkModel({
     required this.id,
@@ -71,4 +73,36 @@ class LinkCandidate {
               as String,
     );
   }
+}
+
+
+/// A record connected to a shared record, as the person it was shared
+/// with sees it: only the details they were given, decrypted on their device.
+class SharedConnection {
+  const SharedConnection({
+    required this.record,
+    required this.relationship,
+    required this.values,
+  });
+
+  final Record record;
+  final String relationship;
+  final Map<String, String> values;
+}
+
+/// What saving an edit did.
+class RecordEditResult {
+  const RecordEditResult({
+    required this.record,
+    this.sharedWith = 0,
+    this.shareFailures = 0,
+  });
+
+  final Record record;
+
+  /// People who were given the edited details again.
+  final int sharedWith;
+
+  /// People whose access to the edited details could not be renewed.
+  final int shareFailures;
 }

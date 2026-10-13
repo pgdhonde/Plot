@@ -5,7 +5,9 @@ import '../core/connected_information_registry.dart';
 import '../models/models.dart';
 import '../models/record_link_models.dart';
 import '../screens/add_connected_record_screen.dart';
+import '../screens/record_detail_screen.dart';
 import '../state/app_state.dart';
+import 'share_widgets.dart';
 
 class ConnectedInformationSection extends StatefulWidget {
   const ConnectedInformationSection({
@@ -95,7 +97,128 @@ class _ConnectedInformationSectionState
     return result;
   }
 
+  /// Your saved records that could be linked for [topic]: same category,
+  /// not already connected to this record. Matching type first.
+  List<Record> _existingFor(ConnectedTopic topic) {
+    final linked = {
+      for (final l in _links) l.otherRecordId(widget.record.id),
+    };
+    final found = [
+      for (final r in context.read<AppState>().records)
+        if (r.category == topic.destinationCategory &&
+            r.id != widget.record.id &&
+            !linked.contains(r.id))
+          r,
+    ];
+    found.sort((a, b) {
+      final am = a.subtype == topic.destinationSubtype ? 0 : 1;
+      final bm = b.subtype == topic.destinationSubtype ? 0 : 1;
+      return am.compareTo(bm);
+    });
+    return found;
+  }
+
+  /// Something saved already fits this topic: offer to link it rather than
+  /// typing it again. Returns true when handled (linked or cancelled).
+  Future<bool> _offerExisting(ConnectedTopic topic) async {
+    final existing = _existingFor(topic);
+    if (existing.isEmpty) return false;
+    final state = context.read<AppState>();
+    final choice = await showModalBottomSheet<Object>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.75,
+          ),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+                child: Text(
+                  topic.label,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text(
+                  'You already have ${existing.length == 1 ? 'one' : 'some'} '
+                  'saved under ${state.categoryName(topic.destinationCategory)}'
+                  '. Link it instead of typing the details again.',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+              ),
+              for (final r in existing)
+                ListTile(
+                  leading: Icon(topic.icon),
+                  title: Text(
+                    r.title.isEmpty
+                        ? state.categoryName(r.category)
+                        : r.title,
+                  ),
+                  subtitle: Text(
+                    [
+                      if (r.subtype.isNotEmpty) r.subtype,
+                      '${r.fields.length} '
+                          '${r.fields.length == 1 ? 'detail' : 'details'}',
+                    ].join(' · '),
+                  ),
+                  trailing: const Icon(Icons.link),
+                  onTap: () => Navigator.pop(ctx, r),
+                ),
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.add),
+                title: const Text('Enter new details'),
+                onTap: () => Navigator.pop(ctx, 'new'),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted) return true;
+    if (choice == 'new') return false;
+    if (choice is! Record) return true; // dismissed
+    try {
+      await state.createRecordLink(
+        recordId: widget.record.id,
+        targetRecordId: choice.id,
+        relationship: topic.relationship,
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text("Couldn't link it. Try again."),
+        ));
+      }
+      return true;
+    }
+    if (!mounted) return true;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('Linked to '
+          '${widget.record.title.isEmpty ? 'this record' : widget.record.title}'),
+    ));
+    await offerToShareConnected(
+      context,
+      source: widget.record,
+      connected: choice,
+      what: topic.label,
+    );
+    await _load();
+    return true;
+  }
+
   Future<void> _openTopic(ConnectedTopic topic) async {
+    if (await _offerExisting(topic) || !mounted) return;
     final created = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => AddConnectedRecordScreen(
@@ -106,6 +229,73 @@ class _ConnectedInformationSectionState
     );
 
     if (created == true) {
+      await _load();
+    }
+  }
+
+  /// A topic with saved entries: open one of them, or add another.
+  Future<void> _openSaved(
+    ConnectedTopic topic,
+    List<_SavedConnection> saved,
+  ) async {
+    final state = context.read<AppState>();
+    final choice = await showModalBottomSheet<Object>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(
+                topic.label,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            for (final item in saved)
+              if (state.records
+                  .where((r) => r.id == item.link.otherRecordId(widget.record.id))
+                  .firstOrNull
+                  case final record?)
+                ListTile(
+                  leading: Icon(topic.icon),
+                  title: Text(
+                    record.title.isEmpty
+                        ? state.categoryName(record.category)
+                        : record.title,
+                  ),
+                  subtitle: Text(
+                    [state.categoryName(record.category), record.subtype]
+                        .where((s) => s.isNotEmpty)
+                        .join(' → '),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.pop(ctx, record),
+                ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+              child: OutlinedButton.icon(
+                onPressed: () => Navigator.pop(ctx, 'add'),
+                icon: const Icon(Icons.add),
+                label: const Text('Add another'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (choice == 'add') {
+      await _openTopic(topic);
+    } else if (choice is Record) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => RecordDetailScreen(record: choice)),
+      );
       await _load();
     }
   }
@@ -164,7 +354,9 @@ class _ConnectedInformationSectionState
               return _TopicCard(
                 topic: topic,
                 saved: saved,
-                onAdd: () => _openTopic(topic),
+                onAdd: () => saved.isEmpty
+                    ? _openTopic(topic)
+                    : _openSaved(topic, saved),
               );
             },
           ),
