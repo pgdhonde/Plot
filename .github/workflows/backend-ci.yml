@@ -67,7 +67,7 @@ jobs:
       - name: Build image
         run: docker build -t tijori-backend:${{ github.sha }} .
       - name: Scan image (fail on HIGH/CRITICAL fixable CVEs)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: tijori-backend:${{ github.sha }}
           severity: HIGH,CRITICAL
