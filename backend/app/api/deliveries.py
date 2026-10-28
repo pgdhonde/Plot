@@ -51,6 +51,7 @@ from app.services.audit import record_event
 from app.services.push import notify_user
 from app.services.authz import require_membership
 from app.services.categories import CATEGORY_IDS
+from app.services.keys import trusted_key
 from app.services.partners import (
     authenticate_partner,
     format_tijori_id,
@@ -102,11 +103,8 @@ def _active_handle(db: Session, tijori_id: str) -> TijoriHandle | None:
 
 
 def _active_key(db: Session, user_id: str) -> UserKey | None:
-    return db.scalars(
-        select(UserKey)
-        .where(UserKey.user_id == user_id, UserKey.active)
-        .order_by(UserKey.version.desc())
-    ).first()
+    # Only the key fixed at crypto setup (ADR-005 F1).
+    return trusted_key(db, user_id)
 
 
 @router.get("/partner/recipients/{tijori_id}/key", response_model=RecipientKeyOut)
@@ -332,9 +330,28 @@ def accept_delivery(
     member = require_membership(db, user, body.family_id)
     if member.role not in {"owner", "member"}:
         raise HTTPException(status_code=403, detail="forbidden")
-    key = _owner_key(db, user.id)
     partner = db.get(Partner, d.partner_id)
 
+    if body.record_id is not None:
+        # The app opened the delivery and saved it as its own record
+        # (ADR-005 F2); only close the delivery. The vendor's ciphertext is
+        # erased with it, never copied.
+        rec = db.get(Record, body.record_id)
+        if rec is None or rec.owner_user_id != user.id or rec.family_id != body.family_id:
+            raise HTTPException(status_code=404, detail="record not found")
+        _close(d, "accepted")
+        d.record_id = rec.id
+        db.commit()
+        record_event(
+            db,
+            user.id,
+            "inbox.accepted",
+            {"delivery_id": d.id, "record_id": rec.id, "partner_id": d.partner_id,
+             "resealed_on_device": True},
+        )
+        return _serialize(db, user, rec)
+
+    key = _owner_key(db, user.id)
     rec = Record(
         family_id=body.family_id,
         category=d.category,

@@ -9,13 +9,14 @@ from __future__ import annotations
 
 CATEGORIES: list[dict] = [
     {"id": "property", "name": "Properties", "icon": "home", "pillar": "Wealth & assets",
-     "types": ["House", "Apartment", "Land", "Factory", "Office", "Shop", "Warehouse"],
+     "types": ["House", "Apartment", "Villa / bungalow", "Plot", "Land", "Farm land",
+               "Factory", "Office", "Shop", "Warehouse"],
      "fields": ["Address / location", "Area and unit", "Estimated value", "Ownership status",
                 "Acquisition date", "Property use"],
      "actions": ["Sell", "Rent", "Lease", "Take a loan", "Start a homestay / Airbnb", "Maintain"],
      "related": ["insurance", "loans", "legal", "providers", "wills", "contacts"]},
     {"id": "insurance", "name": "Insurance", "icon": "shield", "pillar": "Wealth & assets",
-     "types": ["Life", "Health", "Motor", "Home", "Travel", "Business"],
+     "types": ["Life", "Health", "Vehicle (car / bike)", "Home", "Travel", "Business"],
      "fields": ["Insurer", "Policy reference", "Sum insured", "Annual premium", "Renewal date",
                 "Insured person", "Nominee"],
      "actions": ["Renew", "Make a claim", "Review cover", "Update nominee"],
@@ -48,7 +49,8 @@ CATEGORIES: list[dict] = [
      "related": ["bank", "providers", "wills"]},
     {"id": "loans", "name": "Loans & liabilities", "icon": "file-minus",
      "pillar": "Wealth & assets",
-     "types": ["Home loan", "Personal loan", "Business loan", "Vehicle loan", "Credit card"],
+     "types": ["Home loan", "Personal loan", "Business loan", "Vehicle loan", "Gold loan",
+               "Education loan", "Loan against property", "Credit card"],
      "fields": ["Lender", "Loan reference", "Outstanding amount", "Monthly instalment",
                 "Next due date", "Interest rate", "Maturity date"],
      "actions": ["Pay instalment", "Prepay", "Refinance", "Request closure"],
@@ -240,6 +242,69 @@ CATEGORIES: list[dict] = [
      "actions": ["Add photos", "Record a story", "Share with family"],
      "related": ["relatives", "traditions", "digital"]},
 ]
+
+# More attributes per category, from the product team's form sheet
+# (2026-10-22). Shown in the form after the core `fields`; they don't count
+# towards readiness, so adding them doesn't lower anyone's score. Sheet rows
+# already covered elsewhere are not repeated here:
+# - "On name of" / owner / "… of"  -> the form's "Whose is it?" choice
+# - "Type of …"                    -> the category's types
+# - Title / name of the item       -> the record's name
+# - Documents, files, pictures     -> encrypted attachments
+# - Audio / recording              -> encrypted voice note (attachment)
+# - rows that match a core field (e.g. "Loan Account Number" is "Loan reference")
+MORE_FIELDS: dict[str, list[str]] = {
+    "loans": [
+        "Loan amount", "Loan taken or given", "Loan status", "Start date",
+        "Interest type", "EMI deduction date", "Lender mobile number", "Lender email",
+        "Loan agent / manager", "Lender address", "Pin code", "Guarantor",
+        "Loan insurance policy", "Repaid from (account)", "Guidance after death",
+    ],
+    "insurance": [
+        "Start date", "Insurance manager name", "Agent / manager contact",
+        "Insurer support email", "Insurer address", "Insurer pin code", "State",
+        "Family members / pets covered", "Friends & relatives covered",
+        "Coverage summary", "Guidance on usage",
+    ],
+    "evidence": ["Parties involved", "Date of evidence"],
+    "property": [
+        "Property registration number", "Nominee", "Property agent contacts", "State",
+        "Legal issues",
+        # Filled from the property page (rent/sell explorer, paperwork list).
+        "Purchase price", "Expected monthly rent", "Family decision", "Papers verified",
+    ],
+    "vehicles": [
+        "Vehicle insurance number", "Vehicle description",
+        "Preferred mechanic / service centre", "Where the keys are kept", "Vehicle issues",
+    ],
+    "investments": [
+        "Company phone", "Company email", "Company address", "Location",
+        "Pin code", "State", "Use of money",
+        # Filled from the investment page (goal, nomination checks).
+        "Goal target amount", "Nominations verified",
+    ],
+    "bank": ["Bank representative email", "Bank representative phone", "Use of money"],
+    "career": [
+        "Employee name", "Work email", "Department", "Employee type", "Employment status",
+        "HR name", "Company address", "Leaving date", "Trainings",
+    ],
+    "contacts": ["Full name", "Address", "Help they can give"],
+    "friends": ["Full name", "Occupation", "Address", "Pin code", "Contact them when"],
+    "relatives": ["Full name", "Occupation", "Address", "Pin code", "Contact them when"],
+    "caution": ["Phone", "Occupation", "Address", "Location"],
+    # Filled from the pet page (routine, memories).
+    "pets": ["Daily routine", "Favourite things", "Memories"],
+    "recipes": ["Ingredients", "Cooking instructions", "Notes"],
+    "utilities": ["Consumer name"],
+    "secrets": [
+        "Secret category", "Description", "People involved", "Impact on family",
+        "Emotion tied to it", "Confidentiality level", "Date of relevance",
+        "Notes for disclosure",
+    ],
+}
+
+for _c in CATEGORIES:
+    _c["more_fields"] = MORE_FIELDS.get(_c["id"], [])
 
 CATEGORY_IDS = [c["id"] for c in CATEGORIES]
 PILLARS = ["Wealth & assets", "Business & legal", "Family & support", "Health & care",

@@ -34,6 +34,12 @@ _TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105 - endpoint, not
 MESSAGES = {
     "shared": ("Tijori", "Something was shared with you in Tijori"),
     "delivery": ("Tijori", "A document is waiting in your Tijori inbox"),
+    "task": ("Tijori", "A family task was assigned to you"),
+    "review": ("Tijori", "A family task is ready for your review"),
+    "recovered": ("Tijori", "A backup code was used to open your account on a new device"),
+    "device_removed": ("Tijori", "A device was removed from your account"),
+    "device_linked": ("Tijori", "A new device was linked to your account"),
+    "confirm_request": ("Tijori", "A family member wants to confirm it's really you. Open Tijori to check together."),
 }
 
 _lock = threading.Lock()

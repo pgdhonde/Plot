@@ -2,8 +2,8 @@
 
 What is deleted:
 - every record the user owns, with its encrypted fields, wrapped keys,
-  attachments, activities, guided plans, continuity notes, links, shares
-  and emergency rules;
+  attachments, activities (with evidence), instructions, guided plans,
+  continuity notes, links, shares and emergency rules;
 - families where the user is the only member (with their people list);
   in families that have other members, the user just leaves;
 - everything else tied to the account: keys, devices, recovery package,
@@ -15,7 +15,7 @@ The deletion itself is logged with counts only.
 """
 from __future__ import annotations
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -37,6 +37,7 @@ from app.models import (
     Record,
     RecordAttachment,
     RecordField,
+    RecordInstruction,
     RecordLink,
     RecoveryPackage,
     ReminderDispatch,
@@ -58,14 +59,26 @@ def _delete_crypto(db: Session, crypto_ids: list[str]) -> None:
     db.execute(delete(ObjectCrypto).where(ObjectCrypto.id.in_(ids)))
 
 
-def _delete_records(db: Session, record_ids: list[str]) -> None:
+def delete_records(db: Session, record_ids: list[str]) -> None:
+    """Delete records and everything tied to them. The caller commits."""
     if not record_ids:
         return
     field_crypto = list(
         db.scalars(select(RecordField.crypto_id).where(RecordField.record_id.in_(record_ids)))
     )
-    activity_crypto = list(
-        db.scalars(select(Activity.crypto_id).where(Activity.record_id.in_(record_ids)))
+    activity_crypto = [
+        c
+        for row in db.execute(
+            select(Activity.crypto_id, Activity.evidence_crypto_id).where(
+                Activity.record_id.in_(record_ids)
+            )
+        )
+        for c in row
+    ]
+    instruction_crypto = list(
+        db.scalars(
+            select(RecordInstruction.crypto_id).where(RecordInstruction.record_id.in_(record_ids))
+        )
     )
     continuity_crypto = list(
         db.scalars(
@@ -80,10 +93,14 @@ def _delete_records(db: Session, record_ids: list[str]) -> None:
 
     db.execute(delete(RecordField).where(RecordField.record_id.in_(record_ids)))
     db.execute(delete(Activity).where(Activity.record_id.in_(record_ids)))
+    # After the activities: their steps point at the instruction.
+    db.execute(delete(RecordInstruction).where(RecordInstruction.record_id.in_(record_ids)))
     db.execute(
         delete(ContinuityInstruction).where(ContinuityInstruction.record_id.in_(record_ids))
     )
-    _delete_crypto(db, field_crypto + activity_crypto + continuity_crypto)
+    _delete_crypto(
+        db, field_crypto + activity_crypto + instruction_crypto + continuity_crypto
+    )
 
     if rule_ids:
         db.execute(delete(EmergencyRequest).where(EmergencyRequest.rule_id.in_(rule_ids)))
@@ -96,6 +113,12 @@ def _delete_records(db: Session, record_ids: list[str]) -> None:
             or_(RecordLink.from_record.in_(record_ids), RecordLink.to_record.in_(record_ids))
         )
     )
+    # Accepted inbox deliveries keep their history, not the record id.
+    db.execute(
+        update(PartnerDelivery)
+        .where(PartnerDelivery.record_id.in_(record_ids))
+        .values(record_id=None)
+    )
     db.execute(delete(Record).where(Record.id.in_(record_ids)))
 
 
@@ -105,7 +128,7 @@ def delete_account(db: Session, user: User) -> dict[str, int]:
 
     # 1. Everything the user created.
     own_records = list(db.scalars(select(Record.id).where(Record.owner_user_id == user_id)))
-    _delete_records(db, own_records)
+    delete_records(db, own_records)
 
     # 2. Families: delete when the user is the only member, otherwise leave.
     families_deleted = 0
@@ -130,7 +153,7 @@ def delete_account(db: Session, user: User) -> dict[str, int]:
             leftover = list(
                 db.scalars(select(Record.id).where(Record.family_id == m.family_id))
             )
-            _delete_records(db, leftover)
+            delete_records(db, leftover)
             db.execute(delete(FamilyContact).where(FamilyContact.family_id == m.family_id))
             db.delete(m)
             db.flush()

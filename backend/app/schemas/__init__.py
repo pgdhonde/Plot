@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, EmailStr, Field
 
@@ -22,6 +22,8 @@ class LoginIn(BaseModel):
     email: EmailStr
     password: str
     totp: str | None = None
+    # This device's ID, if it has keys (ADR-007): ties the tokens to it.
+    device_id: str | None = Field(default=None, max_length=64)
 
 
 class TokenOut(BaseModel):
@@ -182,11 +184,17 @@ class CryptoSetupIn(BaseModel):
 
     crypto_version: int = 2
 
+    # Made on the phone, so it can sign the device list naming it (ADR-007).
+    device_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
+
 
 class CryptoSetupOut(BaseModel):
     status: str
     device_id: str
     crypto_version: int
+    # New sign-in tokens tied to the new device (ADR-007).
+    access_token: str = ""
+    refresh_token: str = ""
 
 
 class CryptoProfileOut(BaseModel):
@@ -199,6 +207,23 @@ class CryptoProfileOut(BaseModel):
 
     key_alg: str
     private_key_wrap_alg: str
+
+    # ADR-007: the signing key; empty until the account has one.
+    signing_public_key: str = ""
+    encrypted_signing_private_key: str = ""
+    signing_private_key_nonce: str = ""
+
+
+class SigningKeyIn(BaseModel):
+    public_key: str = Field(min_length=40, max_length=64)
+    encrypted_private_key: str = Field(min_length=40, max_length=128)
+    nonce: str = Field(min_length=12, max_length=32)
+
+
+class SignedDeviceListIO(BaseModel):
+    version: int = 0
+    payload: str = Field(default="", max_length=16 * 1024)
+    signature: str = Field(default="", max_length=128)
 
 
 class RecoveryPackageOut(BaseModel):
@@ -217,6 +242,13 @@ class DeviceOut(BaseModel):
     device_name: str
     device_public_key: str
     status: str
+    created_at: dt.datetime | None = None
+    last_seen_at: dt.datetime | None = None
+    this_device: bool = False
+
+
+class DeviceRemoveIn(BaseModel):
+    password: str = Field(min_length=1, max_length=256)
 
 
 class DeviceListOut(BaseModel):
@@ -238,10 +270,20 @@ class DeviceEnrollIn(BaseModel):
     wrapped_urk: str
     wrapped_urk_nonce: str
 
+    # Recovery (ADR-006): the backup code used, as its lookup ID, and the
+    # recovery token proving the email and SMS codes were entered.
+    recovery_token: str | None = Field(default=None, max_length=200)
+    lookup_id: LookupId | None = None
+    # Made on the phone, so it can sign itself into the device list (ADR-007).
+    device_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
+
 
 class DeviceEnrollOut(BaseModel):
     device_id: str
     status: str
+    # New sign-in tokens tied to this device (ADR-007).
+    access_token: str = ""
+    refresh_token: str = ""
 
 
 # =============================================================================
@@ -280,7 +322,13 @@ class EncField(BaseModel):
     key_version: int = 1
 
 
+# An ID made on the phone, so it can bind encrypted values to their record,
+# file or task before upload (ADR-005 F2). Same form as server IDs.
+ClientId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+
+
 class RecordIn(BaseModel):
+    id: ClientId | None = None
     family_id: str
 
     category: str
@@ -315,6 +363,9 @@ class RecordOut(BaseModel):
 
     # Display name of the owner, set only on records shared by someone else.
     owner_name: str = ""
+    # The owner's account key (ADR-005 F2): readers check values were
+    # written by it.
+    owner_public_key: str = ""
 
     fields: list[RecordFieldOut] = []
 
@@ -347,11 +398,32 @@ class ActivityIn(BaseModel):
     sees what it needs to sort and remind: kind, priority, due date, status.
     """
 
+    id: ClientId | None = None
     kind: Literal["Task", "Reminder", "Alert", "Risk"] = "Task"
     priority: Literal["Low", "Medium", "High"] = "Medium"
     due: date | None = None
     status: Literal["Open", "Done"] = "Open"
     content: Sealed
+
+    # A step of the record's family instruction (ADR-001).
+    instruction_id: str | None = None
+    step_order: int = Field(default=0, ge=0, le=999)
+    # Category ids to review before this step can be completed.
+    requires: list[CategoryId] = Field(default=[], max_length=10)
+    helper_contact_id: str | None = None
+
+
+# Stages of a task's workflow (ADR-001). "done" is the old "Done".
+Stage = Literal["planned", "assigned", "doing", "waiting", "evidence", "review", "done"]
+CategoryId = Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[a-z_]+$")]
+
+
+class MultiSealed(BaseModel):
+    """An envelope whose DEK is wrapped for several people (user id -> DEK)."""
+
+    ciphertext: str = Field(min_length=1)
+    nonce: str = Field(min_length=1, max_length=64)
+    wraps: dict[str, str] = Field(min_length=1, max_length=4)
 
 
 class ActivityUpdate(BaseModel):
@@ -360,6 +432,17 @@ class ActivityUpdate(BaseModel):
     clear_due: bool = False
     status: Literal["Open", "Done"] | None = None
     content: Sealed | None = None
+    # When the task is assigned, the new content's DEK wrapped for the
+    # assignee too (user id -> DEK).
+    content_wraps: dict[str, str] = Field(default={}, max_length=2)
+
+    stage: Stage | None = None
+    requires: list[CategoryId] | None = Field(default=None, max_length=10)
+    reviewed: list[CategoryId] | None = Field(default=None, max_length=10)
+    helper_contact_id: str | None = None
+    clear_helper: bool = False
+    step_order: int | None = Field(default=None, ge=0, le=999)
+    evidence: MultiSealed | None = None
 
 
 class ActivityOut(BaseModel):
@@ -372,6 +455,78 @@ class ActivityOut(BaseModel):
     # Null when this user has no key for it (e.g. created by another member).
     content: Sealed | None
     created_at: str
+
+    instruction_id: str | None = None
+    step_order: int = 0
+    stage: str = "planned"
+    assignee_user_id: str | None = None
+    assignee_name: str = ""
+    assignee_email: str = ""
+    helper_contact_id: str | None = None
+    requires: list[str] = []
+    reviewed: list[str] = []
+    evidence: Sealed | None = None
+    approved_by: str | None = None
+    approved_at: str | None = None
+    # Public keys (not secret) so a device can make evidence readable by both.
+    owner_user_id: str = ""
+    owner_public_key: str = ""
+    assignee_public_key: str = ""
+    # False on tasks assigned to me on someone else's record.
+    mine: bool = True
+    record_title: str = ""
+    record_category: str = ""
+    owner_name: str = ""
+
+
+class AssigneeLookupIn(BaseModel):
+    email: EmailStr
+
+
+class AssigneeOut(BaseModel):
+    user_id: str
+    email: str
+    name: str
+    public_key: str
+
+
+class AssignIn(BaseModel):
+    """Assign (email) or unassign (null). The task's content DEK — and the
+    evidence DEK, if there is evidence — re-wrapped to the assignee's public
+    key on the owner's device."""
+
+    email: EmailStr | None = None
+    content_wrapped_dek: str | None = Field(default=None, max_length=512)
+    evidence_wrapped_dek: str | None = Field(default=None, max_length=512)
+
+
+class InstructionIn(BaseModel):
+    content: Sealed
+    review_on: date | None = None
+
+
+class InstructionOut(BaseModel):
+    id: str
+    record_id: str
+    content: Sealed | None
+    review_on: str | None
+    created_at: str
+    updated_at: str
+
+
+class CheckinIn(BaseModel):
+    day: date
+    category_id: str = Field(default="", max_length=40)
+    answer: Literal["covered", "check"]
+    activity_id: str | None = None
+
+
+class CheckinOut(BaseModel):
+    id: str
+    day: str
+    category_id: str
+    answer: str
+    activity_id: str | None
 
 
 # =============================================================================
@@ -408,6 +563,9 @@ class ShareIn(BaseModel):
 
     expires_at: str | None = None
 
+    # Why it is shared, from a fixed list (ADR-001).
+    purpose: SharePurpose = ""
+
 
 class RecipientLookupIn(BaseModel):
     email: EmailStr
@@ -433,6 +591,14 @@ class ShareOut(BaseModel):
     status: str
 
     expires_at: str | None
+
+    purpose: str = ""
+
+
+SharePurpose = Literal[
+    "", "legal_help", "tax_filing", "insurance_claim", "property_sale",
+    "emergency", "family_info", "other",
+]
 
 
 # =============================================================================
@@ -559,6 +725,9 @@ class InboxItemOut(BaseModel):
 
 class InboxAcceptIn(BaseModel):
     family_id: str
+    # Set by apps that re-seal the delivery on the phone (ADR-005 F2): the
+    # record they created from it. The vendor's ciphertext is then not copied.
+    record_id: str | None = None
 
 
 class TijoriIdOut(BaseModel):
@@ -569,7 +738,7 @@ class TijoriIdOut(BaseModel):
 # Attachments + field updates
 # =============================================================================
 
-ATTACHMENT_KINDS = {"document", "bill", "photo", "receipt"}
+ATTACHMENT_KINDS = {"document", "bill", "photo", "receipt", "audio"}
 
 
 class Sealed(BaseModel):
@@ -581,6 +750,7 @@ class Sealed(BaseModel):
 
 
 class AttachmentIn(BaseModel):
+    id: ClientId | None = None
     kind: str = Field(default="document", max_length=32)
     mime_type: str = Field(default="application/octet-stream", max_length=100)
     size_bytes: int = Field(ge=0)
@@ -652,6 +822,21 @@ class ContactOut(BaseModel):
     # "active" = has a Tijori account and can be shared with;
     # "pending" = not on Tijori yet.
     status: str
+    # Private details (phone, notes, fee, days) — only for whoever wrote them.
+    details: Sealed | None = None
+    # For people with a Tijori account (ADR-007 "Confirm it's really …"):
+    # their account and account key, which the app compares in person.
+    user_id: str = ""
+    account_public_key: str = ""
+
+
+class ContactDetailsIn(BaseModel):
+    details: Sealed | None = None
+
+
+class PasswordCheckIn(BaseModel):
+    """Unlocking the app (ADR-009)."""
+    password: str = Field(min_length=1, max_length=256)
 
 
 class DeleteAccountIn(BaseModel):
@@ -663,3 +848,106 @@ class DeleteAccountIn(BaseModel):
 class PushTokenIn(BaseModel):
     token: str = Field(min_length=10, max_length=4096)
     platform: Literal["android", "ios"] = "android"
+
+
+# =============================================================================
+# Recovery with backup codes (ADR-006)
+# =============================================================================
+
+BACKUP_CODE_COUNT = 10
+
+# One-way lookup ID derived on the device from a backup code (hex, 16 bytes).
+LookupId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+
+
+class RecoveryCodeIn(BaseModel):
+    lookup_id: LookupId
+    wrapped_urk: str = Field(min_length=8, max_length=512)  # base64
+    nonce: str = Field(min_length=8, max_length=64)  # base64
+
+
+class RecoveryCodesIn(BaseModel):
+    """Replaces the whole set; the password confirms it is really the user."""
+
+    password: str = Field(min_length=1, max_length=256)
+    codes: list[RecoveryCodeIn] = Field(
+        min_length=BACKUP_CODE_COUNT, max_length=BACKUP_CODE_COUNT
+    )
+
+
+class RecoveryCodesStatusOut(BaseModel):
+    total: int
+    unused: int
+    created_at: dt.datetime | None = None
+
+
+class RecoveryStartOut(BaseModel):
+    recovery_id: str
+    email_hint: str
+    mobile_hint: str
+
+
+class RecoveryVerifyIn(BaseModel):
+    recovery_id: str
+    email_otp: str = Field(pattern=r"^\d{6}$")
+    mobile_otp: str = Field(pattern=r"^\d{6}$")
+
+
+class RecoveryTokenOut(BaseModel):
+    recovery_token: str
+    expires_in: int
+
+
+class RecoveryPackageIn(BaseModel):
+    recovery_token: str = Field(min_length=20, max_length=200)
+    lookup_id: LookupId
+
+
+class BackupCodePackageOut(BaseModel):
+    """One code's locked URK plus the account key it opens — all ciphertext."""
+
+    wrapped_urk: str
+    nonce: str
+    account_public_key: str
+    encrypted_account_private_key: str
+    private_key_nonce: str
+
+
+# =============================================================================
+# Linking a device (ADR-007 Part 3)
+# =============================================================================
+
+
+class LinkStartIn(BaseModel):
+    device_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+    device_name: str = Field(default="", max_length=80)
+    device_public_key: str = Field(min_length=40, max_length=64)
+
+
+class LinkStartOut(BaseModel):
+    session_id: str
+    code: str
+    expires_at: dt.datetime
+
+
+class LinkLookupOut(BaseModel):
+    session_id: str
+    device_id: str
+    device_name: str
+    device_public_key: str
+
+
+class LinkApproveIn(BaseModel):
+    sealed: Sealed
+
+
+class LinkApproveOut(BaseModel):
+    device_id: str
+
+
+class LinkPollOut(BaseModel):
+    status: str
+    device_id: str = ""
+    sealed: dict | None = None
+    access_token: str = ""
+    refresh_token: str = ""

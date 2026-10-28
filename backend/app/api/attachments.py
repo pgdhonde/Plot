@@ -40,6 +40,8 @@ ALLOWED_MIME_TYPES = {
     "image/webp",
     "image/heic",
     "application/pdf",
+    # Voice notes recorded in the app (AAC in an .m4a container).
+    "audio/mp4",
 }
 # AES-GCM adds a 16-byte tag to the plaintext.
 _GCM_TAG = 16
@@ -111,6 +113,8 @@ def upload_attachment(
     if len(name) > 1024:
         raise HTTPException(status_code=422, detail="file name too long")
 
+    if body.id is not None and db.get(RecordAttachment, body.id) is not None:
+        raise HTTPException(status_code=409, detail="A file with this ID already exists.")
     attachment = RecordAttachment(
         record_id=rec.id,
         uploaded_by=user.id,
@@ -125,6 +129,8 @@ def upload_attachment(
         content_wrapped_dek=_decode(body.content.wrapped_dek, "wrapped_dek"),
         key_version=body.key_version,
     )
+    if body.id is not None:
+        attachment.id = body.id
     db.add(attachment)
     db.commit()
     record_event(

@@ -27,11 +27,15 @@ from __future__ import annotations
 import base64
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_token_device_id
+from app.core.security import verify_password
+from app.core.ratelimit import limiter
+from app.services.device_list import current_list, store_signed_list
+from app.services.devices import remove_device, require_device_slot, tokens_for
 from app.core.db import get_db
 from app.models import (
     AccountCryptoProfile,
@@ -48,8 +52,12 @@ from app.schemas import (
     DeviceEnrollOut,
     DeviceListOut,
     DeviceOut,
+    DeviceRemoveIn,
+    SignedDeviceListIO,
+    SigningKeyIn,
     RecoveryPackageOut,
 )
+from app.api.recovery import complete_recovery
 from app.services.audit import record_event
 
 
@@ -167,6 +175,11 @@ def setup_crypto(
         wrap_alg="X25519+HKDF-SHA256+AES-256-GCM",
         status="active",
     )
+    if body.device_id is not None:
+        # Made on the phone so it can sign the device list (ADR-007).
+        if db.get(DeviceKey, body.device_id) is not None:
+            raise HTTPException(status_code=409, detail="A device with this ID already exists.")
+        device.id = body.device_id
 
     # -------------------------------------------------------------------------
     # Recovery package
@@ -256,10 +269,13 @@ def setup_crypto(
         },
     )
 
+    tokens = tokens_for(user.id, device.id)
     return CryptoSetupOut(
         status="ok",
         device_id=device.id,
         crypto_version=profile.version,
+        access_token=tokens.access_token,
+        refresh_token=tokens.refresh_token,
     )
 
 
@@ -307,6 +323,73 @@ def get_crypto_profile(
         crypto_version=profile.version,
         key_alg=profile.key_alg,
         private_key_wrap_alg=profile.private_key_wrap_alg,
+        signing_public_key=_b64e(profile.signing_public_key or b""),
+        encrypted_signing_private_key=_b64e(profile.encrypted_signing_private_key or b""),
+        signing_private_key_nonce=_b64e(profile.signing_private_key_nonce or b""),
+    )
+
+
+# -----------------------------------------------------------------------------
+# Account signing key and the signed device list (ADR-007 Part 2)
+# -----------------------------------------------------------------------------
+
+
+@router.put("/crypto/signing-key", status_code=status.HTTP_204_NO_CONTENT,
+            response_class=Response)
+def set_signing_key(
+    body: SigningKeyIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Publishes the account's signing key, once. Like the account key, it
+    can never be replaced: a new one would let whoever holds it vouch for
+    devices."""
+    profile = db.scalars(
+        select(AccountCryptoProfile).where(AccountCryptoProfile.user_id == user.id)
+    ).first()
+    if profile is None:
+        raise HTTPException(status_code=409, detail="Set up encryption on your device first.")
+    if profile.signing_public_key:
+        record_event(db, user.id, "signing_key.replace.rejected", {})
+        raise HTTPException(status_code=409, detail="The signing key is already set.")
+    public = _b64d(body.public_key)
+    if len(public) != 32:
+        raise HTTPException(status_code=422, detail="signing key must be 32 bytes")
+    profile.signing_public_key = public
+    profile.encrypted_signing_private_key = _b64d(body.encrypted_private_key)
+    profile.signing_private_key_nonce = _b64d(body.nonce)
+    db.commit()
+    record_event(db, user.id, "signing_key.set", {})
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/devices/signed-list", response_model=SignedDeviceListIO)
+def get_signed_device_list(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> SignedDeviceListIO:
+    row = current_list(db, user.id)
+    if row is None:
+        return SignedDeviceListIO()
+    return SignedDeviceListIO(
+        version=row.version, payload=row.payload, signature=_b64e(row.signature)
+    )
+
+
+@router.put("/devices/signed-list", response_model=SignedDeviceListIO)
+def put_signed_device_list(
+    body: SignedDeviceListIO,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> SignedDeviceListIO:
+    """Stores a device list signed on one of the user's devices: the next
+    version, with a valid signature, naming only active devices."""
+    limiter.hit(f"device-list:{user.id}", 30, window_seconds=3600)
+    row = store_signed_list(db, user, body.payload, body.signature)
+    db.commit()
+    record_event(db, user.id, "device_list.signed", {"version": row.version})
+    return SignedDeviceListIO(
+        version=row.version, payload=row.payload, signature=_b64e(row.signature)
     )
 
 
@@ -365,6 +448,7 @@ def get_recovery_package(
 def list_devices(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    this_device: str | None = Depends(get_token_device_id),
 ) -> DeviceListOut:
     """
     Return devices registered to the current user.
@@ -391,6 +475,9 @@ def list_devices(
                     device.device_public_key
                 ),
                 status=device.status,
+                created_at=device.created_at,
+                last_seen_at=device.last_seen_at,
+                this_device=device.id == this_device,
             )
             for device in devices
         ]
@@ -439,6 +526,20 @@ def enroll_device(
             detail="crypto profile not configured",
         )
 
+    # Recovery (ADR-006): enrolling with a recovery token uses up the backup
+    # code and ends the recovery, in the same transaction as the new device.
+    # A new device needs a backup-code recovery (ADR-006) or, later, a link
+    # from a trusted device (ADR-007 Part 3); a signed-in session alone is
+    # not enough.
+    recovering = body.recovery_token is not None
+    if not recovering:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Use a backup code or link this device from your phone.",
+        )
+    if body.lookup_id is None:
+        raise HTTPException(status_code=422, detail="lookup_id is required")
+
     public_key = _b64d(
         body.device_public_key
     )
@@ -454,10 +555,20 @@ def enroll_device(
     ).first()
 
     if existing is not None:
+        complete_recovery(db, user, body.recovery_token, body.lookup_id)
+        db.commit()
+        record_event(db, user.id, "recovery.completed",
+                     {"device_name": existing.device_name})
+        tokens = tokens_for(user.id, existing.id)
         return DeviceEnrollOut(
             device_id=existing.id,
             status="already_enrolled",
+            access_token=tokens.access_token,
+            refresh_token=tokens.refresh_token,
         )
+
+    require_device_slot(db, user.id)
+    complete_recovery(db, user, body.recovery_token, body.lookup_id)
 
     device = DeviceKey(
         user_id=user.id,
@@ -477,6 +588,11 @@ def enroll_device(
             timezone.utc
         ),
     )
+    if body.device_id is not None:
+        # Made on the phone so it can sign itself into the device list.
+        if db.get(DeviceKey, body.device_id) is not None:
+            raise HTTPException(status_code=409, detail="A device with this ID already exists.")
+        device.id = body.device_id
 
     db.add(device)
 
@@ -497,64 +613,52 @@ def enroll_device(
             "device_name": device.device_name,
         },
     )
+    # The user was alerted when the backup code was opened.
+    record_event(db, user.id, "recovery.completed",
+                 {"device_name": device.device_name})
 
+    tokens = tokens_for(user.id, device.id)
     return DeviceEnrollOut(
         device_id=device.id,
         status="active",
+        access_token=tokens.access_token,
+        refresh_token=tokens.refresh_token,
     )
 
-@router.post(
-    "/devices/{device_id}/revoke",
-)
-def revoke_device(
+@router.post("/devices/{device_id}/remove")
+def remove(
     device_id: str,
+    body: DeviceRemoveIn,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    this_device: str | None = Depends(get_token_device_id),
 ) -> dict:
-    """
-    Revoke a trusted device.
-
-    This marks the device unusable for future trust decisions.
-
-    Token/session revocation should later be connected to this endpoint too.
-    """
-
-    device = db.scalars(
-        select(DeviceKey).where(
-            DeviceKey.id == device_id,
-            DeviceKey.user_id == user.id,
-        )
-    ).first()
-
-    if device is None:
+    """Remove a trusted device (ADR-007): it is signed out at once, its
+    locked copy of the root key is deleted, and the user is alerted. Needs
+    the password (ADR-009)."""
+    limiter.hit(f"device-remove:{user.id}", 10, window_seconds=3600)
+    if not verify_password(body.password, user.password_hash):
+        record_event(db, user.id, "device.remove.bad_password", {"device_id": device_id})
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Wrong password.")
+    device = db.get(DeviceKey, device_id)
+    if device is None or device.user_id != user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="device not found")
+    if device.id == this_device:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="device not found",
+            status_code=status.HTTP_409_CONFLICT,
+            detail="You can't remove the device you're using. Sign out instead.",
         )
+    if device.status != "active":
+        return {"status": "already_removed", "device_id": device.id}
+    remove_device(db, user, device)
+    return {"status": "removed", "device_id": device.id}
 
-    if device.status == "revoked":
-        return {
-            "status": "already_revoked",
-            "device_id": device.id,
-        }
 
-    device.status = "revoked"
-    device.revoked_at = datetime.now(
-        timezone.utc
+@router.post("/devices/{device_id}/revoke", include_in_schema=False)
+def revoke_device(device_id: str, user: User = Depends(get_current_user)) -> dict:
+    """Retired: it marked a device without signing it out or deleting its
+    copy of the keys. Use /devices/{id}/remove (ADR-007)."""
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Use /devices/{id}/remove.",
     )
-
-    db.commit()
-
-    record_event(
-        db,
-        user.id,
-        "device.revoked",
-        {
-            "device_id": device.id,
-        },
-    )
-
-    return {
-        "status": "revoked",
-        "device_id": device.id,
-    }

@@ -14,8 +14,11 @@ from app.api import (
     families,
     deliveries,
     flows,
+    instructions,
+    linking,
     privacy,
     records,
+    recovery,
     sharing,
 )
 from app.core.config import get_settings
@@ -131,6 +134,13 @@ def create_app() -> FastAPI:
         tags=["activities"],
     )
 
+    # Family instructions and daily check-ins (ADR-001)
+    app.include_router(
+        instructions.router,
+        prefix=prefix,
+        tags=["instructions"],
+    )
+
     # Encrypted attachments + field updates
     app.include_router(
         attachments.router,
@@ -143,6 +153,20 @@ def create_app() -> FastAPI:
         deliveries.router,
         prefix=prefix,
         tags=["deliveries"],
+    )
+
+    # Recovery with backup codes (ADR-006)
+    app.include_router(
+        recovery.router,
+        prefix=prefix,
+        tags=["recovery"],
+    )
+
+    # Linking a device from a trusted one (ADR-007)
+    app.include_router(
+        linking.router,
+        prefix=prefix,
+        tags=["devices"],
     )
 
     @app.get("/health", tags=["ops"])

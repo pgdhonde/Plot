@@ -40,6 +40,7 @@ from app.schemas import RecipientLookupIn, RecipientOut, ShareIn, ShareOut
 from app.services.audit import record_event
 from app.services.push import notify_user
 from app.services.authz import can_read_record, can_write_record
+from app.services.keys import trusted_key
 
 router = APIRouter()
 
@@ -47,11 +48,8 @@ LOOKUPS_PER_HOUR = 30
 
 
 def _active_key(db: Session, user_id: str) -> UserKey | None:
-    return db.scalars(
-        select(UserKey)
-        .where(UserKey.user_id == user_id, UserKey.active)
-        .order_by(UserKey.version.desc())
-    ).first()
+    # Only the key fixed at crypto setup (ADR-005 F1).
+    return trusted_key(db, user_id)
 
 
 def _writable_record(db: Session, user: User, record_id: str) -> Record:
@@ -88,6 +86,7 @@ def _out(db: Session, grant: ShareGrant) -> ShareOut:
         field_scope=list(grant.field_scope or []),
         status=grant.status,
         expires_at=grant.expires_at,
+        purpose=grant.purpose or "",
     )
 
 
@@ -212,6 +211,7 @@ def create_share(
         db.add(grant)
     grant.field_scope = list(body.field_scope)
     grant.expires_at = body.expires_at
+    grant.purpose = body.purpose
     db.commit()
     record_event(
         db, user.id, "share.create",

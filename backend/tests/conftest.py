@@ -64,6 +64,23 @@ class DeviceCrypto:
             "wrapped_private_key": b64(wrapped_private),
         }
 
+    def setup_payload(self):
+        """What the app sends to /crypto/setup. The server checks none of the
+        opaque blobs (zero-knowledge); only the account public key matters to
+        the tests."""
+        return {
+            "account_public_key": b64(self.public),
+            "encrypted_account_private_key": b64(os.urandom(48)),
+            "private_key_nonce": b64(os.urandom(12)),
+            "device_name": "test device",
+            "device_public_key": b64(os.urandom(32)),
+            "device_wrapped_urk": b64(os.urandom(80)),
+            "device_wrapped_urk_nonce": b64(os.urandom(12)),
+            "recovery_wrapped_urk": b64(os.urandom(48)),
+            "recovery_nonce": b64(os.urandom(12)),
+            "crypto_version": 2,
+        }
+
     def encrypt_field(self, field_key: str, plaintext: str, recipient_public: bytes | None = None):
         dek = envelope.generate_dek()
         nonce, blob = envelope.aes_like_encrypt(dek, plaintext.encode())
@@ -94,7 +111,8 @@ def make_user(client, email: str, password: str = "password123"):
     tokens = r.json()
     device = DeviceCrypto()
     hdr = {"Authorization": f"Bearer {tokens['access_token']}"}
-    kr = client.post("/api/v1/keys", json=device.register_payload(), headers=hdr)
+    # Keys are set up exactly like the app does it (POST /keys is retired).
+    kr = client.post("/api/v1/crypto/setup", json=device.setup_payload(), headers=hdr)
     assert kr.status_code == 201, kr.text
     uid = client.get("/api/v1/auth/me", headers=hdr).json()["id"]
     return {"tokens": tokens, "device": device, "headers": hdr, "id": uid}

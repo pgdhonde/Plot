@@ -32,3 +32,7 @@ def init_db() -> None:
     from app import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+
+    from app.core.migrations import upgrade
+
+    upgrade(engine)

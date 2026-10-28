@@ -52,14 +52,26 @@ def _create_token(sub: str, token_type: str, expires: timedelta, extra: dict | N
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def create_access_token(user_id: str, extra: dict | None = None) -> str:
+def create_access_token(
+    user_id: str, extra: dict | None = None, device_id: str | None = None
+) -> str:
+    """[device_id] ties the token to a device (ADR-007): removing the device
+    stops it at once."""
+    claims = dict(extra or {})
+    if device_id:
+        claims["did"] = device_id
     return _create_token(
-        user_id, "access", timedelta(minutes=settings.access_token_minutes), extra
+        user_id, "access", timedelta(minutes=settings.access_token_minutes), claims
     )
 
 
-def create_refresh_token(user_id: str) -> str:
-    return _create_token(user_id, "refresh", timedelta(days=settings.refresh_token_days))
+def create_refresh_token(user_id: str, device_id: str | None = None) -> str:
+    return _create_token(
+        user_id,
+        "refresh",
+        timedelta(days=settings.refresh_token_days),
+        {"did": device_id} if device_id else None,
+    )
 
 
 def decode_token(token: str) -> dict:

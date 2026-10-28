@@ -12,7 +12,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import DEVICE_REMOVED, get_current_user
+from app.services.devices import active_device, tokens_for
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.security import (
@@ -27,10 +28,8 @@ from app.models import (
     PushToken,
     SignupVerification,
     User,
-    UserKey,
 )
 from app.schemas import (
-    KeyRegisterIn,
     LoginIn,
     PublicKeyOut,
     RefreshIn,
@@ -40,6 +39,7 @@ from app.schemas import (
     NotificationPrefsIO,
     PushTokenIn,
     DeleteAccountIn,
+    PasswordCheckIn,
     SignupResendIn,
     SignupResendOut,
     SignupStartOut,
@@ -49,6 +49,7 @@ from app.schemas import (
 )
 from app.services.account_deletion import delete_account
 from app.services.audit import record_event
+from app.services.keys import trusted_key
 from app.services.reminders import send_test_summary
 from app.core.ratelimit import limiter
 from app.services.notifications import DeliveryError, send_email_otp, send_sms_otp
@@ -965,15 +966,9 @@ def login(
             "email": user.email,
         },
     )
-
-    return TokenOut(
-        access_token=create_access_token(
-            user.id
-        ),
-        refresh_token=create_refresh_token(
-            user.id
-        ),
-    )
+    # Tied to this device only if it is one of the user's active devices.
+    device = active_device(db, user.id, body.device_id)
+    return tokens_for(user.id, device.id if device else None)
 
 
 # =============================================================================
@@ -1031,15 +1026,10 @@ def refresh(
                 "account verification required"
             ),
         )
-
-    return TokenOut(
-        access_token=create_access_token(
-            user.id
-        ),
-        refresh_token=create_refresh_token(
-            user.id
-        ),
-    )
+    device_id = payload.get("did")
+    if device_id is not None and active_device(db, user.id, device_id) is None:
+        raise HTTPException(status_code=401, detail=DEVICE_REMOVED)
+    return tokens_for(user.id, device_id)
 
 
 # =============================================================================
@@ -1048,70 +1038,22 @@ def refresh(
 
 @router.post(
     "/keys",
-    status_code=status.HTTP_201_CREATED,
+    status_code=status.HTTP_410_GONE,
+    include_in_schema=False,
 )
 def register_key(
-    body: KeyRegisterIn,
-    user: User = Depends(
-        get_current_user
-    ),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    """
-    Store only public/encrypted cryptographic material.
-
-    Server never receives:
-    - plaintext private key
-    - URK
-    - Recovery Key
-    - plaintext DEK
-    """
-
-    active_keys = db.scalars(
-        select(UserKey).where(
-            UserKey.user_id == user.id,
-            UserKey.active,
-        )
+    """Retired (ADR-005 F1). Encryption keys are set once, by /crypto/setup,
+    and never replaced through this endpoint: letting any signed-in session
+    register a newer key let a stolen login receive everything shared with
+    the user afterwards. Attempts are audit-logged."""
+    record_event(db, user.id, "keys.register.rejected", {})
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Key registration moved to /crypto/setup (ADR-005).",
     )
-
-    for key in active_keys:
-        if key.version == body.version:
-            key.active = False
-
-    key = UserKey(
-        user_id=user.id,
-        version=body.version,
-        alg=body.alg,
-        kdf=body.kdf,
-        public_key=_b64d(
-            body.public_key
-        ),
-        wrapped_private_key=_b64d(
-            body.wrapped_private_key
-        ),
-        kdf_salt=_b64d(
-            body.kdf_salt
-        ),
-    )
-
-    db.add(key)
-    db.commit()
-    db.refresh(key)
-
-    record_event(
-        db,
-        user.id,
-        "keys.register",
-        {
-            "key_id": key.id,
-            "version": key.version,
-        },
-    )
-
-    return {
-        "id": key.id,
-        "version": key.version,
-    }
 
 
 # =============================================================================
@@ -1153,17 +1095,8 @@ def get_public_key(
     ),
     db: Session = Depends(get_db),
 ) -> PublicKeyOut:
-    key = db.scalars(
-        select(UserKey)
-        .where(
-            UserKey.user_id
-            == user_id,
-            UserKey.active,
-        )
-        .order_by(
-            UserKey.version.desc()
-        )
-    ).first()
+    # Only the key fixed at crypto setup (ADR-005 F1).
+    key = trusted_key(db, user_id)
 
     if key is None:
         raise HTTPException(
@@ -1334,6 +1267,32 @@ def delete_my_account(
         raise HTTPException(status_code=403, detail="Incorrect password.")
     counts = delete_account(db, user)
     return {"deleted": True, **counts}
+
+
+# =============================================================================
+# App lock (ADR-009)
+# =============================================================================
+
+CHECK_PASSWORD_TRIES = 10
+CHECK_PASSWORD_WINDOW = 15 * 60
+
+
+@router.post("/auth/check-password", status_code=204, response_class=Response)
+def check_password(
+    body: PasswordCheckIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Unlock the app: is this the signed-in user's password? Issues no
+    tokens and changes nothing. The app signs out after 5 wrong tries; the
+    server also limits tries per user."""
+    limiter.hit(
+        f"check-password:{user.id}", CHECK_PASSWORD_TRIES, window_seconds=CHECK_PASSWORD_WINDOW
+    )
+    if not verify_password(body.password, user.password_hash):
+        record_event(db, user.id, "auth.check_password.wrong", {})
+        raise HTTPException(status_code=403, detail="Incorrect password.")
+    return Response(status_code=204)
 
 
 @router.post("/me/reminders/test-email")

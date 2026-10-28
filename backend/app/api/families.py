@@ -1,7 +1,10 @@
 """Family and membership management (R7)."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+import base64
+import binascii
+
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -9,9 +12,11 @@ from app.api.deps import get_current_user
 from app.core.db import get_db
 from app.core.ratelimit import limiter
 from app.models import (
+    Activity,
     Family,
     FamilyContact,
     FamilyMember,
+    ObjectCrypto,
     Record,
     RecordField,
     ShareGrant,
@@ -19,9 +24,19 @@ from app.models import (
     UserKey,
     WrappedDEK,
 )
-from app.schemas import ContactIn, ContactOut, FamilyIn, FamilyOut, MemberIn
+from app.schemas import (
+    ContactDetailsIn,
+    ContactIn,
+    ContactOut,
+    FamilyIn,
+    FamilyOut,
+    MemberIn,
+    Sealed,
+)
 from app.services.audit import record_event
 from app.services.authz import require_membership
+from app.services.keys import trusted_key
+from app.services.push import notify_user
 
 router = APIRouter()
 
@@ -49,9 +64,23 @@ def list_families(
         .join(FamilyMember, FamilyMember.family_id == Family.id)
         .where(FamilyMember.user_id == user.id)
     ).all()
-    return [
+    mine = [
         FamilyOut(id=f.id, name_meta=f.name_meta, region=f.region, role=m.role)
         for f, m in rows
+    ]
+    # Families that put this user on their people list: "guest" — they see
+    # only what that family shares with them (ADR-003). Listed after their own.
+    member_of = {f.id for f in mine}
+    guest = db.scalars(
+        select(Family)
+        .join(FamilyContact, FamilyContact.family_id == Family.id)
+        .where(FamilyContact.email == user.email.strip().lower())
+        .order_by(Family.name_meta)
+    ).all()
+    return mine + [
+        FamilyOut(id=f.id, name_meta=f.name_meta, region=f.region, role="guest")
+        for f in guest
+        if f.id not in member_of
     ]
 
 
@@ -96,19 +125,54 @@ def _manager(db: Session, user: User, family_id: str) -> FamilyMember:
     return member
 
 
-def _contact_out(db: Session, c: FamilyContact) -> ContactOut:
+def _contact_out(db: Session, c: FamilyContact, viewer: User | None = None) -> ContactOut:
     account = db.scalars(select(User).where(User.email == c.email)).first()
-    has_key = account is not None and account.status == "active" and db.scalars(
-        select(UserKey).where(UserKey.user_id == account.id, UserKey.active)
-    ).first() is not None
+    key = trusted_key(db, account.id) if account is not None and account.status == "active" else None
     return ContactOut(
         id=c.id,
         email=c.email,
         name=c.name,
         relation=c.relation,
         relationship=c.relationship,
-        status="active" if has_key else "pending",
+        status="active" if key is not None else "pending",
+        details=_details_for(db, c, viewer),
+        user_id=account.id if key is not None else "",
+        account_public_key=base64.b64encode(key.public_key).decode() if key is not None else "",
     )
+
+
+def _details_for(db: Session, c: FamilyContact, viewer: User | None) -> Sealed | None:
+    """The private details, if they were sealed for [viewer]."""
+    if viewer is None or not c.details_ciphertext or not c.details_crypto_id:
+        return None
+    keys = select(UserKey.id).where(UserKey.user_id == viewer.id)
+    wrapped = db.scalars(
+        select(WrappedDEK).where(
+            WrappedDEK.crypto_id == c.details_crypto_id, WrappedDEK.user_key_id.in_(keys)
+        )
+    ).first()
+    crypto = db.get(ObjectCrypto, c.details_crypto_id)
+    if wrapped is None or crypto is None:
+        return None
+    return Sealed(
+        ciphertext=base64.b64encode(c.details_ciphertext).decode(),
+        nonce=base64.b64encode(crypto.nonce).decode(),
+        wrapped_dek=base64.b64encode(wrapped.wrapped_dek).decode(),
+    )
+
+
+def _drop_details(db: Session, c: FamilyContact) -> None:
+    old = c.details_crypto_id
+    c.details_ciphertext = None
+    c.details_crypto_id = None
+    if old:
+        db.flush()
+        for wd in db.scalars(select(WrappedDEK).where(WrappedDEK.crypto_id == old)):
+            db.delete(wd)
+        db.flush()
+        crypto = db.get(ObjectCrypto, old)
+        if crypto is not None:
+            db.delete(crypto)
 
 
 @router.get("/families/{family_id}/contacts", response_model=list[ContactOut])
@@ -121,7 +185,74 @@ def list_contacts(
         .where(FamilyContact.family_id == family_id)
         .order_by(FamilyContact.relation, FamilyContact.created_at)
     ).all()
-    return [_contact_out(db, c) for c in contacts]
+    return [_contact_out(db, c, user) for c in contacts]
+
+
+@router.post("/families/{family_id}/contacts/{contact_id}/confirm-request",
+             status_code=204, response_class=Response)
+def request_confirmation(
+    family_id: str,
+    contact_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Asks a family member (with a Tijori account) to open Tijori so you can
+    confirm each other's phones together (ADR-007). Only a push; the check
+    itself never goes through the server."""
+    require_membership(db, user, family_id)
+    limiter.hit(f"confirm-request:{user.id}", 5, window_seconds=3600)
+    contact = db.get(FamilyContact, contact_id)
+    if contact is None or contact.family_id != family_id:
+        raise HTTPException(status_code=404, detail="not found")
+    account = db.scalars(select(User).where(User.email == contact.email)).first()
+    if account is None or account.status != "active":
+        raise HTTPException(status_code=409, detail="They aren't on Tijori yet.")
+    notify_user(db, account.id, "confirm_request")
+    record_event(db, user.id, "contact.confirm_requested",
+                 {"family_id": family_id, "contact_id": contact_id})
+    return Response(status_code=204)
+
+
+@router.put("/families/{family_id}/contacts/{contact_id}/details", response_model=ContactOut)
+def set_contact_details(
+    family_id: str,
+    contact_id: str,
+    body: ContactDetailsIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ContactOut:
+    """Private details (phone, notes, expected fee and days), sealed on the
+    device for whoever writes them. null clears them."""
+    _manager(db, user, family_id)
+    contact = db.get(FamilyContact, contact_id)
+    if contact is None or contact.family_id != family_id:
+        raise HTTPException(status_code=404, detail="not found")
+    _drop_details(db, contact)
+    if body.details is not None:
+        key = trusted_key(db, user.id)
+        if key is None:
+            raise HTTPException(status_code=409, detail="Set up your keys first.")
+        try:
+            ciphertext = base64.b64decode(body.details.ciphertext, validate=True)
+            nonce = base64.b64decode(body.details.nonce, validate=True)
+            wrapped = base64.b64decode(body.details.wrapped_dek, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(status_code=422, detail="details must be base64") from None
+        if len(ciphertext) > 4 * 1024:
+            raise HTTPException(status_code=413, detail="details are too long")
+        crypto = ObjectCrypto(nonce=nonce, key_version=1)
+        db.add(crypto)
+        db.flush()
+        db.add(WrappedDEK(crypto_id=crypto.id, user_key_id=key.id, wrapped_dek=wrapped,
+                          key_version=1))
+        contact.details_ciphertext = ciphertext
+        contact.details_crypto_id = crypto.id
+    db.commit()
+    record_event(
+        db, user.id, "contact.details",
+        {"family_id": family_id, "contact_id": contact_id, "cleared": body.details is None},
+    )
+    return _contact_out(db, contact, user)
 
 
 @router.post("/families/{family_id}/contacts", response_model=ContactOut, status_code=201)
@@ -198,6 +329,32 @@ def remove_contact(
             grant.status = "revoked"
             revoked += 1
 
+        # Tasks assigned to them on this family's records come back.
+        for act in db.scalars(
+            select(Activity).where(
+                Activity.assignee_user_id == account.id,
+                Activity.record_id.in_(family_records),
+            )
+        ).all():
+            for crypto_id in (act.crypto_id, act.evidence_crypto_id):
+                if not crypto_id:
+                    continue
+                for wd in db.scalars(
+                    select(WrappedDEK).where(
+                        WrappedDEK.crypto_id == crypto_id, WrappedDEK.user_key_id.in_(key_ids)
+                    )
+                ).all():
+                    db.delete(wd)
+            act.assignee_user_id = None
+            if act.stage == "assigned":
+                act.stage = "planned"
+
+    # Tasks that named them as the helper keep going without one.
+    for act in db.scalars(
+        select(Activity).where(Activity.helper_contact_id == contact.id)
+    ).all():
+        act.helper_contact_id = None
+    _drop_details(db, contact)
     db.delete(contact)
     db.commit()
     record_event(

@@ -12,7 +12,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import FamilyMember, Record, ShareGrant, User
+from app.models import FamilyContact, FamilyMember, Record, ShareGrant, User
 
 
 def require_membership(db: Session, user: User, family_id: str) -> FamilyMember:
@@ -25,6 +25,25 @@ def require_membership(db: Session, user: User, family_id: str) -> FamilyMember:
         # 404 to avoid confirming existence of a family the caller can't see.
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not found")
     return member
+
+
+def is_family_guest(db: Session, user: User, family_id: str) -> bool:
+    """On a family's people list without being a member. A guest sees only
+    the records that family shared with them; being listed grants nothing
+    else."""
+    return db.scalars(
+        select(FamilyContact.id).where(
+            FamilyContact.family_id == family_id,
+            FamilyContact.email == user.email.strip().lower(),
+        )
+    ).first() is not None
+
+
+def require_family_view(db: Session, user: User, family_id: str) -> None:
+    """A member, or a guest (see is_family_guest). Callers must still filter
+    to readable records."""
+    if _membership(db, user, family_id) is None and not is_family_guest(db, user, family_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not found")
 
 
 def _membership(db: Session, user: User, family_id: str) -> FamilyMember | None:

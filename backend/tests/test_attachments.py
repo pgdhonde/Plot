@@ -217,3 +217,24 @@ def test_rename_record_family_only(client):
     assert client.patch(
         f"/api/v1/records/{rec}", json={"title_meta": "x" * 121}, headers=owner["headers"]
     ).status_code == 422
+
+
+def test_voice_note_is_stored_encrypted(client):
+    u = make_user(client, "voice@example.com")
+    rec = _record(client, u, _family(client, u), category="loans")
+    audio = b"\x00\x00\x00\x1cftypM4A " + b"spoken loan details " + os.urandom(256)
+    body = _attachment(u["device"], audio, name="Voice note 22 Oct.m4a", mime="audio/mp4")
+    body["kind"] = "audio"
+    r = client.post(f"/api/v1/records/{rec}/attachments", json=body, headers=u["headers"])
+    assert r.status_code == 201, r.text
+    assert r.json()["kind"] == "audio" and r.json()["mime_type"] == "audio/mp4"
+
+    stored = _db(client).scalars(select(RecordAttachment)).one()
+    assert b"spoken loan details" not in stored.content_ciphertext
+    assert b"Voice note" not in stored.name_ciphertext
+
+    # Other audio formats are still refused.
+    other = _attachment(u["device"], audio, mime="audio/x-wav")
+    other["kind"] = "audio"
+    assert client.post(f"/api/v1/records/{rec}/attachments", json=other,
+                       headers=u["headers"]).status_code == 415

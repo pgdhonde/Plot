@@ -109,6 +109,10 @@ from app.schemas import (
 
 
 
+from app.services.account_deletion import delete_records
+
+
+
 from app.services.audit import record_event
 
 
@@ -128,6 +132,7 @@ from app.services.authz import (
     owns_record,
     readable_field_scope,
     readable_record_ids,
+    require_family_view,
     require_membership,
 
 
@@ -137,6 +142,7 @@ from app.services.authz import (
 
 
 from app.services.categories import CATEGORY_IDS
+from app.services.keys import require_trusted_key, trusted_key
 
 
 
@@ -149,38 +155,8 @@ router = APIRouter()
 
 
 def _owner_key(db: Session, user_id: str) -> UserKey:
-
-
-
-    key = db.scalars(
-
-
-
-        select(UserKey).where(UserKey.user_id == user_id, UserKey.active).order_by(
-
-
-
-            UserKey.version.desc()
-
-
-
-        )
-
-
-
-    ).first()
-
-
-
-    if key is None:
-
-
-
-        raise HTTPException(status_code=409, detail="register a device key first")
-
-
-
-    return key
+    # Only the key fixed at crypto setup (ADR-005 F1).
+    return require_trusted_key(db, user_id)
 
 
 
@@ -240,11 +216,8 @@ def create_record(
 
 
     key = _owner_key(db, user.id)
-
-
-
-
-
+    if body.id is not None and db.get(Record, body.id) is not None:
+        raise HTTPException(status_code=409, detail="A record with this ID already exists.")
     rec = Record(
 
 
@@ -277,12 +250,9 @@ def create_record(
 
 
 
+    if body.id is not None:
+        rec.id = body.id
     db.flush()
-
-
-
-
-
     insert_encrypted_fields(db, rec, body.fields, key)
 
     db.commit()
@@ -333,6 +303,41 @@ def get_record(
 
 
 
+@router.delete(
+    "/records/{record_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response
+)
+def delete_record(
+    record_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Permanently delete a record and everything tied to it: encrypted
+    fields and keys, files, tasks and evidence, instruction, plans,
+    continuity notes, links and shares. Only the owner may do this; people it
+    was shared with lose access at once."""
+    rec = db.get(Record, record_id)
+    if rec is None or not can_read_record(db, user, rec):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="record not found")
+    if not can_write_record(db, user, rec):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the record's owner can delete it",
+        )
+    family_id, category = rec.family_id, rec.category
+    db.expunge(rec)  # deleted below with bulk statements
+    delete_records(db, [record_id])
+    db.commit()
+    # Ids and category only: never content.
+    record_event(
+        db,
+        user.id,
+        "record.delete",
+        {"record_id": record_id, "family_id": family_id, "category": category},
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+
 @router.get("/families/{family_id}/records", response_model=list[RecordOut])
 
 
@@ -361,9 +366,10 @@ def list_records(
 
 
 
-    require_membership(db, user, family_id)
-    # Own records plus those shared with this user — not every record in
-    # the family.
+    # Members, and guests on the family's people list (ADR-003). Either way
+    # only their own records plus those shared with them — not every record
+    # in the family.
+    require_family_view(db, user, family_id)
     q = select(Record).where(Record.id.in_(readable_record_ids(db, user, family_id)))
 
 
@@ -518,15 +524,7 @@ def _serialize(db: Session, user: User, rec: Record) -> RecordOut:
 
 
 
-    key = db.scalars(
-
-
-
-        select(UserKey).where(UserKey.user_id == user.id, UserKey.active)
-
-
-
-    ).first()
+    key = trusted_key(db, user.id)
 
 
 
@@ -644,8 +642,14 @@ def _serialize(db: Session, user: User, rec: Record) -> RecordOut:
 
         owner_user_id=rec.owner_user_id,
         owner_name=_owner_name(db, user, rec),
+        owner_public_key=_owner_public_key(db, rec),
         fields=out_fields,
     )
+
+
+def _owner_public_key(db: Session, rec: Record) -> str:
+    owner_key = trusted_key(db, rec.owner_user_id)
+    return base64.b64encode(owner_key.public_key).decode() if owner_key else ""
 
 
 def _owner_name(db: Session, user: User, rec: Record) -> str:

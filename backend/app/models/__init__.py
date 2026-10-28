@@ -24,6 +24,8 @@ from sqlalchemy import (
 
     LargeBinary,
 
+    Text,
+
     String,
 
 
@@ -318,6 +320,31 @@ class Activity(Base):
 
     assignee_meta: Mapped[str] = mapped_column(String, default="")
 
+    # --- Family instructions & workflow (ADR-001). All optional/additive. ---
+    instruction_id: Mapped[str | None] = mapped_column(
+        ForeignKey("record_instructions.id"), nullable=True, index=True
+    )
+    step_order: Mapped[int] = mapped_column(Integer, default=0)
+    # planned|assigned|doing|waiting|evidence|review|done; kept in step with
+    # status (done <-> Done) so older clients keep working.
+    stage: Mapped[str] = mapped_column(String(16), default="planned")
+    assignee_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True, index=True
+    )
+    helper_contact_id: Mapped[str | None] = mapped_column(
+        ForeignKey("family_contacts.id"), nullable=True
+    )
+    # Category ids that must be reviewed first, and those acknowledged.
+    requires_meta: Mapped[list] = mapped_column(JSON, default=list)
+    reviewed_meta: Mapped[list] = mapped_column(JSON, default=list)
+    # Evidence note, sealed on the device.
+    evidence_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    evidence_crypto_id: Mapped[str | None] = mapped_column(
+        ForeignKey("object_crypto.id"), nullable=True
+    )
+    approved_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     status: Mapped[str] = mapped_column(String, default="Open")
 
     title_meta: Mapped[str] = mapped_column(String, default="")
@@ -367,6 +394,9 @@ class ShareGrant(Base):
     field_scope: Mapped[list] = mapped_column(JSON, default=list)
 
     expires_at: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    # Why it was shared, from a fixed list (ADR-001); "" for older shares.
+    purpose: Mapped[str] = mapped_column(String(24), default="")
 
     status: Mapped[str] = mapped_column(String, default="active")  # default: private->explicit
 
@@ -588,6 +618,15 @@ class AccountCryptoProfile(Base):
 
         LargeBinary,
 
+    )
+    # ADR-007: the account's signing key (Ed25519) for the device list. Set
+    # once; the private half is locked with the root key on the device.
+    signing_public_key: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    encrypted_signing_private_key: Mapped[bytes | None] = mapped_column(
+        LargeBinary, nullable=True
+    )
+    signing_private_key_nonce: Mapped[bytes | None] = mapped_column(
+        LargeBinary, nullable=True
     )
 
 
@@ -1094,6 +1133,53 @@ class FamilyContact(Base):
     relationship: Mapped[str] = mapped_column(String(40), default="")
     added_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    # Private details (phone, notes, expected fee and days), sealed on the
+    # device of whoever wrote them (ADR-001).
+    details_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    details_crypto_id: Mapped[str | None] = mapped_column(
+        ForeignKey("object_crypto.id"), nullable=True
+    )
+
+
+class RecordInstruction(Base):
+    """What the family wants done with a record (ADR-001).
+
+    The instruction, its reason, precaution and decision status are sealed on
+    the owner's device. The server keeps only the record, author and the
+    review date (for reminders).
+    """
+
+    __tablename__ = "record_instructions"
+    __table_args__ = (UniqueConstraint("record_id", name="uq_instruction_record"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    record_id: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    crypto_id: Mapped[str] = mapped_column(ForeignKey("object_crypto.id"))
+    review_on: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class CheckinAnswer(Base):
+    """One daily family check-in answer (ADR-001). No free text."""
+
+    __tablename__ = "checkin_answers"
+    __table_args__ = (
+        UniqueConstraint("user_id", "family_id", "day", name="uq_checkin_day"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    family_id: Mapped[str] = mapped_column(ForeignKey("families.id"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    day: Mapped[str] = mapped_column(String(10))
+    category_id: Mapped[str] = mapped_column(String(40), default="")
+    answer: Mapped[str] = mapped_column(String(16))  # covered | check
+    activity_id: Mapped[str | None] = mapped_column(
+        ForeignKey("activities.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
 class PushToken(Base):
@@ -1107,3 +1193,87 @@ class PushToken(Base):
     platform: Mapped[str] = mapped_column(String(16), default="android")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+# =============================================================================
+# Recovery with backup codes (ADR-006)
+# =============================================================================
+
+
+class RecoveryCode(Base):
+    """One backup code's locked copy of the user's root key (URK).
+
+    The code itself never reaches the server: the device sends a one-way
+    lookup ID derived from it and the URK locked with a key derived from it.
+    A used code's copy is deleted (one-time codes).
+    """
+
+    __tablename__ = "recovery_codes"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    lookup_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    wrapped_urk: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    nonce: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    wrap_alg: Mapped[str] = mapped_column(
+        String, default="HKDF-SHA256+AES-256-GCM/backup-code-v1"
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class RecoverySession(Base):
+    """A recovery in progress on a new device (ADR-006): the email and SMS
+    codes sent, then a short-lived token that allows fetching one backup
+    code's locked copy and enrolling the device. Codes and token are stored
+    only as HMACs."""
+
+    __tablename__ = "recovery_sessions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    email_otp_hash: Mapped[str] = mapped_column(String)
+    mobile_otp_hash: Mapped[str] = mapped_column(String)
+    otp_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    otp_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    token_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    token_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class DeviceList(Base):
+    """The latest device list signed by one of the account's devices
+    (ADR-007 Part 2). Devices verify it; the server only checks and keeps it."""
+
+    __tablename__ = "device_lists"
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, default=0)
+    payload: Mapped[str] = mapped_column(Text, default="")
+    signature: Mapped[bytes] = mapped_column(LargeBinary, default=b"")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class LinkSession(Base):
+    """A new device waiting to be linked from a trusted one (ADR-007 Part 3)."""
+
+    __tablename__ = "link_sessions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    device_id: Mapped[str] = mapped_column(String(64))
+    device_name: Mapped[str] = mapped_column(String, default="")
+    device_public_key: Mapped[bytes] = mapped_column(LargeBinary)
+    code_hash: Mapped[str] = mapped_column(String(64), index=True)
+    # pending | approved | collected | expired
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    # The root key sealed for the new device, until it collects it.
+    sealed: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    approved_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

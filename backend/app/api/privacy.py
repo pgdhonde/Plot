@@ -19,6 +19,7 @@ from app.models import (
 )
 from app.schemas import AIRequestIn, ConsentIn
 from app.services.audit import record_event, verify_chain
+from app.services.keys import trusted_key
 
 router = APIRouter()
 
@@ -75,7 +76,7 @@ def export_data(
     recs = db.scalars(
         select(Record).where(Record.owner_user_id == user.id)
     ).all()
-    key = db.scalars(select(UserKey).where(UserKey.user_id == user.id, UserKey.active)).first()
+    key = trusted_key(db, user.id)
     out = []
     for rec in recs:
         fields = []
