@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
+import '../core/platform.dart';
 import 'attachment_picker.dart';
 
 /// Voice notes: recorded on this device and attached to a record like any
@@ -24,14 +25,21 @@ const voiceNoteMaxLength = Duration(minutes: 10);
 const voiceNoteMimeType = 'audio/mp4';
 
 /// Records a voice note. Returns null if cancelled or not possible.
-Future<PickedAttachment?> recordVoiceNote(BuildContext context) =>
-    showModalBottomSheet<PickedAttachment>(
-      context: context,
-      showDragHandle: true,
-      isDismissible: false,
-      enableDrag: false,
-      builder: (_) => const _RecorderSheet(),
-    );
+Future<PickedAttachment?> recordVoiceNote(BuildContext context) async {
+  if (AppPlatform.isWeb) {
+    // Phone-only (ADR-008): recording isn't offered in the browser.
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Voice notes can be recorded in the Tijori app.')));
+    return null;
+  }
+  return showModalBottomSheet<PickedAttachment>(
+    context: context,
+    showDragHandle: true,
+    isDismissible: false,
+    enableDrag: false,
+    builder: (_) => const _RecorderSheet(),
+  );
+}
 
 class _RecorderSheet extends StatefulWidget {
   const _RecorderSheet();

@@ -41,3 +41,20 @@ jobs:
           if grep -RnE "http://[^l1]" lib --include=*.dart | grep -v "localhost\|127.0.0.1\|10.0.2.2"; then
             echo "Use https for any non-local endpoint" && exit 1
           fi
+
+  # ADR-008: the website must load nothing from outside Tijori.
+  web-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: 3.44.8
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Build the website
+        run: flutter build web --no-web-resources-cdn --no-wasm-dry-run
+      - name: Nothing loaded from outside Tijori
+        run: python3 -I tool/check_web_build.py build/web

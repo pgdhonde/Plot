@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../core/platform.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
@@ -674,6 +675,24 @@ class _KeysMissingBanner extends StatelessWidget {
     // Known to have no codes: they must be made on the device with the keys.
     final noCodes =
         context.select<AppState, bool>((s) => s.backupCodes?.none ?? false);
+    if (AppPlatform.isWeb) {
+      // ADR-008 Part 1: a browser can't open details yet.
+      return Container(
+        width: double.infinity,
+        color: const Color(0xFFFFF4E5),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: const Row(
+          children: [
+            Icon(Icons.key_off_outlined, color: Color(0xFFB26A00)),
+            SizedBox(width: 10),
+            Expanded(
+              child: Text("This browser can't open your details yet. The "
+                  'Tijori app on your phone or computer can.'),
+            ),
+          ],
+        ),
+      );
+    }
     return Container(
       width: double.infinity,
       color: const Color(0xFFFFF4E5),

@@ -111,8 +111,9 @@ class _LoginScreenState extends State<LoginScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const SizedBox(height: 24),
-                    RichText(
-                      text: const TextSpan(
+                    // Text.rich, not RichText: it inherits the app's font.
+                    const Text.rich(
+                      TextSpan(
                         style: TextStyle(
                             fontSize: 32,
                             fontWeight: FontWeight.w700,

@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:qr/qr.dart';
 
 import '../core/api_client.dart';
+import '../core/platform.dart';
 import '../models/device_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
@@ -255,6 +256,11 @@ class _LinkAnotherDeviceScreenState extends State<LinkAnotherDeviceScreen> {
 
   Future<void> _approve() async {
     final request = _request!;
+    if (AppPlatform.isWeb) {
+      // Giving a new device all your details is app-only (ADR-008 §4).
+      setState(() => _error = appOnlyMessage);
+      return;
+    }
     final ok = await confirmWithPassword(context,
         reason: 'Linking a device gives it all your details. Linking needs '
             'your password.');

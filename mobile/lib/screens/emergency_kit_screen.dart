@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import '../core/api_client.dart';
 import '../core/app_lock.dart';
 import '../core/emergency_kit_pdf.dart';
+import '../core/platform.dart';
 import '../core/screen_security.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
@@ -37,6 +38,11 @@ Future<void> openEmergencyKit(
   final state = context.read<AppState>();
   final messenger = ScaffoldMessenger.of(context);
   final navigator = Navigator.of(context);
+  if (AppPlatform.isWeb) {
+    // App-only (ADR-008 §4).
+    messenger.showSnackBar(const SnackBar(content: Text(appOnlyMessage)));
+    return;
+  }
   final pw = password ??
       await askPassword(context,
           reason: 'New backup codes replace any you made before.');

@@ -1,5 +1,21 @@
 import 'package:flutter/material.dart';
 
+import 'core/platform.dart';
+
+/// On the web, fonts bundled with the app so nothing is fetched from Google
+/// (ADR-008); the apps keep the system fonts.
+String get _fontFamily => AppPlatform.isWeb ? 'WebRoboto' : 'Roboto';
+List<String>? get _fontFallback =>
+    AppPlatform.isWeb ? const ['WebDevanagari', 'WebEmoji'] : null;
+
+/// Button text names the font too: a style without one would fall back to
+/// Flutter's default, which the web would otherwise fetch from Google.
+TextStyle get _buttonText => TextStyle(
+      fontWeight: FontWeight.w700,
+      fontFamily: _fontFamily,
+      fontFamilyFallback: _fontFallback,
+    );
+
 /// Tijori's look: the calm, editorial "V18" style of the family prototype —
 /// soft grey-white pages, white cards with large radii, an indigo accent and
 /// a deep navy spotlight with a peach call to action.
@@ -52,7 +68,8 @@ class TijoriTheme {
         surface: Colors.white,
       ),
       scaffoldBackgroundColor: bg,
-      fontFamily: 'Roboto',
+      fontFamily: _fontFamily,
+      fontFamilyFallback: _fontFallback,
     );
     final shape12 =
         RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
@@ -84,7 +101,7 @@ class TijoriTheme {
           // stretched Columns instead.
           minimumSize: const Size(64, 50),
           shape: shape12,
-          textStyle: const TextStyle(fontWeight: FontWeight.w700),
+          textStyle: _buttonText,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -92,13 +109,13 @@ class TijoriTheme {
           foregroundColor: const Color(0xFF34435B),
           side: const BorderSide(color: Color(0xFFDFE5EF)),
           shape: shape12,
-          textStyle: const TextStyle(fontWeight: FontWeight.w700),
+          textStyle: _buttonText,
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: accentInk,
-          textStyle: const TextStyle(fontWeight: FontWeight.w700),
+          textStyle: _buttonText,
         ),
       ),
       chipTheme: base.chipTheme.copyWith(
@@ -175,7 +192,8 @@ class ClassicTheme {
         surface: Colors.white,
       ),
       scaffoldBackgroundColor: bg,
-      fontFamily: 'Roboto',
+      fontFamily: _fontFamily,
+      fontFamilyFallback: _fontFallback,
     );
     return base.copyWith(
       appBarTheme: const AppBarTheme(

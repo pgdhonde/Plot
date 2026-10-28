@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import 'core/api_client.dart';
 import 'core/crypto_service.dart';
+import 'core/platform.dart';
 import 'core/reminder_service.dart';
 import 'core/secure_store.dart';
 import 'screens/alarm_screen.dart';
@@ -38,7 +39,8 @@ class TijoriApp extends StatelessWidget {
       create: (_) => AppState(
         api: ApiClient(baseUrl: kBaseUrl),
         crypto: CryptoService(),
-        store: SecureStore(),
+        // The web keeps nothing in the browser yet (ADR-008 Part 1).
+        store: AppPlatform.isWeb ? SecureStore(MemorySecureStorage()) : SecureStore(),
       ),
       child: MaterialApp(
         navigatorKey: _navigatorKey,

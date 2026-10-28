@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/platform.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/activity_widgets.dart';
@@ -140,13 +141,17 @@ class MoreScreen extends StatelessWidget {
                       subtitle: const Text('Backup codes and Emergency Kit'),
                       onTap: () => push(const RecoverySettingsScreen()),
                     ),
-                    const Divider(),
-                    ListTile(
-                      leading: const Icon(Icons.lock_outline),
-                      title: const Text('Password checks'),
-                      subtitle: const Text('App lock, hidden numbers, deleting'),
-                      onTap: () => push(const PasswordChecksScreen()),
-                    ),
+                    // The web gets its own fixed lock in ADR-008 Part 2.
+                    if (!AppPlatform.isWeb) ...[
+                      const Divider(),
+                      ListTile(
+                        leading: const Icon(Icons.lock_outline),
+                        title: const Text('Password checks'),
+                        subtitle:
+                            const Text('App lock, hidden numbers, deleting'),
+                        onTap: () => push(const PasswordChecksScreen()),
+                      ),
+                    ],
                     const Divider(),
                     ListTile(
                       leading: const Icon(Icons.devices_outlined),
@@ -154,7 +159,8 @@ class MoreScreen extends StatelessWidget {
                       subtitle: const Text('Phones and computers with your keys'),
                       onTap: () => push(const DevicesScreen()),
                     ),
-                    if (!state.cryptoRecoveryRequired) ...[
+                    // Approving a new device is app-only (ADR-008 §4).
+                    if (!state.cryptoRecoveryRequired && !AppPlatform.isWeb) ...[
                       const Divider(),
                       ListTile(
                         leading: const Icon(Icons.qr_code_2),
@@ -182,6 +188,11 @@ class MoreScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 18),
+              if (AppPlatform.isWeb) ...[
+                const Text(webHelpMessage,
+                    style: TextStyle(fontSize: 12, color: TijoriTheme.muted)),
+                const SizedBox(height: 8),
+              ],
               const Text(
                 'Details are encrypted on your device. Tijori cannot read '
                 'them — share only what someone needs.',

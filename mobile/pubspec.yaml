@@ -42,3 +42,17 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  # Bundled for the website only (ADR-008): without them Flutter web fetches
+  # fonts from Google. Web-only family names keep the apps' look unchanged.
+  # Files from github.com/google/fonts (OFL), checked against GitHub's blob
+  # hashes; sha256 in assets/fonts/README.md.
+  fonts:
+    - family: WebRoboto
+      fonts:
+        - asset: assets/fonts/Roboto.ttf
+    - family: WebDevanagari
+      fonts:
+        - asset: assets/fonts/NotoSansDevanagari.ttf
+    - family: WebEmoji
+      fonts:
+        - asset: assets/fonts/NotoEmoji.ttf

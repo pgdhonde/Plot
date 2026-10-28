@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api_client.dart';
+import '../core/platform.dart';
 import '../models/device_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
@@ -62,6 +63,11 @@ class _DevicesScreenState extends State<DevicesScreen> {
   Future<void> _remove(DeviceInfo d) async {
     final state = context.read<AppState>();
     final messenger = ScaffoldMessenger.of(context);
+    if (AppPlatform.isWeb) {
+      // App-only (ADR-008 §4).
+      messenger.showSnackBar(const SnackBar(content: Text(appOnlyMessage)));
+      return;
+    }
     final sure = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
