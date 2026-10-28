@@ -36,7 +36,17 @@ jobs:
         with:
           languages: python, javascript-typescript
           queries: security-extended
+      # Plot is a private personal repository, where GitHub doesn't accept
+      # code-scanning uploads: keep the results as a downloadable file.
       - uses: github/codeql-action/analyze@9f759ee644a3e7c15c1390abf49868036c00067b # v3.38.3
+        with:
+          upload: never
+          output: codeql-results
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: codeql-results
+          path: codeql-results
+          retention-days: 90
 
   sbom:
     name: SBOM
