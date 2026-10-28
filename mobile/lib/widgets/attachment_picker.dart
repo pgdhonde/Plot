@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../core/app_lock.dart';
 import '../models/attachment_models.dart';
 
 /// A file the user picked, read into memory.
@@ -33,6 +34,12 @@ class PickedAttachment {
   final bool viaFilePicker;
 
   bool get isImage => mimeType.startsWith('image/');
+
+  /// A voice note recorded in the app.
+  bool get isAudio => mimeType.startsWith('audio/');
+
+  /// How the file is labelled once attached.
+  String get kind => isAudio ? 'audio' : (isImage ? 'photo' : 'document');
 
   Future<void> discard() async {
     try {
@@ -102,12 +109,13 @@ Future<PickedAttachment?> pickAttachment(
 
   PickedAttachment? picked;
   if (source == 'file') {
-    final file = await FilePicker.pickFile(
-      type: FileType.custom,
-      allowedExtensions: imagesOnly
-          ? const ['jpg', 'jpeg', 'png', 'webp', 'heic']
-          : const ['jpg', 'jpeg', 'png', 'webp', 'heic', 'pdf'],
-    );
+    // Pickers take Tijori to the background; that shouldn't lock it.
+    final file = await OutsideApp.run(() => FilePicker.pickFile(
+          type: FileType.custom,
+          allowedExtensions: imagesOnly
+              ? const ['jpg', 'jpeg', 'png', 'webp', 'heic']
+              : const ['jpg', 'jpeg', 'png', 'webp', 'heic', 'pdf'],
+        ));
     if (file == null) return null;
     final mime = attachmentMimeType(file.name);
     if (mime == null) {
@@ -143,12 +151,13 @@ Future<PickedAttachment?> pickAttachment(
     );
   } else {
     // Downscaled: plenty for reading a bill, and keeps uploads small.
-    final image = await ImagePicker().pickImage(
-      source: source == 'camera' ? ImageSource.camera : ImageSource.gallery,
-      maxWidth: 2400,
-      maxHeight: 2400,
-      imageQuality: 85,
-    );
+    final image = await OutsideApp.run(() => ImagePicker().pickImage(
+          source:
+              source == 'camera' ? ImageSource.camera : ImageSource.gallery,
+          maxWidth: 2400,
+          maxHeight: 2400,
+          imageQuality: 85,
+        ));
     if (image == null) return null;
     final name = image.name;
     picked = PickedAttachment(

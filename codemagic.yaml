@@ -1,0 +1,67 @@
+# Codemagic CI: builds the Flutter app in mobile/ for iOS on a cloud Mac,
+# signs it and uploads it to TestFlight. Run it manually from the Codemagic
+# dashboard (Start new build → ios-testflight).
+#
+# One-time setup in Codemagic (Team settings):
+#  1. Integrations → Developer Portal: add an App Store Connect API key
+#     (App Store Connect → Users and Access → Integrations → Keys, role
+#     "App Manager") and name it "Tijori App Store Connect".
+#  2. codemagic.yaml settings → Code signing identities: let Codemagic
+#     fetch/create the iOS distribution certificate and App Store profile
+#     for ai.tijori.tijori.
+#  3. Environment variables → group "tijori_ios":
+#       TIJORI_API                  https URL of the live backend
+#       GOOGLE_SERVICE_INFO_PLIST   base64 of ios/Runner/GoogleService-Info.plist
+#                                   (from the Firebase console; mark Secret)
+#  4. Set APP_STORE_APPLE_ID below to the app's numeric Apple ID
+#     (App Store Connect → the app → App Information).
+
+workflows:
+  ios-testflight:
+    name: iOS → TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    working_directory: mobile
+    integrations:
+      app_store_connect: Tijori App Store Connect
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: ai.tijori.tijori
+      groups:
+        - tijori_ios
+      vars:
+        APP_STORE_APPLE_ID: 0000000000 # TODO: the app's numeric Apple ID
+    scripts:
+      - name: Firebase config
+        script: |
+          echo "$GOOGLE_SERVICE_INFO_PLIST" | base64 --decode \
+            > ios/Runner/GoogleService-Info.plist
+      - name: Get packages
+        script: flutter pub get
+      - name: Unit tests
+        script: flutter test
+      - name: Install pods
+        script: cd ios && pod install --repo-update
+      - name: Use signing profiles
+        script: xcode-project use-profiles
+      - name: Build IPA
+        script: |
+          # Each TestFlight upload needs a higher build number. The version
+          # name (e.g. 0.1.0) comes from pubspec.yaml.
+          LATEST=$(app-store-connect get-latest-testflight-build-number \
+            "$APP_STORE_APPLE_ID" 2>/dev/null || echo 0)
+          flutter build ipa --release \
+            --build-number=$((LATEST + 1)) \
+            --dart-define=TIJORI_API="$TIJORI_API" \
+            --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true

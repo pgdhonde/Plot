@@ -4,13 +4,17 @@ import 'package:provider/provider.dart';
 import '../core/bill_parser.dart';
 import '../core/connected_information_registry.dart';
 import '../core/property_document_parser.dart';
+import '../core/readiness.dart';
 import '../core/text_recognition_service.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
+import '../theme.dart';
 import '../widgets/activity_widgets.dart';
 import '../widgets/attachment_picker.dart';
 import '../widgets/document_scan_card.dart';
+import '../widgets/guided_form.dart';
 import '../widgets/record_form.dart';
+import '../widgets/voice_note.dart';
 
 /// Add a record. Field values are encrypted on-device before upload.
 /// Pops with the new [Record] once saved.
@@ -20,9 +24,21 @@ class AddRecordScreen extends StatefulWidget {
     required this.category,
     this.initialSubtype,
     this.belongsTo,
+    this.prefill = const {},
+    this.document,
+    this.documentKind = 'document',
   });
 
   final Category category;
+
+  /// Values read from a document (the sorter); each is marked "please check".
+  final Map<String, String> prefill;
+
+  /// A document to attach, encrypted, when the record is saved.
+  final PickedAttachment? document;
+
+  /// How [document] is labelled ("document" or "bill").
+  final String documentKind;
 
   /// Type to start with (e.g. Health for "Parents' health insurance").
   final String? initialSubtype;
@@ -35,10 +51,14 @@ class AddRecordScreen extends StatefulWidget {
 }
 
 class _AddRecordScreenState extends State<AddRecordScreen> {
-  late String _subtype =
-      widget.category.types.contains(widget.initialSubtype)
-          ? widget.initialSubtype!
-          : widget.category.types.first;
+  // Not pre-set: a silent "House" or "Life" is how wrong kinds get saved.
+  // Categories with a single kind use it; the plan or a scan may set it.
+  late String? _subtype = widget.category.types.length == 1
+      ? widget.category.types.single
+      : widget.category.types.contains(widget.initialSubtype)
+          ? widget.initialSubtype
+          : null;
+  bool _typeMissing = false;
   late String _whose = widget.belongsTo ?? whoseOptions.first;
   final _title = TextEditingController();
   final Map<String, TextEditingController> _fields = {};
@@ -47,18 +67,29 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
 
   // Document scanning (properties only)
   final _ocr = TextRecognitionService();
-  PickedAttachment? _document;
+  late PickedAttachment? _document = widget.document;
   bool _scanning = false;
   String? _scanMessage;
   final Set<String> _fromDocument = {};
+
+  /// Voice notes and files to attach (encrypted) when the record is saved.
+  final List<PickedAttachment> _extras = [];
+
+  /// Guided steps (one question at a time) or all fields on one page.
+  /// Scanned documents open on one page: checking read values is easier
+  /// with everything visible.
+  late bool _guided = widget.prefill.isEmpty && widget.document == null;
+  int _step = 0;
 
   bool get _canScan => widget.category.id == 'property';
 
   @override
   void initState() {
     super.initState();
-    for (final f in widget.category.fields) {
-      _fields[f] = TextEditingController();
+    for (final f in widget.category.allFields) {
+      final value = widget.prefill[f];
+      _fields[f] = TextEditingController(text: value ?? '');
+      if (value != null && value.isNotEmpty) _fromDocument.add(f);
     }
   }
 
@@ -69,7 +100,25 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
       c.dispose();
     }
     _document?.discard();
+    for (final extra in _extras) {
+      extra.discard();
+    }
     super.dispose();
+  }
+
+  Future<void> _recordVoice() async {
+    final note = await recordVoiceNote(context);
+    if (note != null && mounted) setState(() => _extras.add(note));
+  }
+
+  Future<void> _attachFile() async {
+    final file = await pickAttachment(context, title: 'Attach a file');
+    if (file != null && mounted) setState(() => _extras.add(file));
+  }
+
+  Future<void> _removeExtra(PickedAttachment extra) async {
+    await extra.discard();
+    if (mounted) setState(() => _extras.remove(extra));
   }
 
   Future<void> _scanDocument() async {
@@ -95,7 +144,7 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
       } else {
         final text = await _ocr.recognize(picked.path!);
         final scan = PropertyDocumentParser().parse(text);
-        final values = scan.valuesFor(widget.category.fields);
+        final values = scan.valuesFor(widget.category.allFields);
         for (final entry in values.entries) {
           final controller = _fields[entry.key]!;
           if (controller.text.trim().isEmpty) {
@@ -155,19 +204,29 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
   }
 
   Future<void> _save() async {
+    if (_subtype == null && widget.category.types.isNotEmpty) {
+      setState(() {
+        _typeMissing = true;
+        if (_guided) _step = 0;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Choose what kind it is first'),
+      ));
+      return;
+    }
     setState(() => _saving = true);
     final state = context.read<AppState>();
     try {
       final record = await state.createRecord(
-            categoryId: widget.category.id,
-            subtype: _subtype,
-            title: _title.text.trim(),
-            fieldValues: {
-              for (final e in _fields.entries) e.key: e.value.text,
-              // Encrypted like every other detail.
-              if (_whose != whoseOptions.first) belongsToField: _whose,
-            },
-          );
+        categoryId: widget.category.id,
+        subtype: _subtype ?? '',
+        title: _title.text.trim(),
+        fieldValues: {
+          for (final e in _fields.entries) e.key: e.value.text,
+          // Encrypted like every other detail.
+          if (_whose != whoseOptions.first) belongsToField: _whose,
+        },
+      );
       final document = _document;
       if (document != null) {
         try {
@@ -176,7 +235,7 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
             bytes: document.bytes,
             fileName: document.name,
             mimeType: document.mimeType,
-            kind: 'document',
+            kind: widget.documentKind,
           );
         } catch (_) {
           if (mounted) {
@@ -185,6 +244,36 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
                     'attached.')));
           }
         }
+      }
+      // Voice notes and files added in the form, each encrypted on upload.
+      var failed = 0;
+      for (final extra in _extras) {
+        try {
+          await state.uploadAttachment(
+            recordId: record.id,
+            bytes: extra.bytes,
+            fileName: extra.name,
+            mimeType: extra.mimeType,
+            kind: extra.kind,
+          );
+        } catch (_) {
+          failed++;
+        }
+      }
+      if (failed > 0 && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('Saved, but $failed of ${_extras.length} voice '
+                'notes or files could not be attached. Add them again from '
+                'the record’s Documents tab.')));
+      }
+      if (_guided && mounted) {
+        final live = _live;
+        await showSavedCelebration(
+          context,
+          name: _recordName,
+          score: live.score,
+          later: [for (final m in live.missing) m.label],
+        );
       }
       if (mounted) {
         await offerDateReminders(
@@ -204,7 +293,6 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
     }
   }
 
-
   /// Apply lookup results without overwriting anything the user typed,
   /// except normalising the looked-up code itself.
   void _applyLookup(String sourceField, Map<String, String> values) {
@@ -218,10 +306,140 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Theme(
+        data: ClassicTheme.build(),
+        child: Builder(builder: _guided ? _buildGuided : _buildForm),
+      );
+
+  // ---------------------------------------------------------------------------
+  // Pieces shared by both views
+  // ---------------------------------------------------------------------------
+
+  List<Widget> _documentSection() => [
+        if (!_canScan && _document != null) ...[
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.attach_file),
+              title: Text(_document!.name,
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text(_fromDocument.isEmpty
+                  ? 'Will be attached, encrypted, when you save.'
+                  : 'Filled ${_fromDocument.length} details from it — '
+                      'please check them. Attached, encrypted, on save.'),
+              trailing: IconButton(
+                tooltip: "Don't attach",
+                icon: const Icon(Icons.close),
+                onPressed: _saving ? null : _removeDocument,
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+        if (_canScan) ...[
+          DocumentScanCard(
+            heading: 'Have a tax bill or sale deed? Scan it to fill this in',
+            description: 'The document is read on this device and saved '
+                'with the record, encrypted. It never leaves the device '
+                'unencrypted.',
+            buttonLabel: 'Scan document',
+            file: _document,
+            scanning: _scanning,
+            message: _scanMessage,
+            onScan: _saving || _scanning ? null : _scanDocument,
+            onRemove: _saving || _scanning ? null : _removeDocument,
+          ),
+          const SizedBox(height: 16),
+        ],
+      ];
+
+  Widget _basics() => RecordBasicsCard(
+        nameController: _title,
+        types: widget.category.types,
+        type: _subtype,
+        enabled: !_saving,
+        typeError: _typeMissing,
+        onTypeChanged: (v) => setState(() {
+          _subtype = v;
+          _subtypeChosen = true;
+          _typeMissing = false;
+        }),
+      );
+
+  Widget _whoseCard() => WhoseCard(
+        value: _whose,
+        myName: context.read<AppState>().displayName,
+        enabled: !_saving,
+        onChanged: (v) => setState(() => _whose = v),
+      );
+
+  Map<String, String> get _notes => {
+        for (final f in _fromDocument) f: 'From your document — please check',
+      };
+
+  Widget _extrasCard() => FormSectionCard(
+        title: 'Voice notes & files',
+        icon: Icons.mic_none,
+        children: [
+          const Text(
+            'Say it instead of typing, or add documents and photos. '
+            'Both are encrypted on this device before upload.',
+            style: TextStyle(color: ClassicTheme.muted, fontSize: 12.5),
+          ),
+          for (final extra in _extras)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(extra.isAudio
+                  ? Icons.graphic_eq
+                  : extra.isImage
+                      ? Icons.image_outlined
+                      : Icons.picture_as_pdf_outlined),
+              title: Text(extra.name,
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              trailing: IconButton(
+                tooltip: 'Remove',
+                icon: const Icon(Icons.close),
+                onPressed: _saving ? null : () => _removeExtra(extra),
+              ),
+            ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                icon: const Icon(Icons.mic),
+                label: const Text('Record voice note'),
+                onPressed: _saving ? null : _recordVoice,
+              ),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.attach_file),
+                label: const Text('Attach file'),
+                onPressed: _saving ? null : _attachFile,
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+        ],
+      );
+
+  /// Switches between the guided steps and all fields on one page.
+  Widget _viewToggle() => TextButton.icon(
+        onPressed: () => setState(() => _guided = !_guided),
+        icon: Icon(_guided ? Icons.view_agenda_outlined : Icons.auto_awesome),
+        label: Text(_guided ? 'All fields' : 'Guided'),
+      );
+
+  // ---------------------------------------------------------------------------
+  // All fields on one page
+  // ---------------------------------------------------------------------------
+
+  Widget _buildForm(BuildContext context) {
     final category = widget.category;
     return Scaffold(
-      appBar: AppBar(title: Text('Add ${category.name.toLowerCase()}')),
+      appBar: AppBar(
+        title: Text('Add ${category.name.toLowerCase()}'),
+        actions: [_viewToggle()],
+      ),
       bottomNavigationBar: FormSaveBar(
         label: 'Encrypt & save',
         saving: _saving,
@@ -237,48 +455,290 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
                 'and add documents any time later.',
           ),
           const SizedBox(height: 16),
-          if (_canScan) ...[
-            DocumentScanCard(
-              heading: 'Have a tax bill or sale deed? Scan it to fill this in',
-              description: 'The document is read on this device and saved '
-                  'with the record, encrypted. It never leaves the device '
-                  'unencrypted.',
-              buttonLabel: 'Scan document',
-              file: _document,
-              scanning: _scanning,
-              message: _scanMessage,
-              onScan: _saving || _scanning ? null : _scanDocument,
-              onRemove: _saving || _scanning ? null : _removeDocument,
-            ),
-            const SizedBox(height: 16),
-          ],
-          WhoseCard(
-            value: _whose,
-            enabled: !_saving,
-            onChanged: (v) => setState(() => _whose = v),
-          ),
-          RecordBasicsCard(
-            nameController: _title,
-            types: category.types,
-            type: _subtype,
-            enabled: !_saving,
-            onTypeChanged: (v) => setState(() {
-              _subtype = v;
-              _subtypeChosen = true;
-            }),
-          ),
+          ..._documentSection(),
+          _basics(),
+          _whoseCard(),
           RecordFieldSections(
-            fields: category.fields,
+            fields: category.allFields,
             controllers: _fields,
             enabled: !_saving,
-            notes: {
-              for (final f in _fromDocument)
-                f: 'From your document — please check',
-            },
+            notes: _notes,
             onFill: _applyLookup,
           ),
+          _extrasCard(),
         ],
       ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Guided: one question per step
+  // ---------------------------------------------------------------------------
+
+  late final List<FieldGroup> _groups = groupFields(widget.category.allFields);
+
+  /// Kind & whose, one step per field group, voice notes & files, review.
+  int get _stepCount => _groups.length + 3;
+
+  LiveReadiness get _live => LiveReadiness(
+        ReadinessEngine(
+          categories: [widget.category],
+          records: const [],
+          links: const [],
+        ).checksFor(widget.category.id),
+        _fields,
+      );
+
+  void _go(int step) {
+    FocusScope.of(context).unfocus();
+    setState(() => _step = step.clamp(0, _stepCount - 1));
+  }
+
+  void _next() {
+    if (_step == 0 && _subtype == null && widget.category.types.isNotEmpty) {
+      setState(() => _typeMissing = true);
+      return;
+    }
+    _go(_step + 1);
+  }
+
+  bool _stepHasValues(int step) {
+    if (step < 1 || step > _groups.length) return true;
+    return _groups[step - 1]
+        .fields
+        .any((f) => _fields[f]!.text.trim().isNotEmpty);
+  }
+
+  Widget _guidedStep(BuildContext context, LiveReadiness live) {
+    final category = widget.category;
+    if (_step == 0) {
+      return Column(
+        key: const ValueKey('step-0'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          StepQuestion(
+            icon: ConnectedInformationRegistry.iconForCategory(category.icon),
+            question: "Let's add your ${category.name.toLowerCase()}",
+            tip: whyItMatters(category.id),
+          ),
+          ..._documentSection(),
+          _basics(),
+          _whoseCard(),
+        ],
+      );
+    }
+    if (_step <= _groups.length) {
+      final group = _groups[_step - 1];
+      final (question, tip) = stepQuestion(group.title);
+      final counting = live.countingFields;
+      return Column(
+        key: ValueKey('step-$_step'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          StepQuestion(icon: group.icon, question: question, tip: tip),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 20, 16, 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final f in group.fields)
+                    GuidedField(
+                      field: f,
+                      controller: _fields[f]!,
+                      counts: counting.contains(f),
+                      note: _notes[f],
+                      enabled: !_saving,
+                      onFill: (values) => _applyLookup(f, values),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    if (_step == _groups.length + 1) {
+      return Column(
+        key: const ValueKey('step-files'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const StepQuestion(
+            icon: Icons.mic_none,
+            question: 'Say it or snap it',
+            tip: 'Easier than typing: record a voice note for your family, '
+                'or add photos and papers.',
+          ),
+          _extrasCard(),
+        ],
+      );
+    }
+    return _review(live);
+  }
+
+  String get _recordName => _title.text.trim().isNotEmpty
+      ? _title.text.trim()
+      : (_subtype ?? widget.category.name);
+
+  Widget _review(LiveReadiness live) {
+    final filled = [
+      for (final f in widget.category.allFields)
+        if (_fields[f]!.text.trim().isNotEmpty) f,
+    ];
+    final toAdd = [
+      for (final m in live.missing)
+        if (!m.isLink) m,
+    ];
+    return Column(
+      key: const ValueKey('step-review'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const StepQuestion(
+          icon: Icons.fact_check_outlined,
+          question: 'Ready to save?',
+          tip: 'Everything is encrypted on this device before it leaves.',
+        ),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(_recordName,
+                    style: const TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 4),
+                Text(
+                  [
+                    widget.category.name,
+                    if (_subtype != null) _subtype!,
+                    if (_whose != whoseOptions.first) 'For $_whose',
+                  ].join(' · '),
+                  style: const TextStyle(color: ClassicTheme.muted),
+                ),
+                const Divider(height: 24),
+                if (filled.isEmpty)
+                  const Text('No details yet — that is fine, you can add '
+                      'them any time.')
+                else
+                  for (final f in filled)
+                    DetailRow(field: f, value: _fields[f]!.text.trim()),
+                if (_extras.isNotEmpty)
+                  Text(
+                    '${_extras.length} voice note(s) or file(s) to attach',
+                    style: const TextStyle(color: ClassicTheme.muted),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (toAdd.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          const Text('Worth adding for your family',
+              style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final m in toAdd.take(6))
+                ActionChip(
+                  avatar: const Icon(Icons.add, size: 16),
+                  label: Text(m.label),
+                  onPressed: () {
+                    final i = _groups
+                        .indexWhere((g) => g.fields.any(m.fields.contains));
+                    if (i >= 0) _go(i + 1);
+                  },
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildGuided(BuildContext context) {
+    final category = widget.category;
+    return ListenableBuilder(
+      listenable: Listenable.merge([..._fields.values, _title]),
+      builder: (context, _) {
+        final live = _live;
+        final last = _step == _stepCount - 1;
+        return Scaffold(
+          appBar: AppBar(
+            title: Text('Add ${category.name.toLowerCase()}'),
+            actions: [_viewToggle()],
+          ),
+          bottomNavigationBar: Material(
+            color: Colors.white,
+            elevation: 8,
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                child: Row(
+                  children: [
+                    if (_step > 0)
+                      TextButton.icon(
+                        onPressed: _saving ? null : () => _go(_step - 1),
+                        icon: const Icon(Icons.arrow_back),
+                        label: const Text('Back'),
+                      ),
+                    const Spacer(),
+                    if (last)
+                      FilledButton.icon(
+                        onPressed: _saving || _scanning ? null : _save,
+                        icon: _saving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white),
+                              )
+                            : const Icon(Icons.lock_outline),
+                        label: Text(_saving ? 'Saving…' : 'Encrypt & save'),
+                      )
+                    else
+                      FilledButton.icon(
+                        onPressed: _scanning ? null : _next,
+                        iconAlignment: IconAlignment.end,
+                        icon: const Icon(Icons.arrow_forward),
+                        label: Text(
+                            _stepHasValues(_step) ? 'Next' : 'Skip for now'),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            children: [
+              GuidedProgressHeader(
+                score: live.score,
+                step: _step,
+                steps: _stepCount,
+              ),
+              const SizedBox(height: 18),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: Tween(
+                      begin: const Offset(0.06, 0),
+                      end: Offset.zero,
+                    ).animate(animation),
+                    child: child,
+                  ),
+                ),
+                child: _guidedStep(context, live),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

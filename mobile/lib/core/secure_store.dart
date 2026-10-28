@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 /// Secure local storage.
@@ -30,6 +31,8 @@ class SecureStore {
   static const _identityKeys = [
     _kCryptoVersion,
     _kUserRootKey,
+    _kDeviceWrappedUrk,
+    _kDeviceWrappedUrkNonce,
     _kAccountPublicKey,
     _kAccountEncryptedPrivateKey,
     _kAccountPrivateKeyNonce,
@@ -73,8 +76,16 @@ class SecureStore {
   static const _kCryptoVersion =
       'tijori.crypto.version';
 
+  /// Legacy: the raw root key. Only read to migrate it (ADR-005 F3).
   static const _kUserRootKey =
       'tijori.crypto.user_root_key';
+
+  /// The root key locked with this device's key (ADR-005 F3).
+  static const _kDeviceWrappedUrk =
+      'tijori.crypto.device_wrapped_urk';
+
+  static const _kDeviceWrappedUrkNonce =
+      'tijori.crypto.device_wrapped_urk_nonce';
 
   static const _kAccountPublicKey =
       'tijori.crypto.account.public_key';
@@ -179,22 +190,35 @@ class SecureStore {
   }
 
   // ---------------------------------------------------------------------------
-  // User Root Key
+  // User Root Key (ADR-005 F3)
   // ---------------------------------------------------------------------------
 
-  Future<void> saveUserRootKey(
-    String b64,
-  ) {
-    return _storage.write(
-      key: _scoped(_kUserRootKey),
-      value: b64,
-    );
-  }
-
+  /// Legacy raw root key, kept by versions before ADR-005 F3. Read only to
+  /// migrate it to the device-locked copy, then deleted.
   Future<String?> readUserRootKey() {
     return _storage.read(
       key: _scoped(_kUserRootKey),
     );
+  }
+
+  @visibleForTesting
+  Future<void> saveLegacyUserRootKey(String b64) =>
+      _storage.write(key: _scoped(_kUserRootKey), value: b64);
+
+  Future<void> deleteUserRootKey() =>
+      _storage.delete(key: _scoped(_kUserRootKey));
+
+  /// The root key locked with this device's key: only that key opens it.
+  Future<void> saveDeviceWrappedUrk(String ciphertext, String nonce) async {
+    await _storage.write(key: _scoped(_kDeviceWrappedUrk), value: ciphertext);
+    await _storage.write(key: _scoped(_kDeviceWrappedUrkNonce), value: nonce);
+  }
+
+  Future<({String ciphertext, String nonce})?> readDeviceWrappedUrk() async {
+    final c = await _storage.read(key: _scoped(_kDeviceWrappedUrk));
+    final n = await _storage.read(key: _scoped(_kDeviceWrappedUrkNonce));
+    if (c == null || n == null) return null;
+    return (ciphertext: c, nonce: n);
   }
 
   // ---------------------------------------------------------------------------
@@ -305,7 +329,7 @@ class SecureStore {
 
   Future<bool> hasLocalCryptoIdentity() async {
     final urk =
-        await readUserRootKey();
+        await readDeviceWrappedUrk() ?? await readUserRootKey();
 
     final encryptedPrivate =
         await readAccountEncryptedPrivateKey();
@@ -334,6 +358,68 @@ class SecureStore {
   Future<String?> readFamilyPlan(String familyId) =>
       _storage.read(key: _planKey(familyId));
 
+  /// Where the user says their Emergency Kit is kept ("Bank locker").
+  /// A reminder for them only; never the codes, never sent anywhere.
+  Future<void> saveKitLocation(String where) =>
+      _storage.write(key: _scoped('kit.where'), value: where);
+
+  Future<String?> readKitLocation() => _storage.read(key: _scoped('kit.where'));
+
+  /// Which account an email signed in as on this device (not secret): lets
+  /// sign-in find this device's ID before it knows the account (ADR-007).
+  Future<void> saveUserIdForEmail(String email, String userId) => _storage
+      .write(key: 'tijori.account.${email.toLowerCase()}', value: userId);
+
+  Future<String?> readUserIdForEmail(String email) =>
+      _storage.read(key: 'tijori.account.${email.toLowerCase()}');
+
+  /// Other people's account keys as first seen (ADR-005 F2), per account.
+  /// [who] is "user:<id>" or "email:<address>".
+  Future<void> savePinnedKey(String who, String keyB64) =>
+      _storage.write(key: _scoped('pin.$who'), value: keyB64);
+
+  Future<String?> readPinnedKey(String who) =>
+      _storage.read(key: _scoped('pin.$who'));
+
+  /// The highest signed device-list version seen (ADR-007): an older one
+  /// from the server is refused.
+  Future<void> saveDeviceListVersion(int version) =>
+      _storage.write(key: _scoped('devices.version'), value: '$version');
+
+  Future<int> readDeviceListVersion() async =>
+      int.tryParse(await _storage.read(key: _scoped('devices.version')) ?? '') ??
+      0;
+
+  /// People this account confirmed in person or on a call (ADR-007).
+  Future<void> saveConfirmation(String userId, String json) =>
+      _storage.write(key: _scoped('confirmed.$userId'), value: json);
+
+  Future<String?> readConfirmation(String userId) =>
+      _storage.read(key: _scoped('confirmed.$userId'));
+
+  /// A confirm check didn't match: sharing with that person stays paused
+  /// until they're confirmed again.
+  Future<void> setConfirmPaused(String userId, bool paused) => paused
+      ? _storage.write(key: _scoped('confirm.paused.$userId'), value: '1')
+      : _storage.delete(key: _scoped('confirm.paused.$userId'));
+
+  Future<bool> readConfirmPaused(String userId) async =>
+      await _storage.read(key: _scoped('confirm.paused.$userId')) != null;
+
+  /// Whether the "confirm before you share" question was asked for a person.
+  Future<void> markAskedBeforeSharing(String userId) =>
+      _storage.write(key: _scoped('confirm.asked.$userId'), value: '1');
+
+  Future<bool> askedBeforeSharing(String userId) async =>
+      await _storage.read(key: _scoped('confirm.asked.$userId')) != null;
+
+  /// Password-check settings (ADR-009), per account, on this device.
+  Future<void> savePasswordChecks(String json) =>
+      _storage.write(key: _scoped('lock.checks'), value: json);
+
+  Future<String?> readPasswordChecks() =>
+      _storage.read(key: _scoped('lock.checks'));
+
   /// Removes this account's setup answers for every family.
   Future<void> deleteFamilyPlans() async {
     final prefix = _scoped('plan.');
@@ -356,6 +442,14 @@ class SecureStore {
 
     await _storage.delete(
       key: _scoped(_kUserRootKey),
+    );
+
+    await _storage.delete(
+      key: _scoped(_kDeviceWrappedUrk),
+    );
+
+    await _storage.delete(
+      key: _scoped(_kDeviceWrappedUrkNonce),
     );
 
     await _storage.delete(

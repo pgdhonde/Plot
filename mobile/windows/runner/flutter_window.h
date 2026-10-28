@@ -6,6 +6,7 @@
 
 #include <memory>
 
+#include "screen_security.h"
 #include "text_recognition.h"
 #include "win32_window.h"
 
@@ -32,6 +33,9 @@ class FlutterWindow : public Win32Window {
 
   // On-device OCR for scanning bills and documents.
   std::unique_ptr<TextRecognitionChannel> text_recognition_;
+
+  // App lock: screenshot blocking and session-lock events (ADR-009).
+  std::unique_ptr<ScreenSecurityChannel> screen_security_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

@@ -20,6 +20,9 @@ class AttachmentItem {
 
   bool get isImage => mimeType.startsWith('image/');
 
+  /// A voice note recorded in the app.
+  bool get isAudio => mimeType.startsWith('audio/');
+
   String get sizeLabel {
     if (sizeBytes >= 1024 * 1024) {
       return '${(sizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB';
@@ -38,6 +41,7 @@ String? attachmentMimeType(String fileName) {
     'webp': 'image/webp',
     'heic': 'image/heic',
     'pdf': 'application/pdf',
+    'm4a': 'audio/mp4',
   }[ext];
 }
 

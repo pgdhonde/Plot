@@ -340,12 +340,14 @@ class _ConnectedInformationSectionState
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             itemCount: topics.length,
-            gridDelegate:
-                const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
+            // Fixed card height; wider screens (tablets, desktop) get more
+            // columns rather than taller cards. Phones still show two.
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 240,
+              // Icon, a two-line label and the footer, plus card padding.
+              mainAxisExtent: 172,
               crossAxisSpacing: 12,
               mainAxisSpacing: 12,
-              childAspectRatio: 1.08,
             ),
             itemBuilder: (context, index) {
               final topic = topics[index];

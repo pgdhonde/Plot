@@ -2,6 +2,38 @@
 /// ([BillParser], [PropertyDocumentParser]).
 library;
 
+final _devanagari = RegExp(r'[ऀ-ॿ]');
+
+/// True if [text] contains Devanagari (Hindi, Marathi) script.
+bool hasDevanagari(String text) => _devanagari.hasMatch(text);
+
+/// Devanagari digits (०१२३४५६७८९) as 0-9, so amounts, dates and numbers on
+/// Hindi and Marathi documents are read like any other.
+String normalizeDigits(String text) => text.replaceAllMapped(
+      RegExp(r'[०-९]'),
+      (m) => '${m[0]!.codeUnitAt(0) - 0x0966}',
+    );
+
+/// The Latin reader's lines, plus the Devanagari reader's lines that
+/// actually contain Devanagari (its Latin is less accurate).
+List<OcrLine> mergeScripts(List<OcrLine> latin, List<OcrLine> devanagari) => [
+      ...latin,
+      for (final l in devanagari)
+        if (hasDevanagari(l.text)) l,
+    ];
+
+/// Drops repeated lines (two engines reading the same printed line).
+List<OcrLine> dedupeLines(List<OcrLine> lines) {
+  final out = <OcrLine>[];
+  for (final l in lines) {
+    final dup = out.any((o) =>
+        o.text.trim() == l.text.trim() &&
+        (o.top - l.top).abs() <= (l.height <= 0 ? 4 : l.height));
+    if (!dup) out.add(l);
+  }
+  return out;
+}
+
 /// Non-empty lines of OCR text, with runs of whitespace collapsed.
 List<String> ocrLines(String text) => text
     .split(RegExp(r'\r?\n'))
@@ -33,8 +65,11 @@ String? valueAfter(List<String> lines, List<String> labels, RegExp value) {
 }
 
 /// A rupee amount, with or without ₹ / Rs. / INR; the number is group 1.
+///
+/// The grouped form needs at least one comma, so "1540" is read whole
+/// rather than as "154" followed by a stray "0".
 final moneyPattern = RegExp(
-  r'(?:₹|rs\.?|inr)?\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)',
+  r'(?:₹|rs\.?|inr)?\s*([0-9]{1,3}(?:,[0-9]{2,3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)',
   caseSensitive: false,
 );
 

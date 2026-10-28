@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/readiness.dart';
-import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 
@@ -31,92 +30,6 @@ class ReadinessBadge extends StatelessWidget {
         '$score%',
         style:
             TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12),
-      ),
-    );
-  }
-}
-
-/// Score and checklist for one record, shown on the record screen.
-class RecordReadinessCard extends StatelessWidget {
-  const RecordReadinessCard({super.key, required this.record});
-
-  final Record record;
-
-  @override
-  Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
-    // Use the latest copy of the record so new fields are reflected.
-    final current = state.records.firstWhere(
-      (r) => r.id == record.id,
-      orElse: () => record,
-    );
-    final readiness = state.readiness.forRecord(current);
-    final score = readiness.score;
-    if (readiness.results.isEmpty) return const SizedBox.shrink();
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Readiness',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                  ),
-                ),
-                ReadinessBadge(score: score),
-              ],
-            ),
-            const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: LinearProgressIndicator(
-                value: score / 100,
-                minHeight: 8,
-                backgroundColor: const Color(0xFFEDF1F4),
-                valueColor: AlwaysStoppedAnimation(readinessColor(score)),
-              ),
-            ),
-            const SizedBox(height: 12),
-            for (final result in readiness.results)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Row(
-                  children: [
-                    Icon(
-                      result.done
-                          ? Icons.check_circle
-                          : Icons.radio_button_unchecked,
-                      size: 18,
-                      color:
-                          result.done ? readinessColor(100) : TijoriTheme.muted,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        result.check.isLink && !result.done
-                            ? '${result.check.label} — connect below'
-                            : result.check.label,
-                        style: TextStyle(
-                          color:
-                              result.done ? TijoriTheme.muted : TijoriTheme.ink,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      '${result.check.weight} pts',
-                      style: const TextStyle(
-                          color: TijoriTheme.muted, fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
       ),
     );
   }

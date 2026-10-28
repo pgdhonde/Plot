@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../core/date_fields.dart';
+import '../core/screen_security.dart';
+import '../screens/lock_screen.dart';
+import '../state/app_state.dart';
 import '../theme.dart';
 import 'lookup_field.dart';
 
@@ -33,25 +37,30 @@ bool _has(String f, List<String> words) => words.any(f.contains);
 
 _Kind _kindOf(String field) {
   final f = field.toLowerCase();
+  // Size, not a place ("Area covered" by an agent is a place).
+  if (f.contains('area and unit')) return _Kind.key;
+  if (_has(f, ['pin code', 'pincode']) || f == 'state') return _Kind.place;
   if (_has(f, ['ifsc', 'reference', 'number', 'policy no', 'account no'])) {
     // Identifiers, even when they mention a person ("Consumer number").
     if (!_has(f, ['phone', 'mobile'])) return _Kind.key;
   }
+  // Before amounts: "EMI deduction date" and "Fee due date" are dates.
+  if (isDateField(field)) return _Kind.dates;
   if (_has(f, [
     'amount', 'premium', 'instalment', 'sum insured', 'value', 'price',
     'fee', 'outstanding', 'balance', 'cost', 'salary', 'income', 'emi',
   ])) {
     return _Kind.money;
   }
-  if (isDateField(field) ||
-      _has(f, ['year', 'period', 'frequency', 'tenure', 'term'])) {
+  if (_has(f, ['year', 'period', 'frequency', 'tenure', 'term'])) {
     return _Kind.dates;
   }
   if (_has(f, [
     'email', 'phone', 'mobile', 'contact', 'nominee', 'person', 'agent',
     'adviser', 'advisor', 'lawyer', 'doctor', 'custodian', 'responsible',
     'recipient', 'professional', 'relationship', 'beneficiar', 'holder',
-    'executor', 'guardian', 'office name', 'belongs',
+    'executor', 'guardian', 'office name', 'belongs', 'guarantor',
+    'manager', 'parties', 'people involved', 'hr name',
   ])) {
     return _Kind.people;
   }
@@ -64,6 +73,7 @@ _Kind _kindOf(String field) {
   if (_has(f, [
     'note', 'instruction', 'summary', 'when to', 'when it', 'description',
     'remark', 'details', 'context', 'responsibilit', 'matter', 'role',
+    'guidance', 'issues', 'ingredients', 'help they', 'impact', 'disclosure',
   ])) {
     return _Kind.notes;
   }
@@ -90,6 +100,8 @@ List<FieldGroup> groupFields(List<String> fields) {
 /// Icon shown inside a field.
 IconData fieldIcon(String field) {
   final f = field.toLowerCase();
+  if (f == 'category') return Icons.folder_open_outlined;
+  if (f == 'type') return Icons.category_outlined;
   if (isDateField(field)) return Icons.event_outlined;
   if (f.contains('email')) return Icons.alternate_email;
   if (_has(f, ['phone', 'mobile'])) return Icons.phone_outlined;
@@ -147,7 +159,7 @@ class RecordFormHeader extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20),
         gradient: const LinearGradient(
-          colors: [TijoriTheme.brand, TijoriTheme.accent],
+          colors: [ClassicTheme.brand, ClassicTheme.accent],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -253,7 +265,7 @@ class FormSectionCard extends StatelessWidget {
                     color: const Color(0xFFEEF4FD),
                     borderRadius: BorderRadius.circular(9),
                   ),
-                  child: Icon(icon, size: 17, color: TijoriTheme.accent),
+                  child: Icon(icon, size: 17, color: ClassicTheme.accent),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -262,7 +274,7 @@ class FormSectionCard extends StatelessWidget {
                     style: const TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 15,
-                      color: TijoriTheme.ink,
+                      color: ClassicTheme.ink,
                     ),
                   ),
                 ),
@@ -304,8 +316,8 @@ class RecordFieldInput extends StatelessWidget {
         field: field,
         controller: controller,
         keyboardType: fieldKeyboard(field),
+        // The ₹ icon already marks amounts.
         prefixIcon: fieldIcon(field),
-        prefixText: _kindOf(field) == _Kind.money ? '₹ ' : null,
         minLines: 1,
         maxLines: long ? 4 : 1,
         enabled: enabled,
@@ -378,7 +390,7 @@ class RecordFieldSections extends StatelessWidget {
                   .copyWith(dividerColor: Colors.transparent),
               child: ExpansionTile(
                 leading: const Icon(Icons.add_circle_outline,
-                    color: TijoriTheme.accent),
+                    color: ClassicTheme.accent),
                 title: Text(
                   'Add more details (${extraFields.length})',
                   style: const TextStyle(fontWeight: FontWeight.w700),
@@ -411,7 +423,7 @@ class _Progress extends StatelessWidget {
             child: LinearProgressIndicator(
               value: value,
               minHeight: 7,
-              backgroundColor: TijoriTheme.line,
+              backgroundColor: ClassicTheme.line,
             ),
           ),
         ),
@@ -419,7 +431,7 @@ class _Progress extends StatelessWidget {
         Text(
           '$filled of $total filled',
           style: const TextStyle(
-            color: TijoriTheme.muted,
+            color: ClassicTheme.muted,
             fontSize: 12.5,
             fontWeight: FontWeight.w600,
           ),
@@ -483,13 +495,19 @@ class RecordBasicsCard extends StatelessWidget {
     required this.onTypeChanged,
     this.enabled = true,
     this.nameHint,
+    this.typeError = false,
   });
+
+  /// Shows "Choose what kind it is" (nothing chosen yet on save).
+  final bool typeError;
 
   /// Used as the name when left empty (shown as the hint).
   final String? nameHint;
   final TextEditingController nameController;
   final List<String> types;
-  final String type;
+
+  /// The chosen kind; null until the user picks one.
+  final String? type;
   final ValueChanged<String> onTypeChanged;
   final bool enabled;
 
@@ -515,25 +533,37 @@ class RecordBasicsCard extends StatelessWidget {
         ),
         const SizedBox(height: 14),
         if (types.length > 1) ...[
-          DropdownButtonFormField<String>(
-            // Keyed so a type guessed from a scan shows up.
-            key: ValueKey(type),
-            initialValue: types.contains(type) ? type : null,
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: 'Type',
-              prefixIcon: Icon(Icons.category_outlined),
+          Text(
+            'What kind is it?',
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color: typeError ? Theme.of(context).colorScheme.error : null,
             ),
-            items: [
-              for (final t in types)
-                DropdownMenuItem(value: t, child: Text(t)),
-            ],
-            onChanged: enabled
-                ? (v) {
-                    if (v != null) onTypeChanged(v);
-                  }
-                : null,
           ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final t in types)
+                ChoiceChip(
+                  label: Text(t),
+                  selected: t == type,
+                  onSelected: enabled ? (_) => onTypeChanged(t) : null,
+                ),
+            ],
+          ),
+          if (typeError)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'Choose what kind it is',
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.error,
+                  fontSize: 12,
+                ),
+              ),
+            ),
           const SizedBox(height: 14),
         ],
       ],
@@ -553,38 +583,116 @@ class RecordDetailsView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final groups = groupFields(values.keys.toList());
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final group in groups)
-          FormSectionCard(
-            title: group.title,
-            icon: group.icon,
-            children: [
-              for (final f in group.fields)
-                DetailRow(field: f, value: values[f]!),
-            ],
-          ),
-      ],
+    final cards = [
+      for (final group in groupFields(values.keys.toList()))
+        FormSectionCard(
+          title: group.title,
+          icon: group.icon,
+          children: [
+            for (final f in group.fields)
+              DetailRow(field: f, value: values[f]!),
+          ],
+        ),
+    ];
+    // Two columns on desktop: groups alternate left and right.
+    return LayoutBuilder(
+      builder: (context, c) => c.maxWidth < 860
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: cards,
+            )
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final side in [0, 1]) ...[
+                  if (side == 1) const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = side; i < cards.length; i += 2) cards[i],
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
     );
   }
 }
 
-class DetailRow extends StatelessWidget {
+/// Identifiers worth hiding when the screen might be seen by others
+/// (account, policy, PAN, Aadhaar numbers…). Phone numbers and IFSC codes
+/// aren't secret, so they stay visible.
+bool isSensitiveField(String field) {
+  final f = field.toLowerCase();
+  if (_has(f, [
+    'phone', 'mobile', 'ifsc', 'registration reference', 'pin code', 'pincode',
+  ])) {
+    return false;
+  }
+  // Short words only as whole words: "pan" must not catch "Company".
+  if (RegExp(r'\b(pan|pin|uan|upi)\b').hasMatch(f)) return true;
+  return _has(f, [
+    'account', 'policy', 'aadhaar', 'aadhar', 'passport', 'licence',
+    'license', 'folio', 'pf number', 'document number', 'consumer',
+    'loan reference', 'acknowledgement', 'employee id', 'password',
+  ]);
+}
+
+/// "•••• 4321": enough to recognise the value without exposing it.
+String maskValue(String value) {
+  final v = value.trim();
+  if (v.length <= 4) return '••••';
+  return '•••• ${v.substring(v.length - 4)}';
+}
+
+class DetailRow extends StatefulWidget {
   const DetailRow({super.key, required this.field, required this.value});
 
   final String field;
   final String value;
 
   @override
+  State<DetailRow> createState() => _DetailRowState();
+}
+
+class _DetailRowState extends State<DetailRow> {
+  late final bool _sensitive = isSensitiveField(widget.field);
+  bool _revealed = false;
+
+  /// Showing a hidden number may need the password first (ADR-009); once
+  /// confirmed, others show without asking until Tijori locks.
+  Future<void> _toggle(bool hidden) async {
+    final state = context.read<AppState?>();
+    if (hidden &&
+        state != null &&
+        state.passwordChecks.askBeforeReveal &&
+        !state.revealAllowed) {
+      final ok = await confirmWithPassword(context,
+          reason: 'Showing hidden numbers needs your password.');
+      if (!ok || !mounted) return;
+      state.revealAllowed = true;
+    }
+    setState(() => _revealed = !_revealed);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final field = widget.field;
+    final value = widget.value;
+    final hidden = _sensitive && !_revealed;
+    final shown = hidden
+        ? maskValue(value)
+        : _kindOf(field) == _Kind.money && !value.startsWith('₹')
+            ? '₹ $value'
+            : value;
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(fieldIcon(field), size: 19, color: TijoriTheme.muted),
+          Icon(fieldIcon(field), size: 19, color: ClassicTheme.muted),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -594,23 +702,46 @@ class DetailRow extends StatelessWidget {
                   field,
                   style: const TextStyle(
                     fontSize: 12.5,
-                    color: TijoriTheme.muted,
+                    color: ClassicTheme.muted,
                   ),
                 ),
                 const SizedBox(height: 2),
-                SelectableText(
-                  _kindOf(field) == _Kind.money && !value.startsWith('₹')
-                      ? '₹ $value'
-                      : value,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    color: TijoriTheme.ink,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
+                hidden
+                    ? Text(
+                        shown,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          color: ClassicTheme.ink,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: 1,
+                        ),
+                      )
+                    // A revealed hidden number stays out of screenshots.
+                    : SecureContent(
+                        enabled: _sensitive,
+                        child: SelectableText(
+                          shown,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            color: ClassicTheme.ink,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
               ],
             ),
           ),
+          if (_sensitive)
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: hidden ? 'Show' : 'Hide',
+              icon: Icon(
+                hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                size: 20,
+                color: ClassicTheme.muted,
+              ),
+              onPressed: () => _toggle(hidden),
+            ),
         ],
       ),
     );
@@ -641,11 +772,23 @@ class WhoseCard extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.enabled = true,
+    this.myName = '',
   });
 
   final String value;
   final ValueChanged<String> onChanged;
   final bool enabled;
+
+  /// The signed-in user's name, shown on the "Me" choice ("Me (Pournima)").
+  /// Only the label changes; the stored value stays "Me".
+  final String myName;
+
+  String _label(String option) {
+    final first = myName.trim().split(RegExp(r'\s+')).first;
+    return option == whoseOptions.first && first.isNotEmpty
+        ? '$option ($first)'
+        : option;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -656,7 +799,7 @@ class WhoseCard extends StatelessWidget {
         const Text(
           "You can keep your parents', spouse's or children's things here "
           'too.',
-          style: TextStyle(color: TijoriTheme.muted, fontSize: 12.5),
+          style: TextStyle(color: ClassicTheme.muted, fontSize: 12.5),
         ),
         const SizedBox(height: 10),
         Wrap(
@@ -665,7 +808,7 @@ class WhoseCard extends StatelessWidget {
           children: [
             for (final option in whoseOptions)
               ChoiceChip(
-                label: Text(option),
+                label: Text(_label(option)),
                 selected: value == option,
                 onSelected: enabled ? (_) => onChanged(option) : null,
               ),

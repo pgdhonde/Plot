@@ -53,6 +53,10 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 add_subdirectory("runner")
 
 
+# PDFium for the printing plugin: pinned version, checked against hashes in
+# this repo before use (ADR-010). Must come before the plugins.
+include(pdfium/pdfium_pin.cmake)
+
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
 include(flutter/generated_plugins.cmake)

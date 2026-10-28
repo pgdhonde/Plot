@@ -89,6 +89,12 @@ class PropertyDocumentParser {
     'situate at',
     'lying and being at',
     'premises at',
+    // Marathi / Hindi
+    'मिळकतीचा पत्ता',
+    'मालमत्तेचा पत्ता',
+    'संपत्ति का पता',
+    'पत्ता',
+    'पता',
   ];
 
   String? _address(List<String> lines) {
@@ -143,7 +149,9 @@ class PropertyDocumentParser {
     r'([0-9][0-9,]*(?:\.[0-9]+)?)\s*'
     r'(sq\.?\s*(?:ft|feet|foot|mtrs?|meters?|metres?|m|yds?|yards?)\b\.?|'
     r'square\s+(?:feet|foot|meters?|metres?|yards?)|'
-    r'acres?|hectares?|gunthas?|cents?)',
+    r'acres?|hectares?|gunthas?|cents?|'
+    // Marathi / Hindi units (no \b: Devanagari isn't a "word" character).
+    r'हे\.?\s*आर|हेक्टर|हे\.|आर|गुंठे|एकर|चौ\.?\s*फू(?:ट)?\.?|चौ\.?\s*मी\.?)',
     caseSensitive: false,
   );
 
@@ -153,7 +161,7 @@ class PropertyDocumentParser {
       ['carpet area'],
       ['built-up area', 'built up area', 'builtup area'],
       ['super built-up', 'saleable area', 'plot area', 'land area'],
-      ['area'],
+      ['area', 'एकूण क्षेत्र', 'क्षेत्रफळ', 'क्षेत्रफल', 'क्षेत्र'],
     ]) {
       final raw = valueAfter(lines, labels, RegExp('(${_areaValue.pattern})',
           caseSensitive: false));
@@ -173,6 +181,11 @@ class PropertyDocumentParser {
   }
 
   String _unit(String raw) {
+    if (raw.contains('एकर')) return 'acres';
+    if (raw.contains('हे')) return 'hectares';
+    if (raw.contains('गुंठे')) return 'guntha';
+    if (raw.contains('आर')) return 'ares';
+    if (raw.contains('चौ')) return raw.contains('फू') ? 'sq ft' : 'sq m';
     if (raw.contains('acre')) return 'acres';
     if (raw.contains('hectare')) return 'hectares';
     if (raw.contains('guntha')) return 'guntha';
@@ -185,13 +198,16 @@ class PropertyDocumentParser {
   String? _value(List<String> lines) {
     // Market value first: it is what the property is worth today.
     for (final labels in const [
-      ['market value', 'valuation', 'estimated value'],
+      ['market value', 'valuation', 'estimated value', 'बाजारमूल्य',
+       'बाजार मूल्य'],
       [
         'total consideration',
         'consideration',
         'agreement value',
         'sale price',
         'purchase price',
+        'मोबदला',
+        'प्रतिफल',
       ],
     ]) {
       final raw = valueAfter(lines, labels, moneyPattern);
@@ -217,6 +233,9 @@ class PropertyDocumentParser {
         'executed on',
         'registered on',
         'dated',
+        'नोंदणी दिनांक',
+        'दस्त दिनांक',
+        'पंजीकरण तिथि',
       ],
       datePattern,
     );
@@ -274,14 +293,26 @@ class PropertyDocumentParser {
             .hasMatch(lower)) {
       return 'Apartment';
     }
-    if (any(['shop no', 'shop number', 'shop premises'])) return 'Shop';
+    if (any(['सदनिका', 'फ्लॅट'])) return 'Apartment';
+    if (any(['shop no', 'shop number', 'shop premises', 'दुकान'])) {
+      return 'Shop';
+    }
     if (any(['office no', 'office premises', 'office unit'])) return 'Office';
     if (any(['godown', 'warehouse'])) return 'Warehouse';
     if (any(['factory', 'industrial shed', 'industrial unit'])) {
       return 'Factory';
     }
-    if (any(['bungalow', 'row house', 'house no', 'independent house'])) {
+    if (any(['शेतजमीन', 'शेती', 'कृषि भूमि', 'सातबारा', 'गाव नमुना'])) {
+      return 'Farm land';
+    }
+    if (any(['bungalow', 'row house', 'house no', 'independent house',
+        'बंगला'])) {
       return 'House';
+    }
+    // "Non-agricultural" land is not farm land.
+    final farming = lower.replaceAll(RegExp(r'non[\s-]?agricultural'), '');
+    if (['agricultural land', 'farm land', 'farmland'].any(farming.contains)) {
+      return 'Farm land';
     }
     if (any(['plot no', 'survey no', 'gat no', 'open land', 'agricultural land'])) {
       return 'Land';

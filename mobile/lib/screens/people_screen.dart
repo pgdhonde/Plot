@@ -5,6 +5,7 @@ import '../core/api_client.dart';
 import '../models/contact_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import 'confirm_person_screen.dart';
 
 /// Family members and trusted contacts. Records can only be shared with
 /// people on this list; adding someone gives them no access by itself.
@@ -182,6 +183,7 @@ class _Section extends StatelessWidget {
                   children: [
                     for (final c in people)
                       ListTile(
+                        onTap: () => showContactDetailsSheet(context, c),
                         leading: CircleAvatar(child: Text(c.initials)),
                         title: Text(c.displayName),
                         subtitle: Text(
@@ -189,12 +191,24 @@ class _Section extends StatelessWidget {
                             if (c.relationship.isNotEmpty) c.relationship,
                             c.email,
                             if (!c.canShare) 'Not on Tijori yet',
+                            if (context
+                                    .watch<AppState>()
+                                    .contactDetails[c.id]
+                                    ?.phone
+                                case final phone? when phone.isNotEmpty)
+                              phone,
                           ].join(' · '),
                         ),
-                        trailing: IconButton(
-                          tooltip: 'Remove',
-                          icon: const Icon(Icons.close),
-                          onPressed: () => onRemove(c),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _ConfirmChip(contact: c),
+                            IconButton(
+                              tooltip: 'Remove',
+                              icon: const Icon(Icons.close),
+                              onPressed: () => onRemove(c),
+                            ),
+                          ],
                         ),
                       ),
                   ],
@@ -202,6 +216,39 @@ class _Section extends StatelessWidget {
         ),
       ],
     );
+  }
+}
+
+/// "Confirmed in person · 28 Oct" / "Confirm (30 sec)" (ADR-007).
+class _ConfirmChip extends StatelessWidget {
+  const _ConfirmChip({required this.contact});
+
+  final ContactItem contact;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final s = state.confirmStateOf(contact);
+    if (s == ConfirmState.notOnTijori) return const SizedBox.shrink();
+    void open() => Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => ConfirmPersonScreen(contact: contact)));
+    return switch (s) {
+      ConfirmState.confirmed => Tooltip(
+          message: confirmBadge(state, contact)!,
+          child: TextButton.icon(
+            onPressed: () => showConfirmedInfo(context, contact),
+            icon: const Icon(Icons.verified_outlined, size: 18),
+            label: const Text('Confirmed'),
+          ),
+        ),
+      ConfirmState.paused => TextButton.icon(
+          onPressed: open,
+          icon: const Icon(Icons.gpp_maybe_outlined,
+              size: 18, color: Color(0xFFC5221F)),
+          label: const Text('Confirm again'),
+        ),
+      _ => TextButton(onPressed: open, child: const Text('Confirm (30 sec)')),
+    };
   }
 }
 
@@ -345,6 +392,138 @@ class _AddPersonSheetState extends State<_AddPersonSheet> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Private notes about a person: phone, notes, expected fee and days.
+/// Encrypted on this device; only you can read them.
+Future<void> showContactDetailsSheet(BuildContext context, ContactItem c) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (ctx) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+      child: _ContactDetailsSheet(contact: c),
+    ),
+  );
+}
+
+class _ContactDetailsSheet extends StatefulWidget {
+  const _ContactDetailsSheet({required this.contact});
+
+  final ContactItem contact;
+
+  @override
+  State<_ContactDetailsSheet> createState() => _ContactDetailsSheetState();
+}
+
+class _ContactDetailsSheetState extends State<_ContactDetailsSheet> {
+  late final ContactDetails _old =
+      context.read<AppState>().contactDetails[widget.contact.id] ??
+          const ContactDetails();
+  late final _phone = TextEditingController(text: _old.phone);
+  late final _notes = TextEditingController(text: _old.notes);
+  late final _fee = TextEditingController(text: _old.fee);
+  late final _days = TextEditingController(text: _old.days);
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    for (final c in [_phone, _notes, _fee, _days]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    try {
+      await context.read<AppState>().saveContactDetails(
+            widget.contact.id,
+            ContactDetails(
+              phone: _phone.text,
+              notes: _notes.text,
+              fee: _fee.text,
+              days: _days.text,
+            ),
+          );
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(e is ApiException ? e.message : 'Could not save. Try again.'),
+      ));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.contact;
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(c.displayName,
+                style:
+                    const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+            Text(
+              [if (c.relationship.isNotEmpty) c.relationship, c.email]
+                  .join(' · '),
+              style: const TextStyle(color: TijoriTheme.muted),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Private notes, encrypted on this device. Only you can read '
+              'them — not the person, and not Tijori.',
+              style: TextStyle(color: TijoriTheme.muted, fontSize: 12),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _phone,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(labelText: 'Phone'),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _fee,
+                    decoration:
+                        const InputDecoration(labelText: 'Expected fee (₹)'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _days,
+                    keyboardType: TextInputType.number,
+                    decoration:
+                        const InputDecoration(labelText: 'Usual days'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _notes,
+              maxLines: 3,
+              maxLength: 600,
+              decoration: const InputDecoration(labelText: 'Notes'),
+            ),
+            const SizedBox(height: 8),
+            FilledButton(
+              onPressed: _saving ? null : _save,
+              child: Text(_saving ? 'Saving…' : 'Save'),
+            ),
+          ],
         ),
       ),
     );

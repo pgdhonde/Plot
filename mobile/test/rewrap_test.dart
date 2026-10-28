@@ -9,6 +9,7 @@ void main() {
     final ownerPub = await owner.extractPublicKey();
 
     final field = await crypto.encryptField(
+      recordId: 'r1',
       fieldKey: 'Address / location',
       plaintext: 'Flat 4601, Worli',
       recipientPublicKey: ownerPub,
@@ -17,11 +18,13 @@ void main() {
 
     final rewrapped = await crypto.rewrapDekForRecipient(
       wrappedDek: field.wrappedDek,
+      context: SealContext.field('r1', field.fieldKey),
       ownKeyPair: owner,
       recipientPublicKey: await recipient.extractPublicKey(),
     );
 
     final value = await crypto.decryptField(
+      recordId: 'r1',
       field: EncryptedField(
         fieldKey: field.fieldKey,
         ciphertext: field.ciphertext,
@@ -30,7 +33,7 @@ void main() {
         keyVersion: 1,
       ),
       recipientKeyPair: recipient,
-      senderPublicKey: ownerPub,
+      senders: [ownerPub],
     );
     expect(value, 'Flat 4601, Worli');
   });

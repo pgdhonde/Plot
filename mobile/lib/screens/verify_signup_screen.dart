@@ -76,6 +76,7 @@ class _VerifySignupScreenState extends State<VerifySignupScreen> {
                     icon: Icons.mail_outline,
                     title: 'Email code',
                     sentTo: _session.email,
+                    hint: "Not there? Check your spam folder.",
                     verified: _session.emailVerified,
                     session: _session,
                     onVerify: (code) => _verify('email', code),
@@ -86,6 +87,8 @@ class _VerifySignupScreenState extends State<VerifySignupScreen> {
                     icon: Icons.sms_outlined,
                     title: 'SMS code',
                     sentTo: _session.mobile,
+                    hint: "The SMS may come from a 2Factor sender name, not "
+                        '"Tijori".',
                     verified: _session.mobileVerified,
                     session: _session,
                     onVerify: (code) => _verify('mobile', code),
@@ -132,12 +135,16 @@ class _CodeCard extends StatefulWidget {
     required this.verified,
     required this.session,
     required this.onVerify,
+    this.hint,
   });
 
   final String channel;
   final IconData icon;
   final String title;
   final String sentTo;
+
+  /// Where to look if the code hasn't arrived.
+  final String? hint;
   final bool verified;
   final SignupSession session;
   final Future<void> Function(String code) onVerify;
@@ -266,6 +273,17 @@ class _CodeCardState extends State<_CodeCard> {
                         widget.sentTo,
                         style: const TextStyle(color: TijoriTheme.muted),
                       ),
+                      if (widget.hint != null && !widget.verified)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            widget.hint!,
+                            style: const TextStyle(
+                              color: TijoriTheme.muted,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),

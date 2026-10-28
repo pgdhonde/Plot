@@ -13,6 +13,10 @@ class ApiClient {
   final http.Client _client;
   String? _accessToken;
 
+  /// Called when the server says this device was removed from the account
+  /// (ADR-007); the app then signs out and deletes its keys.
+  void Function()? onDeviceRemoved;
+
   void setToken(String? token) => _accessToken = token;
 
   Map<String, String> get _headers => {
@@ -54,6 +58,10 @@ class ApiClient {
     final body = res.body.isEmpty ? null : jsonDecode(res.body);
     if (res.statusCode >= 400) {
       final detail = body is Map ? body['detail'] : res.reasonPhrase;
+      if (res.statusCode == 401 &&
+          '$detail'.contains('removed from your account')) {
+        onDeviceRemoved?.call();
+      }
       throw ApiException(res.statusCode, detail?.toString() ?? 'error');
     }
     return body;

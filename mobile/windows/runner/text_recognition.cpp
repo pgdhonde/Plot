@@ -36,6 +36,27 @@ OcrEngine CreateEngine() {
   return nullptr;
 }
 
+// Hindi and Marathi engines, when their OCR packs are installed (Settings >
+// Time & language > Language & region). They add the Devanagari text the
+// main engine can't read (ADR-002).
+std::vector<OcrEngine> DevanagariEngines() {
+  std::vector<OcrEngine> engines;
+  for (const wchar_t* tag : {L"hi-IN", L"mr-IN"}) {
+    Language language(tag);
+    if (!OcrEngine::IsLanguageSupported(language)) continue;
+    OcrEngine engine = OcrEngine::TryCreateFromLanguage(language);
+    if (engine) engines.push_back(engine);
+  }
+  return engines;
+}
+
+bool HasDevanagari(const winrt::hstring& text) {
+  for (const wchar_t c : text) {
+    if (c >= 0x0900 && c <= 0x097F) return true;
+  }
+  return false;
+}
+
 }  // namespace
 
 // Blocking. Must run on a background (MTA) thread: WinRT does not allow
@@ -72,27 +93,34 @@ static std::vector<TextRecognitionChannel::Line> RecognizeFile(
                         ColorManagementMode::DoNotColorManage)
                     .get();
 
-  auto result = engine.RecognizeAsync(bitmap).get();
   std::vector<TextRecognitionChannel::Line> lines;
-  for (const auto& line : result.Lines()) {
-    // A line's box is the union of its words' boxes.
-    double left = 0, top = 0, bottom = 0;
-    bool first = true;
-    for (const auto& word : line.Words()) {
-      const auto box = word.BoundingRect();
-      const double box_bottom = static_cast<double>(box.Y) + box.Height;
-      if (first) {
-        left = box.X;
-        top = box.Y;
-        bottom = box_bottom;
-        first = false;
-      } else {
-        left = (std::min)(left, static_cast<double>(box.X));
-        top = (std::min)(top, static_cast<double>(box.Y));
-        bottom = (std::max)(bottom, box_bottom);
+  auto collect = [&lines](const auto& result, bool devanagari_only) {
+    for (const auto& line : result.Lines()) {
+      // The main engine already gave the Latin text.
+      if (devanagari_only && !HasDevanagari(line.Text())) continue;
+      // A line's box is the union of its words' boxes.
+      double left = 0, top = 0, bottom = 0;
+      bool first = true;
+      for (const auto& word : line.Words()) {
+        const auto box = word.BoundingRect();
+        const double box_bottom = static_cast<double>(box.Y) + box.Height;
+        if (first) {
+          left = box.X;
+          top = box.Y;
+          bottom = box_bottom;
+          first = false;
+        } else {
+          left = (std::min)(left, static_cast<double>(box.X));
+          top = (std::min)(top, static_cast<double>(box.Y));
+          bottom = (std::max)(bottom, box_bottom);
+        }
       }
+      lines.push_back({winrt::to_string(line.Text()), left, top, bottom - top});
     }
-    lines.push_back({winrt::to_string(line.Text()), left, top, bottom - top});
+  };
+  collect(engine.RecognizeAsync(bitmap).get(), false);
+  for (auto& extra : DevanagariEngines()) {
+    collect(extra.RecognizeAsync(bitmap).get(), true);
   }
   return lines;
 }

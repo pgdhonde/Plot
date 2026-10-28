@@ -9,10 +9,23 @@ import '../models/contact_models.dart';
 import '../models/models.dart';
 import '../models/record_link_models.dart';
 import '../models/share_models.dart';
+import '../screens/confirm_person_screen.dart';
 import '../screens/people_screen.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import 'record_form.dart';
+
+/// Why a record is shared (stored as a code; the server allows only these).
+const sharePurposes = [
+  ('', 'Not stated'),
+  ('family_info', 'So the family knows'),
+  ('emergency', 'For an emergency'),
+  ('legal_help', 'Legal help'),
+  ('tax_filing', 'Tax filing'),
+  ('insurance_claim', 'Insurance claim'),
+  ('property_sale', 'Property sale or transfer'),
+  ('other', 'Something else'),
+];
 
 const _avatarColors = [
   Color(0xFF245BC1),
@@ -247,6 +260,7 @@ class _ShareSheetState extends State<_ShareSheet> {
     for (final r in _connected) r.id: {for (final f in r.fields) f.fieldKey},
   };
   DateTime? _expires;
+  String _purpose = '';
   bool _saving = false;
   String? _error;
 
@@ -261,6 +275,12 @@ class _ShareSheetState extends State<_ShareSheet> {
       setState(() => _error = 'Choose at least one detail to share');
       return;
     }
+    // First share with someone not confirmed yet: offer to confirm (ADR-007).
+    final title = widget.record.title.isEmpty ? 'this' : widget.record.title;
+    if (!await confirmBeforeSharing(context, email, what: title) ||
+        !mounted) {
+      return;
+    }
     setState(() {
       _saving = true;
       _error = null;
@@ -272,6 +292,7 @@ class _ShareSheetState extends State<_ShareSheet> {
         email: email,
         fieldKeys: _fields.where(_chosen.contains).toList(),
         expiresAt: _expires,
+        purpose: _purpose,
       );
       final failed = await state.shareConnectedRecords(
         connected: [
@@ -438,6 +459,20 @@ class _ShareSheetState extends State<_ShareSheet> {
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(_error!, style: const TextStyle(color: Colors.red)),
               ),
+            const SizedBox(height: 14),
+            DropdownButtonFormField<String>(
+              initialValue: _purpose,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Why are you sharing it?',
+                isDense: true,
+              ),
+              items: [
+                for (final (code, label) in sharePurposes)
+                  DropdownMenuItem(value: code, child: Text(label)),
+              ],
+              onChanged: (v) => setState(() => _purpose = v ?? ''),
+            ),
             const SizedBox(height: 14),
             const Text('Details they can see',
                 style: TextStyle(fontWeight: FontWeight.w600)),

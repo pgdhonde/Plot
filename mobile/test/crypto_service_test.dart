@@ -10,6 +10,7 @@ void main() {
 
     const secret = 'Parel, Mumbai · 24,000,000 INR';
     final ef = await crypto.encryptField(
+      recordId: 'r1',
       fieldKey: 'Address / location',
       plaintext: secret,
       recipientPublicKey: pub,
@@ -20,9 +21,10 @@ void main() {
     expect(ef.ciphertext.contains('Parel'), isFalse);
 
     final clear = await crypto.decryptField(
+      recordId: 'r1',
       field: ef,
       recipientKeyPair: kp,
-      senderPublicKey: pub,
+      senders: [pub],
     );
     expect(clear, secret);
   });
@@ -31,9 +33,17 @@ void main() {
     final kp = await crypto.generateKeyPair();
     final pub = await kp.extractPublicKey();
     final a = await crypto.encryptField(
-        fieldKey: 'x', plaintext: 'same', recipientPublicKey: pub, senderKeyPair: kp);
+        recordId: 'r1',
+        fieldKey: 'x',
+        plaintext: 'same',
+        recipientPublicKey: pub,
+        senderKeyPair: kp);
     final b = await crypto.encryptField(
-        fieldKey: 'x', plaintext: 'same', recipientPublicKey: pub, senderKeyPair: kp);
+        recordId: 'r1',
+        fieldKey: 'x',
+        plaintext: 'same',
+        recipientPublicKey: pub,
+        senderKeyPair: kp);
     expect(a.nonce == b.nonce, isFalse);
     expect(a.ciphertext == b.ciphertext, isFalse);
   });
@@ -47,6 +57,7 @@ void main() {
     // Owner encrypts a field wrapped to the adviser (as a share would).
     const secret = 'shared value';
     final ef = await crypto.encryptField(
+      recordId: 'r1',
       fieldKey: 'Address / location',
       plaintext: secret,
       recipientPublicKey: adviserPub,
@@ -55,9 +66,10 @@ void main() {
 
     // Adviser decrypts using their private key + owner's public key.
     final clear = await crypto.decryptField(
+      recordId: 'r1',
       field: ef,
       recipientKeyPair: adviser,
-      senderPublicKey: ownerPub,
+      senders: [ownerPub],
     );
     expect(clear, secret);
     // Ignore unused var lint for ownerPub in some analyzers.

@@ -1,21 +1,29 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
 import '../state/app_state.dart';
-import 'activity_screen.dart';
+import '../theme.dart';
 import 'categories_screen.dart';
+import 'confirm_person_screen.dart';
 import 'dashboard_screen.dart';
-import 'delete_account_screen.dart';
-import 'guided_help_screen.dart';
+import 'emergency_kit_screen.dart';
 import 'inbox_screen.dart';
-import 'notification_settings_screen.dart';
-import 'people_screen.dart';
+import 'link_device_screen.dart';
+import 'lock_screen.dart';
+import 'more_screen.dart';
+import 'recover_device_screen.dart';
+import 'readiness_screen.dart';
+import 'search_screen.dart';
+import 'todo_screen.dart';
 
-/// Bottom-nav shell matching the prototype: Home, Kya Hai (categories),
-/// Guided help, Activity.
+/// The app's frame, in the family prototype's style: Today, Kya Hai,
+/// Family To-Do, Readiness and More. Phones get a bottom bar; wide windows
+/// get the light left-hand menu and a header with search (Ctrl K), "+" and
+/// the family switcher.
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
 
@@ -31,6 +39,16 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     final state = context.read<AppState>();
+    // Right after signup: offer the Emergency Kit once (ADR-006).
+    if (state.pendingEmergencyKit) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !state.pendingEmergencyKit) return;
+        final pw = state.signupPassword;
+        // Shown once, saved or not; afterwards the banner reminds them.
+        state.finishSignupKit();
+        openEmergencyKit(context, password: pw, atSignup: true);
+      });
+    }
     // Push arrived while the app is open: show it like a normal notification.
     _subs.add(state.push.foreground.listen(
       (n) => state.reminders.showEvent(n.$1, n.$2),
@@ -42,8 +60,12 @@ class _HomeShellState extends State<HomeShell> {
         Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const InboxScreen()),
         );
+      } else if (kind == 'task' || kind == 'review') {
+        // Assigned to me, or ready for my approval.
+        state.loadActivities();
+        setState(() => _index = _todo);
       } else if (kind == 'summary') {
-        setState(() => _index = 3);
+        setState(() => _index = _todo);
       }
     }));
   }
@@ -56,137 +78,585 @@ class _HomeShellState extends State<HomeShell> {
     super.dispose();
   }
 
+  void _go(int i) => setState(() => _index = i);
+
+  void _search() => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const SearchScreen()),
+      );
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final pages = [
-      DashboardScreen(onOpenActivity: () => setState(() => _index = 3)),
-      const CategoriesScreen(),
-      const GuidedHelpScreen(),
-      const ActivityScreen(),
+      DashboardScreen(
+        onOpenActivity: () => _go(_todo),
+        onOpenRecords: () => _go(_records),
+        onOpenReadiness: () => _go(_readinessTab),
+      ),
+      CategoriesScreen(onOpenTodo: () => _go(_todo)),
+      TodoScreen(onOpenRecords: () => _go(_records)),
+      const ReadinessScreen(),
+      const MoreScreen(),
     ];
+    final wide = MediaQuery.sizeOf(context).width >= 1060;
+    final body = Column(
+      children: [
+        if (state.cryptoRecoveryRequired) const _KeysMissingBanner(),
+        if (state.changedKeys.isNotEmpty) const _KeyChangedBanner(),
+        if (state.needsEmergencyKit) const EmergencyKitBanner(),
+        if (state.needsPasswordChecksOffer) const PasswordChecksOffer(),
+        Expanded(child: pages[_index]),
+      ],
+    );
 
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 16,
-        title: Row(
-          children: [
-            const Text('tijori',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 20)),
-            const Text('.ai',
-                style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 20,
-                    color: Color(0xFF245BC1))),
-            const SizedBox(width: 10),
-            if (state.activeFamily != null)
-              Flexible(
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: () => showFamilySwitcher(context),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEEF4FD),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            '${state.activeFamily!.name} family',
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF204F9E),
-                            ),
-                          ),
-                        ),
-                        const Icon(Icons.expand_more,
-                            size: 18, color: Color(0xFF204F9E)),
-                      ],
-                    ),
+    final shortcuts = <ShortcutActivator, VoidCallback>{
+      const SingleActivator(LogicalKeyboardKey.keyK, control: true): _search,
+      const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _search,
+    };
+
+    if (wide) {
+      return CallbackShortcuts(
+        bindings: shortcuts,
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
+            body: Row(
+              children: [
+                _Rail(index: _index, onSelect: _go),
+                Expanded(
+                  child: Column(
+                    children: [
+                      _WideHeader(
+                        dest: _destinations[_index],
+                        onSearch: _search,
+                      ),
+                      Expanded(child: body),
+                    ],
                   ),
                 ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return CallbackShortcuts(
+      bindings: shortcuts,
+      child: Scaffold(
+        appBar: AppBar(
+          titleSpacing: 14,
+          title: Row(
+            children: [
+              const _Logo(compact: true),
+              const SizedBox(width: 10),
+              if (state.activeFamily != null)
+                Flexible(
+                  child: _FamilyChip(
+                    name: state.activeFamily!.name,
+                    guest: state.activeFamily!.isGuest,
+                  ),
+                ),
+            ],
+          ),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.search),
+              tooltip: 'Search',
+              onPressed: _search,
+            ),
+            const Padding(
+              padding: EdgeInsets.only(right: 12, left: 2),
+              child: _PlusButton(size: 36),
+            ),
+          ],
+        ),
+        body: body,
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: _index,
+          onDestinationSelected: _go,
+          destinations: [
+            for (final d in _destinations)
+              NavigationDestination(
+                icon: Icon(d.icon),
+                selectedIcon: Icon(d.selectedIcon),
+                label: d.short,
               ),
           ],
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.group_outlined),
-            tooltip: 'People',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const PeopleScreen()),
-            ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.notifications_outlined),
-            tooltip: 'Reminders',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                  builder: (_) => const NotificationSettingsScreen()),
-            ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.inbox_outlined),
-            tooltip: 'Inbox',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const InboxScreen()),
-            ),
-          ),
-          PopupMenuButton<String>(
-            tooltip: 'Account',
-            icon: const Icon(Icons.account_circle_outlined),
-            onSelected: (choice) {
-              if (choice == 'signout') {
-                context.read<AppState>().logout();
-              } else if (choice == 'delete') {
-                Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => const DeleteAccountScreen(),
-                ));
-              }
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: 'signout',
-                child: ListTile(
-                  leading: Icon(Icons.logout),
-                  title: Text('Sign out'),
-                ),
-              ),
-              PopupMenuItem(
-                value: 'delete',
-                child: ListTile(
-                  leading: Icon(Icons.delete_forever_outlined,
-                      color: Color(0xFFC5221F)),
-                  title: Text('Delete account',
-                      style: TextStyle(color: Color(0xFFC5221F))),
-                ),
-              ),
+      ),
+    );
+  }
+}
+
+const _todo = 2;
+const _records = 1;
+const _readinessTab = 3;
+
+class _Dest {
+  const _Dest(this.icon, this.selectedIcon, this.short, this.title,
+      this.subtitle, this.eyebrow);
+  final IconData icon;
+  final IconData selectedIcon;
+  final String short;
+  final String title;
+  final String subtitle;
+  final String eyebrow;
+}
+
+const _destinations = [
+  _Dest(Icons.wb_sunny_outlined, Icons.wb_sunny, 'Today', 'Today',
+      'Your family compass', 'A little more certainty, every day'),
+  _Dest(Icons.grid_view_outlined, Icons.grid_view_rounded, 'Kya Hai', 'Kya Hai',
+      'Records · instructions · people', 'Everything we have'),
+  _Dest(Icons.task_alt_outlined, Icons.task_alt, 'To-Do', 'Family To-Do',
+      'All tasks · live progress', 'One step at a time'),
+  _Dest(Icons.verified_outlined, Icons.verified, 'Readiness',
+      'Family Readiness', 'Gaps & protection', 'Risk & missing safeguards'),
+  _Dest(Icons.apps_outlined, Icons.apps, 'More', 'Family Studio',
+      'Plans, people & sharing', 'Documents, plans & sharing'),
+];
+
+class _Logo extends StatelessWidget {
+  const _Logo({this.compact = false});
+
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: compact ? 32 : 40,
+          height: compact ? 32 : 40,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            gradient: TijoriTheme.glyph,
+            borderRadius: BorderRadius.circular(compact ? 10 : 13),
+            boxShadow: const [
+              BoxShadow(
+                  color: Color(0x355062DB),
+                  blurRadius: 21,
+                  offset: Offset(0, 7)),
             ],
           ),
-        ],
+          child: Text('✳',
+              style:
+                  TextStyle(color: Colors.white, fontSize: compact ? 18 : 22)),
+        ),
+        const SizedBox(width: 10),
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text.rich(
+              const TextSpan(children: [
+                TextSpan(text: 'tijori'),
+                TextSpan(text: '.', style: TextStyle(color: Color(0xFF6276F5))),
+              ]),
+              style: TextStyle(
+                fontSize: compact ? 21 : 27,
+                height: 1,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -1.6,
+                color: const Color(0xFF20293D),
+              ),
+            ),
+            if (!compact) ...[
+              const SizedBox(height: 5),
+              const Text('THE FAMILY EXPERIENCE',
+                  style: TextStyle(
+                      fontSize: 8,
+                      letterSpacing: 1.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF9BA4B6))),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _FamilyChip extends StatelessWidget {
+  const _FamilyChip({required this.name, this.guest = false});
+
+  final String name;
+
+  /// Someone else's family: shown with an eye, as it is view-only.
+  final bool guest;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: () => showFamilySwitcher(context),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF8F9FC),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: TijoriTheme.line),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (guest) ...[
+              const Icon(Icons.visibility_outlined,
+                  size: 14, color: Color(0xFF61488A)),
+              const SizedBox(width: 5),
+            ],
+            Flexible(
+              child: Text(
+                '$name family',
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF3A4561),
+                ),
+              ),
+            ),
+            const Icon(Icons.expand_more, size: 17, color: Color(0xFF3A4561)),
+          ],
+        ),
       ),
-      body: Column(
+    );
+  }
+}
+
+/// The round indigo "+" — add something important.
+class _PlusButton extends StatelessWidget {
+  const _PlusButton({this.size = 41});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Add something important',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(11),
+        onTap: () => showQuickAdd(context),
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+                colors: [Color(0xFF5B71FA), Color(0xFF3E55D9)]),
+            borderRadius: BorderRadius.circular(11),
+            boxShadow: const [
+              BoxShadow(
+                  color: Color(0x3B4962F5),
+                  blurRadius: 17,
+                  offset: Offset(0, 6)),
+            ],
+          ),
+          child: const Icon(Icons.add, color: Colors.white),
+        ),
+      ),
+    );
+  }
+}
+
+/// The light left-hand menu on wide screens.
+class _Rail extends StatelessWidget {
+  const _Rail({required this.index, required this.onSelect});
+
+  final int index;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget divider(String text) => Padding(
+          padding: const EdgeInsets.fromLTRB(12, 24, 12, 9),
+          child: Text(text,
+              style: const TextStyle(
+                  fontSize: 10,
+                  letterSpacing: 1.5,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFFA1A8B5))),
+        );
+    Widget item(int i) {
+      final d = _destinations[i];
+      final on = i == index;
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 3),
+        child: Material(
+          color: on ? const Color(0xFFECF0FF) : Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(13),
+            side: BorderSide(
+                color: on ? const Color(0xFFDCE4FF) : Colors.transparent),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(13),
+            onTap: () => onSelect(i),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              child: Row(
+                children: [
+                  Icon(on ? d.selectedIcon : d.icon,
+                      size: 21,
+                      color: on
+                          ? const Color(0xFF4A5CDD)
+                          : const Color(0xFF798198)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(d.title,
+                            style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: on
+                                    ? const Color(0xFF3348AC)
+                                    : const Color(0xFF646D80))),
+                        Text(d.subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 10,
+                                color: on
+                                    ? const Color(0xFF7787C2)
+                                    : const Color(0xFFA0A7B3))),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      width: 242,
+      decoration: const BoxDecoration(
+        color: Color(0xFFFCFDFF),
+        border: Border(right: BorderSide(color: Color(0xFFE7E9EE))),
+      ),
+      padding: const EdgeInsets.fromLTRB(14, 28, 14, 15),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (state.cryptoRecoveryRequired) const _KeysMissingBanner(),
-          Expanded(child: pages[_index]),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 10),
+            child: _Logo(),
+          ),
+          const SizedBox(height: 18),
+          Expanded(
+            child: ListView(
+              children: [
+                divider('YOUR SPACE'),
+                item(0),
+                item(1),
+                item(2),
+                divider('FAMILY INTELLIGENCE'),
+                item(3),
+                item(4),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                  colors: [Color(0xFFF0F2FF), Color(0xFFFFF9F6)]),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFFE3E7F8)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('✦',
+                    style: TextStyle(fontSize: 22, color: Color(0xFF5970E7))),
+                const SizedBox(height: 4),
+                const Text('Every detail matters.',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w800, color: Color(0xFF2D3657))),
+                const SizedBox(height: 5),
+                const Text(
+                  'From what you own to what your loved ones need to know.',
+                  style: TextStyle(fontSize: 11.5, color: Color(0xFF747E98)),
+                ),
+                const SizedBox(height: 11),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(64, 38),
+                    backgroundColor: const Color(0xFF4459D8),
+                    textStyle: const TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w800),
+                  ),
+                  onPressed: () => showQuickAdd(context),
+                  child: const Text('+ Add something important'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text('●  Encrypted on your device',
+              style: TextStyle(fontSize: 9.5, color: Color(0xFF9CA5B5))),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Home'),
-          NavigationDestination(
-              icon: Icon(Icons.grid_view_outlined), label: 'My records'),
-          NavigationDestination(
-              icon: Icon(Icons.verified_user_outlined), label: 'Guided help'),
-          NavigationDestination(
-              icon: Icon(Icons.schedule_outlined), label: 'Activity'),
+    );
+  }
+}
+
+/// The frosted header above wide screens: where you are, search, add and
+/// the family switcher.
+class _WideHeader extends StatelessWidget {
+  const _WideHeader({required this.dest, required this.onSearch});
+
+  final _Dest dest;
+  final VoidCallback onSearch;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    return Container(
+      height: 78,
+      padding: const EdgeInsets.symmetric(horizontal: 35),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(bottom: BorderSide(color: Color(0xFFE8ECF2))),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(dest.eyebrow.toUpperCase(),
+                    style: const TextStyle(
+                        fontSize: 9,
+                        letterSpacing: 1.5,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF9A9EB3))),
+                const SizedBox(height: 3),
+                Text(
+                  dest.title == 'Today'
+                      ? 'Your family, in good hands.'
+                      : dest.title,
+                  style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.5,
+                      color: Color(0xFF27324A)),
+                ),
+              ],
+            ),
+          ),
+          InkWell(
+            borderRadius: BorderRadius.circular(13),
+            onTap: onSearch,
+            child: Container(
+              width: 220,
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8F9FC),
+                borderRadius: BorderRadius.circular(13),
+                border: Border.all(color: const Color(0xFFE7EAF0)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.search, size: 18, color: Color(0xFF61488A)),
+                  const SizedBox(width: 9),
+                  const Expanded(
+                    child: Text('Search anything',
+                        style: TextStyle(
+                            fontSize: 12.5, color: Color(0xFF82899A))),
+                  ),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: const Color(0xFFECE5EE)),
+                    ),
+                    child: const Text('Ctrl K',
+                        style:
+                            TextStyle(fontSize: 10, color: Color(0xFFB8A9BB))),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          const _PlusButton(),
+          const SizedBox(width: 12),
+          if (state.activeFamily != null)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 200),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Family circle',
+                      style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFA79BAD))),
+                  const SizedBox(height: 2),
+                  _FamilyChip(
+                    name: state.activeFamily!.name,
+                    guest: state.activeFamily!.isGuest,
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A family member's security key is not the one this phone first saw
+/// (ADR-005 F2). Their items are hidden and nothing is shared with them
+/// until this is checked; ADR-007 adds "Confirm it's really …".
+class _KeyChangedBanner extends StatelessWidget {
+  const _KeyChangedBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final names = context.select<AppState, List<String>>((s) => [
+          for (final e in s.changedKeys.entries)
+            e.value.isNotEmpty ? e.value : 'Someone in your family',
+        ]);
+    final who = names.length == 1 ? names.first : '${names.length} people';
+    // The one person this is about, if they're in this family's People.
+    final state = context.watch<AppState>();
+    final person = state.changedKeys.length == 1
+        ? state.contacts
+            .where((c) => 'user:${c.userId}' == state.changedKeys.keys.first)
+            .firstOrNull
+        : null;
+    return Container(
+      width: double.infinity,
+      color: const Color(0xFFFDECEA),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.gpp_maybe_outlined, color: Color(0xFFC5221F)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              "$who's security key has changed. Tijori has stopped showing "
+              "their shared items and won't share with them until you "
+              "confirm it's really them, in person or on a call.",
+            ),
+          ),
+          if (person != null)
+            TextButton(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => ConfirmPersonScreen(contact: person))),
+              child: const Text('Confirm again'),
+            ),
         ],
       ),
     );
@@ -194,27 +664,45 @@ class _HomeShellState extends State<HomeShell> {
 }
 
 /// Shown when this device doesn't hold the signed-in account's encryption
-/// keys (e.g. the account was created on another device).
+/// keys (e.g. the account was created on another device). A backup code
+/// sets this device up (ADR-006).
 class _KeysMissingBanner extends StatelessWidget {
   const _KeysMissingBanner();
 
   @override
   Widget build(BuildContext context) {
+    // Known to have no codes: they must be made on the device with the keys.
+    final noCodes =
+        context.select<AppState, bool>((s) => s.backupCodes?.none ?? false);
     return Container(
       width: double.infinity,
       color: const Color(0xFFFFF4E5),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-      child: const Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Icon(Icons.key_off_outlined, color: Color(0xFFB26A00)),
-          SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              "This device can't open your encrypted details. They can be "
-              'read on the device where you created your account. Setting '
-              'up another device is not available yet.',
-            ),
+          const Icon(Icons.key_off_outlined, color: Color(0xFFB26A00)),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Text("This device can't open your encrypted details yet."),
+          ),
+          const SizedBox(width: 8),
+          Wrap(
+            direction: Axis.vertical,
+            crossAxisAlignment: WrapCrossAlignment.end,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => const LinkThisDeviceScreen())),
+                child: const Text('Link with my phone'),
+              ),
+              if (!noCodes)
+                TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                          builder: (_) => const RecoverDeviceScreen())),
+                  child: const Text('Use a backup code'),
+                ),
+            ],
           ),
         ],
       ),
@@ -229,56 +717,66 @@ Future<void> showFamilySwitcher(BuildContext context) async {
   final choice = await showModalBottomSheet<Object>(
     context: context,
     showDragHandle: true,
+    // Scrolls when there are more families than fit.
+    isScrollControlled: true,
     builder: (ctx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 0, 20, 4),
-            child: Text(
-              'Your families',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-            ),
-          ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Text(
-              "Each family has its own records. Others in a family only see "
-              'what you share with them.',
-              style: TextStyle(color: Colors.black54, fontSize: 12.5),
-            ),
-          ),
-          for (final f in state.families)
-            ListTile(
-              leading: CircleAvatar(
-                backgroundColor: const Color(0xFFEEF4FD),
+      child: ConstrainedBox(
+        constraints:
+            BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.85),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 0, 20, 4),
                 child: Text(
-                  f.name.isEmpty ? '?' : f.name[0].toUpperCase(),
-                  style: const TextStyle(color: Color(0xFF204F9E)),
+                  'Your families',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
                 ),
               ),
-              title: Text('${f.name} family'),
-              subtitle: Text(_roleLabel(f.role)),
-              trailing: f.id == state.activeFamily?.id
-                  ? const Icon(Icons.check_circle, color: Color(0xFF1E8E3E))
-                  : null,
-              onTap: () => Navigator.pop(ctx, f),
-            ),
-          const Divider(),
-          ListTile(
-            leading: const Icon(Icons.folder_shared_outlined),
-            title: const Text('Shared with you'),
-            subtitle: const Text("From families you aren't part of"),
-            onTap: () => Navigator.pop(ctx, 'shared'),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text(
+                  "Each family has its own records. Others in a family only see "
+                  'what you share with them.',
+                  style: TextStyle(color: Colors.black54, fontSize: 12.5),
+                ),
+              ),
+              for (final f in state.families)
+                if (!f.isGuest) _familyTile(ctx, state, f),
+              if (state.families.any((f) => f.isGuest)) ...[
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 12, 20, 0),
+                  child: Text(
+                    'FAMILIES THAT SHARE WITH YOU',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.6,
+                      color: Colors.black54,
+                    ),
+                  ),
+                ),
+                for (final f in state.families)
+                  if (f.isGuest) _familyTile(ctx, state, f),
+              ],
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.folder_shared_outlined),
+                title: const Text('Shared with you'),
+                subtitle: const Text('Everything shared with you, in one list'),
+                onTap: () => Navigator.pop(ctx, 'shared'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.add),
+                title: const Text('Start a new family'),
+                onTap: () => Navigator.pop(ctx, 'new'),
+              ),
+              const SizedBox(height: 8),
+            ],
           ),
-          ListTile(
-            leading: const Icon(Icons.add),
-            title: const Text('Start a new family'),
-            onTap: () => Navigator.pop(ctx, 'new'),
-          ),
-          const SizedBox(height: 8),
-        ],
+        ),
       ),
     ),
   );
@@ -323,8 +821,29 @@ Future<void> showFamilySwitcher(BuildContext context) async {
   }
 }
 
+Widget _familyTile(BuildContext ctx, AppState state, Family f) => ListTile(
+      leading: CircleAvatar(
+        backgroundColor:
+            f.isGuest ? const Color(0xFFF3EEF8) : const Color(0xFFEEF4FD),
+        child: Text(
+          f.name.isEmpty ? '?' : f.name[0].toUpperCase(),
+          style: TextStyle(
+              color: f.isGuest
+                  ? const Color(0xFF61488A)
+                  : const Color(0xFF204F9E)),
+        ),
+      ),
+      title: Text('${f.name} family'),
+      subtitle: Text(_roleLabel(f.role)),
+      trailing: f.id == state.activeFamily?.id
+          ? const Icon(Icons.check_circle, color: Color(0xFF1E8E3E))
+          : null,
+      onTap: () => Navigator.pop(ctx, f),
+    );
+
 String _roleLabel(String role) => switch (role) {
       'owner' => 'You manage this family',
       'viewer' => 'Viewer',
+      'guest' => 'You see only what they share with you',
       _ => 'Member',
     };

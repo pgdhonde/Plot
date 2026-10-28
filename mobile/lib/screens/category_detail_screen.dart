@@ -60,7 +60,9 @@ class CategoryDetailScreen extends StatelessWidget {
                   child: ListTile(
                     title: Text(r.title.isEmpty ? category.name : r.title),
                     subtitle: Text(
-                        '${r.subtype.isEmpty ? category.types.first : r.subtype} · ${r.fields.length} fields'),
+                        '${r.subtype.isEmpty ? 'Kind not set' : r.subtype} · '
+                        '${r.fields.length} '
+                        '${r.fields.length == 1 ? 'detail' : 'details'}'),
                     trailing:
                         ReadinessBadge(score: readiness.forRecord(r).score),
                     onTap: () => Navigator.of(context).push(

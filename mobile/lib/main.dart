@@ -9,6 +9,7 @@ import 'core/reminder_service.dart';
 import 'core/secure_store.dart';
 import 'screens/alarm_screen.dart';
 import 'screens/home_shell.dart';
+import 'screens/lock_screen.dart';
 import 'screens/login_screen.dart';
 import 'state/app_state.dart';
 import 'theme.dart';
@@ -44,6 +45,9 @@ class TijoriApp extends StatelessWidget {
         title: 'Tijori.ai',
         debugShowCheckedModeBanner: false,
         theme: TijoriTheme.build(),
+        // App lock and app-switcher cover over every screen (ADR-009).
+        builder: (context, child) =>
+            AppLockLayer(navigatorKey: _navigatorKey, child: child!),
         home: const _Root(),
       ),
     );
@@ -100,6 +104,7 @@ class _RootState extends State<_Root> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    return state.authenticated ? const HomeShell() : const LoginScreen();
+    if (!state.authenticated) return const LoginScreen();
+    return state.locked ? const LockScreen() : const HomeShell();
   }
 }

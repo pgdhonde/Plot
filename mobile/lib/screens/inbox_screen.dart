@@ -115,7 +115,7 @@ class _InboxScreenState extends State<InboxScreen> {
     final state = context.read<AppState>();
     try {
       if (accept) {
-        await state.acceptDelivery(item.id);
+        await state.acceptDelivery(item);
       } else {
         await state.rejectDelivery(item.id);
       }
@@ -302,7 +302,7 @@ class _DeliveryCardState extends State<_DeliveryCard> {
   Future<void> _open() async {
     // Decrypted here, on this device, only when the user asks to look.
     final values =
-        await context.read<AppState>().decryptFields(widget.item.fields);
+        await context.read<AppState>().openDeliveryFields(widget.item.fields);
     if (mounted) setState(() => _preview = values);
   }
 

@@ -25,6 +25,13 @@ dependencies:
   timezone: ^0.11.1
   firebase_core: ^4.15.0
   firebase_messaging: ^16.7.0
+  pdfrx: 2.4.8
+  record: 7.1.1 # voice notes, recorded on the device (encrypted before upload)
+  audioplayers: 6.8.1 # plays decrypted voice notes
+  pdf: 3.13.1 # Emergency Kit page, built on the device (ADR-006)
+  printing: 5.15.1 # system print / save-as-PDF dialog for the Emergency Kit
+  qr: 3.0.2 # draws the device-link QR code (ADR-007); already locked via pdf
+  mobile_scanner: 7.4.2 # scans the device-link QR code (ADR-007), Android/iOS
 
 dev_dependencies:
   flutter_test:

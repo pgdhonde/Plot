@@ -15,7 +15,79 @@ class ActivityItem {
     this.remindAt,
     this.remindOn,
     this.alarm = false,
+    this.stage = '',
+    this.instructionId,
+    this.stepOrder = 0,
+    this.assigneeUserId,
+    this.assigneeName = '',
+    this.assigneeEmail = '',
+    this.helperContactId,
+    this.requires = const [],
+    this.reviewed = const [],
+    this.evidence = '',
+    this.approvedBy,
+    this.ownerUserId = '',
+    this.ownerPublicKey = '',
+    this.assigneePublicKey = '',
+    this.mine = true,
+    this.recordTitle = '',
+    this.recordCategory = '',
+    this.ownerName = '',
+    this.evidenceWrappedDek = '',
+    this.contentWrappedDek = '',
   });
+
+  // --- Family workflow (ADR-001) ---
+
+  /// planned | assigned | doing | waiting | evidence | review | done.
+  final String stage;
+
+  /// The record instruction this task is a step of.
+  final String? instructionId;
+  final int stepOrder;
+
+  /// The family member it's assigned to (null = the owner does it).
+  final String? assigneeUserId;
+  final String assigneeName;
+  final String assigneeEmail;
+
+  /// A family contact who helps (lawyer, CA…).
+  final String? helperContactId;
+
+  /// Categories to review before this can be approved, and those reviewed.
+  final List<String> requires;
+  final List<String> reviewed;
+
+  /// The evidence or completion note, decrypted on this device.
+  final String evidence;
+  final String? approvedBy;
+
+  /// Not secret: lets this device make evidence readable by both people.
+  final String ownerUserId;
+  final String ownerPublicKey;
+  final String assigneePublicKey;
+
+  /// False when it's someone else's task assigned to me.
+  final bool mine;
+  final String recordTitle;
+  final String recordCategory;
+  final String ownerName;
+
+  /// This device's wrapped keys, kept to re-wrap for an assignee.
+  final String contentWrappedDek;
+  final String evidenceWrappedDek;
+
+  /// The workflow stage, falling back to the old two states.
+  String get workflowStage =>
+      stage.isNotEmpty ? stage : (isDone ? 'done' : 'planned');
+
+  /// Linked categories still to review.
+  List<String> get pendingReviews =>
+      [for (final c in requires) if (!reviewed.contains(c)) c];
+
+  /// Steps of an instruction, and tasks with prerequisites, need evidence
+  /// and reviewed categories before approval.
+  bool get gated => instructionId != null || requires.isNotEmpty;
 
   final String id;
   final String recordId;
@@ -51,6 +123,54 @@ class ActivityItem {
     return DateTime(d.year, d.month, d.day).difference(start).inDays;
   }
 }
+
+/// Workflow stages, in order, with how they read in the app.
+const workflowStages = [
+  ('planned', 'Planned', 'Direction and task defined'),
+  ('assigned', 'Assigned', 'Who will do it, and by when'),
+  ('doing', 'In progress', 'Work actively being done'),
+  ('evidence', 'Evidence recorded', 'Outcome or reference captured'),
+  ('review', 'Family review', 'The owner checks the result and approves'),
+  ('done', 'Completed', 'Approved and closed'),
+];
+
+String stageLabel(String stage) => stage == 'waiting'
+    ? 'Waiting on someone'
+    : workflowStages
+        .firstWhere((s) => s.$1 == stage, orElse: () => workflowStages.first)
+        .$2;
+
+/// A record's instruction: what the family wants done with it (decrypted).
+class RecordInstruction {
+  const RecordInstruction({
+    required this.id,
+    required this.recordId,
+    required this.instruction,
+    required this.why,
+    required this.precaution,
+    required this.decision,
+    required this.reviewOn,
+    required this.readable,
+  });
+
+  final String id;
+  final String recordId;
+  final String instruction;
+  final String why;
+  final String precaution;
+
+  /// e.g. "Recorded family direction", "Under review".
+  final String decision;
+  final DateTime? reviewOn;
+  final bool readable;
+}
+
+const instructionDecisions = [
+  'Recorded family direction',
+  'Awaiting family discussion',
+  'Under review',
+  'Superseded',
+];
 
 const activityKinds = ['Task', 'Reminder', 'Alert', 'Risk'];
 const activityPriorities = ['Low', 'Medium', 'High'];

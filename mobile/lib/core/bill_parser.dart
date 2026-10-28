@@ -17,6 +17,7 @@ class BillScan {
   const BillScan({
     this.kind = BillKind.unknown,
     this.provider,
+    this.consumerName,
     this.consumerNumber,
     this.amount,
     this.dueDate,
@@ -27,6 +28,7 @@ class BillScan {
 
   final BillKind kind;
   final String? provider;
+  final String? consumerName;
   final String? consumerNumber;
   final String? amount;
   final String? dueDate;
@@ -36,6 +38,7 @@ class BillScan {
 
   bool get isEmpty =>
       provider == null &&
+      consumerName == null &&
       consumerNumber == null &&
       amount == null &&
       dueDate == null &&
@@ -68,8 +71,12 @@ class BillScan {
     for (final field in fieldNames) {
       final f = field.toLowerCase();
       String? value;
-      if (f.contains('location') || f.contains('responsible')) {
-        value = null; // receipt location / person: only the user knows
+      if (f.contains('location') ||
+          f.contains('responsible') ||
+          f.contains('paid from')) {
+        value = null; // receipt location / person / bank: only the user knows
+      } else if (f.contains('name') || f.contains('holder')) {
+        value = consumerName;
       } else if (f.contains('provider') ||
           f.contains('society') ||
           f.contains('authority')) {
@@ -106,6 +113,7 @@ class BillParser {
     return BillScan(
       kind: kind,
       provider: _provider(lines, kind),
+      consumerName: _consumerName(lines),
       consumerNumber: _consumerNumber(lines),
       amount: _amount(lines),
       dueDate: _dueDate(lines),
@@ -121,6 +129,7 @@ class BillParser {
 
   static const _electricityProviders = {
     'mahavitaran': 'MSEDCL (Mahavitaran)',
+    'महावितरण': 'MSEDCL (Mahavitaran)',
     'mahadiscom': 'MSEDCL (Mahavitaran)',
     'msedcl': 'MSEDCL (Mahavitaran)',
     'maharashtra state electricity': 'MSEDCL (Mahavitaran)',
@@ -139,6 +148,9 @@ class BillParser {
     'kseb': 'KSEB',
     'pspcl': 'PSPCL',
     'uppcl': 'UPPCL',
+    'apspdcl': 'APSPDCL',
+    'dhbvn': 'DHBVN',
+    'jvvnl': 'JVVNL',
   };
 
   static const _gasProviders = {
@@ -163,7 +175,15 @@ class BillParser {
     ])) {
       return BillKind.maintenance;
     }
-    if (any(['kwh', 'units consumed', 'electricity', 'sanctioned load']) ||
+    if (any([
+          'kwh',
+          'units consumed',
+          'electricity',
+          'sanctioned load',
+          'वीज',
+          'विद्युत',
+          'बिजली'
+        ]) ||
         _electricityProviders.keys.any(lower.contains)) {
       return BillKind.electricity;
     }
@@ -171,7 +191,13 @@ class BillParser {
         _gasProviders.keys.any(lower.contains)) {
       return BillKind.gas;
     }
-    if (any(['water charges', 'water bill', 'water supply'])) {
+    if (any([
+      'water charges',
+      'water bill',
+      'water supply',
+      'पाणीपट्टी',
+      'पानी का बिल'
+    ])) {
       return BillKind.water;
     }
     return BillKind.unknown;
@@ -208,6 +234,10 @@ class BillParser {
         const [
           'consumer number',
           'consumer no',
+          'ग्राहक क्रमांक',
+          'ग्राहक क्र',
+          'उपभोक्ता संख्या',
+          'उपभोक्ता क्रमांक',
           'consumer id',
           'ca number',
           'ca no',
@@ -215,6 +245,10 @@ class BillParser {
           'k no',
           'service no',
           'bp no',
+          'rr no',
+          'ivrs',
+          'service connection no',
+          'account id',
           'customer id',
           'member no',
           'membership no',
@@ -226,17 +260,98 @@ class BillParser {
         RegExp(r'([A-Z0-9][A-Z0-9/\-]{4,19})', caseSensitive: false),
       );
 
+  /// Letters (Latin or Devanagari), spaces, dots, apostrophes. Stops at
+  /// digits or a colon, so "Name: P DHONDE  Consumer No: 1234" is cut short.
+  static final _nameValue =
+      RegExp(r"([A-Za-zऀ-ॿ][A-Za-zऀ-ॿ .']{2,60})");
+
+  /// "Name: …" at the start of a line. "Name" elsewhere ("Provider name",
+  /// "BU name") is not the consumer.
+  static final _startsWithName =
+      RegExp(r'^(name|नाव|नांव|नाम)\s*[:.\-]', caseSensitive: false);
+
+  /// The bill-payer's name as printed ("Consumer Name: SHRI P K DHONDE").
+  String? _consumerName(List<String> lines) {
+    final labelled = valueAfter(
+      lines,
+      const [
+        'consumer name',
+        'name of consumer',
+        'name of the consumer',
+        'customer name',
+        'name of customer',
+        'member name',
+        'name of member',
+        'owner name',
+        'name of owner',
+        'ग्राहकाचे नाव',
+        'ग्राहकाचे नांव',
+        'ग्राहकाचे नावं',
+        'ग्राहकाचे',
+        'उपभोक्ता का नाम',
+        'उपभोक्ता नाम',
+        'ग्राहक का नाम',
+      ],
+      _nameValue,
+    );
+    final raw = labelled ??
+        valueAfter(
+          [for (final l in lines) if (_startsWithName.hasMatch(l)) l],
+          const ['name', 'नाव', 'नांव', 'नाम'],
+          _nameValue,
+        );
+    if (raw == null) return null;
+    var name = raw
+        .replaceFirst(
+          RegExp(r'^(shri|smt|mr|mrs|ms|m/s|dr|kum)\.?\s+',
+              caseSensitive: false),
+          '',
+        )
+        .replaceFirst(RegExp(r'^(श्रीमती|श्री|सौ|कु)\.?\s+'), '')
+        .trim();
+    // Labels that run on after the name ("P DHONDE Consumer").
+    name = name
+        .replaceFirst(
+          RegExp(r'\s+(consumer|customer|address|bill|account|mobile|'
+              r'category|tariff|ca|bu|pc)\b.*$', caseSensitive: false),
+          '',
+        )
+        .trim();
+    if (name.length < 3 || !RegExp(r'[A-Za-zऀ-ॿ]{2}').hasMatch(name)) {
+      return null;
+    }
+    return _titleCase(name);
+  }
+
   String? _amount(List<String> lines) {
     // Most specific first: what is actually payable now.
     for (final labels in const [
       [
         'net amount payable',
         'amount payable',
+        'देय रक्कम',
+        'निव्वळ देय',
+        'देय राशि',
+        'कुल देय',
         'total amount payable',
         'payable amount',
       ],
-      ['total amount due', 'amount due', 'total due', 'net payable'],
-      ['bill amount', 'total amount', 'grand total', 'total'],
+      [
+        'total amount due',
+        'amount due',
+        'total due',
+        'net payable',
+        'net amount',
+      ],
+      [
+        'bill amount',
+        'total amount',
+        'grand total',
+        'total',
+        'बिलाची रक्कम',
+        'एकूण रक्कम',
+        'कुल राशि'
+      ],
     ]) {
       final raw = valueAfter(lines, labels, moneyPattern);
       if (raw == null) continue;
@@ -264,7 +379,17 @@ class BillParser {
   String? _dueDate(List<String> lines) {
     final raw = valueAfter(
       lines,
-      const ['due date', 'pay by', 'last date', 'payment due', 'due on'],
+      const [
+        'due date',
+        'pay by',
+        'last date',
+        'payment due',
+        'due on',
+        'देय दिनांक',
+        'अंतिम दिनांक',
+        'देय तिथि',
+        'अंतिम तिथि',
+      ],
       datePattern,
     );
     return raw == null ? null : normalizeDate(raw);
@@ -304,6 +429,8 @@ class BillParser {
       'service address',
       'property address',
       'address',
+      'पत्ता',
+      'पता',
     ];
     for (var i = 0; i < lines.length; i++) {
       final lower = lines[i].toLowerCase();

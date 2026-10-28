@@ -17,13 +17,17 @@ void main() {
 
     final sealed = await crypto.encryptBytes(
       data: data,
+      context: 'rec:r1|att:a1|content',
       recipientPublicKey: publicKey,
       senderKeyPair: keyPair,
     );
     expect(sealed.ciphertext.contains('MAINTENANCE'), isFalse);
 
-    final opened =
-        await crypto.decryptBytes(sealed: sealed, recipientKeyPair: keyPair);
+    final opened = await crypto.decryptBytes(
+        sealed: sealed,
+        context: 'rec:r1|att:a1|content',
+        recipientKeyPair: keyPair,
+        senders: [publicKey]);
     expect(opened, data);
   });
 
@@ -32,6 +36,7 @@ void main() {
     final keyPair = await crypto.generateKeyPair();
     final sealed = await crypto.encryptBytes(
       data: Uint8List.fromList(List.filled(64, 1)),
+      context: 'x',
       recipientPublicKey: await keyPair.extractPublicKey(),
       senderKeyPair: keyPair,
     );
@@ -43,7 +48,11 @@ void main() {
       wrappedDek: sealed.wrappedDek,
     );
     expect(
-      () => crypto.decryptBytes(sealed: tampered, recipientKeyPair: keyPair),
+      () async => crypto.decryptBytes(
+          sealed: tampered,
+          context: 'x',
+          recipientKeyPair: keyPair,
+          senders: [await keyPair.extractPublicKey()]),
       throwsA(anything),
     );
   });

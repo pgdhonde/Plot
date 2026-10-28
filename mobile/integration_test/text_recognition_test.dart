@@ -21,7 +21,8 @@ void main() {
   final ocr = TextRecognitionService();
 
   String sample(String name) => '$_samples${Platform.pathSeparator}$name';
-  bool missing(String name) => _samples.isEmpty || !File(sample(name)).existsSync();
+  bool missing(String name) =>
+      _samples.isEmpty || !File(sample(name)).existsSync();
 
   testWidgets('two-column electricity bill fills the bill form',
       (tester) async {

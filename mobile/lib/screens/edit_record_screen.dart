@@ -3,10 +3,15 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/connected_information_registry.dart';
+import '../core/readiness.dart';
 import '../models/models.dart';
 import '../models/record_link_models.dart';
 import '../state/app_state.dart';
+import '../theme.dart';
+import '../widgets/attachment_picker.dart';
+import '../widgets/guided_form.dart';
 import '../widgets/record_form.dart';
+import '../widgets/voice_note.dart';
 
 /// What [AppState.decryptFields] shows for a value it couldn't decrypt.
 const _undecryptable = '•••• (unable to decrypt)';
@@ -14,6 +19,9 @@ const _undecryptable = '•••• (unable to decrypt)';
 /// Edit a record's name, type and details. Values are re-encrypted on this
 /// device; people it is shared with keep access to the details they had.
 /// Pops with a [RecordEditResult] when something was saved.
+///
+/// Like adding, editing is guided — one question per step, with the live
+/// readiness ring — or "All fields" on one page.
 class EditRecordScreen extends StatefulWidget {
   const EditRecordScreen({
     super.key,
@@ -45,7 +53,15 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
   late final List<String> _types;
   late final IconData _icon;
   late final String _categoryName;
+  Category? _category;
   bool _saving = false;
+
+  /// Guided steps (one question at a time) or all fields on one page.
+  bool _guided = true;
+  int _step = 0;
+
+  /// Voice notes and files to attach (encrypted) when the changes are saved.
+  final List<PickedAttachment> _extras = [];
 
   /// Values this device couldn't decrypt: not editable, so they aren't
   /// overwritten with the placeholder text.
@@ -58,10 +74,10 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
   void initState() {
     super.initState();
     final state = context.read<AppState>();
-    Category? category;
     for (final c in state.categories) {
-      if (c.id == widget.record.category) category = c;
+      if (c.id == widget.record.category) _category = c;
     }
+    final category = _category;
     _categoryName = state.categoryName(widget.record.category);
     _icon = ConnectedInformationRegistry.iconForCategory(category?.icon ?? '');
 
@@ -69,7 +85,7 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
       for (final k in widget.values.keys)
         if (!_locked.contains(k) && k != belongsToField) k,
     ];
-    final categoryFields = category?.fields ?? const <String>[];
+    final categoryFields = category?.allFields ?? const <String>[];
     if (existing.every(categoryFields.contains)) {
       // A regular record: show the whole category form.
       _fields = [...categoryFields];
@@ -99,6 +115,9 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
     for (final c in _controllers.values) {
       c.dispose();
     }
+    for (final extra in _extras) {
+      extra.discard();
+    }
     super.dispose();
   }
 
@@ -112,6 +131,7 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
 
   bool get _dirty =>
       _changed.isNotEmpty ||
+      _extras.isNotEmpty ||
       _title.text.trim() != widget.record.title ||
       _subtype != widget.record.subtype;
 
@@ -123,6 +143,21 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
         controller.text = value;
       }
     });
+  }
+
+  Future<void> _recordVoice() async {
+    final note = await recordVoiceNote(context);
+    if (note != null && mounted) setState(() => _extras.add(note));
+  }
+
+  Future<void> _attachFile() async {
+    final file = await pickAttachment(context, title: 'Attach a file');
+    if (file != null && mounted) setState(() => _extras.add(file));
+  }
+
+  Future<void> _removeExtra(PickedAttachment extra) async {
+    await extra.discard();
+    if (mounted) setState(() => _extras.remove(extra));
   }
 
   Future<void> _save() async {
@@ -154,10 +189,42 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
         title: title == widget.record.title ? null : title,
         subtype: _subtype == widget.record.subtype ? null : _subtype,
       );
+      // Voice notes and files added here, each encrypted on upload.
+      var failed = 0;
+      for (final extra in _extras) {
+        try {
+          await state.uploadAttachment(
+            recordId: widget.record.id,
+            bytes: extra.bytes,
+            fileName: extra.name,
+            mimeType: extra.mimeType,
+            kind: extra.kind,
+          );
+        } catch (_) {
+          failed++;
+        }
+      }
       if (!mounted) return;
+      if (_guided) {
+        final live = _live;
+        await showSavedCelebration(
+          context,
+          name: _recordName,
+          score: live.score,
+          later: [for (final m in live.missing) m.label],
+          headline: '$_recordName is updated',
+        );
+        if (!mounted) return;
+      }
       final messenger = ScaffoldMessenger.of(context);
       Navigator.pop(context, result);
-      if (result.shareFailures > 0) {
+      if (failed > 0) {
+        messenger.showSnackBar(SnackBar(
+          content: Text('Saved, but $failed of ${_extras.length} voice notes '
+              'or files could not be attached. Add them again from the '
+              'Documents tab.'),
+        ));
+      } else if (result.shareFailures > 0) {
         messenger.showSnackBar(SnackBar(
           content: Text(
             "Saved. ${result.shareFailures} of the people this is shared "
@@ -206,68 +273,464 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
-        final navigator = Navigator.of(context);
-        if (_saving) return;
-        if (!_dirty || await _confirmDiscard()) navigator.pop();
-      },
-      child: Scaffold(
-        appBar: AppBar(title: const Text('Edit record')),
-        bottomNavigationBar: FormSaveBar(
-          label: 'Save changes',
-          saving: _saving,
-          onPressed: _save,
-        ),
-        body: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-          children: [
-            RecordFormHeader(
-              icon: _icon,
-              title: widget.record.title.isEmpty
-                  ? _categoryName
-                  : widget.record.title,
-              subtitle: 'Edit any detail. Clearing a box removes that detail.',
+  Widget build(BuildContext context) => Theme(
+        data: ClassicTheme.build(),
+        child: Builder(builder: _buildScreen),
+      );
+
+  /// Both views ask before throwing away unsaved changes.
+  Widget _buildScreen(BuildContext context) => PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) async {
+          if (didPop) return;
+          final navigator = Navigator.of(context);
+          if (_saving) return;
+          if (!_dirty || await _confirmDiscard()) navigator.pop();
+        },
+        child: _guided ? _buildGuided(context) : _buildForm(context),
+      );
+
+  // ---------------------------------------------------------------------------
+  // Pieces shared by both views
+  // ---------------------------------------------------------------------------
+
+  String get _recordName => _title.text.trim().isNotEmpty
+      ? _title.text.trim()
+      : (_subtype.isNotEmpty ? _subtype : _categoryName);
+
+  List<Widget> _lockedNotice() => [
+        if (_locked.isNotEmpty)
+          Card(
+            margin: const EdgeInsets.only(bottom: 14),
+            color: const Color(0xFFFFF4E5),
+            child: ListTile(
+              leading: const Icon(Icons.lock_clock_outlined),
+              title: const Text("Some details can't be opened here"),
+              subtitle: Text(
+                "${_locked.join(', ')} can't be decrypted on this device, "
+                'so they are left as they are.',
+              ),
             ),
-            const SizedBox(height: 16),
-            if (_locked.isNotEmpty)
-              Card(
-                margin: const EdgeInsets.only(bottom: 14),
-                color: const Color(0xFFFFF4E5),
-                child: ListTile(
-                  leading: const Icon(Icons.lock_clock_outlined),
-                  title: const Text("Some details can't be opened here"),
-                  subtitle: Text(
-                    "${_locked.join(', ')} can't be decrypted on this device, "
-                    'so they are left as they are.',
+          ),
+      ];
+
+  Widget _basics() => RecordBasicsCard(
+        nameController: _title,
+        types: _types,
+        type: _subtype,
+        enabled: !_saving,
+        onTypeChanged: (v) => setState(() => _subtype = v),
+      );
+
+  List<Widget> _whoseCard() => [
+        if (!_locked.contains(belongsToField))
+          WhoseCard(
+            value: whoseOptions.contains(_whose) ? _whose : 'Someone else',
+            myName: context.read<AppState>().displayName,
+            enabled: !_saving,
+            onChanged: (v) => setState(() => _whose = v),
+          ),
+      ];
+
+  Widget _extrasCard() => FormSectionCard(
+        title: 'Voice notes & files',
+        icon: Icons.mic_none,
+        children: [
+          const Text(
+            'Add a voice note, documents or photos. They are encrypted on '
+            'this device and attached when you save. Earlier ones are on '
+            'the record’s Documents tab.',
+            style: TextStyle(color: ClassicTheme.muted, fontSize: 12.5),
+          ),
+          for (final extra in _extras)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(extra.isAudio
+                  ? Icons.graphic_eq
+                  : extra.isImage
+                      ? Icons.image_outlined
+                      : Icons.picture_as_pdf_outlined),
+              title: Text(extra.name,
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              trailing: IconButton(
+                tooltip: 'Remove',
+                icon: const Icon(Icons.close),
+                onPressed: _saving ? null : () => _removeExtra(extra),
+              ),
+            ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                icon: const Icon(Icons.mic),
+                label: const Text('Record voice note'),
+                onPressed: _saving ? null : _recordVoice,
+              ),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.attach_file),
+                label: const Text('Attach file'),
+                onPressed: _saving ? null : _attachFile,
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+        ],
+      );
+
+  /// Switches between the guided steps and all fields on one page.
+  Widget _viewToggle() => TextButton.icon(
+        onPressed: () => setState(() => _guided = !_guided),
+        icon: Icon(_guided ? Icons.view_agenda_outlined : Icons.auto_awesome),
+        label: Text(_guided ? 'All fields' : 'Guided'),
+      );
+
+  // ---------------------------------------------------------------------------
+  // All fields on one page
+  // ---------------------------------------------------------------------------
+
+  Widget _buildForm(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Edit record'),
+        actions: [_viewToggle()],
+      ),
+      bottomNavigationBar: FormSaveBar(
+        label: 'Save changes',
+        saving: _saving,
+        onPressed: _save,
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        children: [
+          RecordFormHeader(
+            icon: _icon,
+            title: widget.record.title.isEmpty
+                ? _categoryName
+                : widget.record.title,
+            subtitle: 'Edit any detail. Clearing a box removes that detail.',
+          ),
+          const SizedBox(height: 16),
+          ..._lockedNotice(),
+          _basics(),
+          ..._whoseCard(),
+          RecordFieldSections(
+            fields: _fields,
+            extraFields: _extraFields,
+            controllers: _controllers,
+            enabled: !_saving,
+            onFill: _applyLookup,
+          ),
+          _extrasCard(),
+        ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Guided: one question per step
+  // ---------------------------------------------------------------------------
+
+  late final List<FieldGroup> _groups =
+      groupFields([..._fields, ..._extraFields]);
+
+  /// Name & kind, one step per field group, voice notes & files, review.
+  int get _stepCount => _groups.length + 3;
+
+  LiveReadiness get _live => LiveReadiness(
+        _category == null
+            ? const []
+            : ReadinessEngine(
+                categories: [_category!],
+                records: const [],
+                links: const [],
+              ).checksFor(_category!.id),
+        _controllers,
+      );
+
+  void _go(int step) {
+    FocusScope.of(context).unfocus();
+    setState(() => _step = step.clamp(0, _stepCount - 1));
+  }
+
+  Widget _guidedStep(LiveReadiness live) {
+    if (_step == 0) {
+      return Column(
+        key: const ValueKey('step-0'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          StepQuestion(
+            icon: _icon,
+            question:
+                'Update ${widget.record.title.isEmpty ? 'this record' : widget.record.title}',
+            tip: 'Change what is new — everything else stays as it is. '
+                'Clearing a box removes that detail.',
+          ),
+          ..._lockedNotice(),
+          _basics(),
+          ..._whoseCard(),
+        ],
+      );
+    }
+    if (_step <= _groups.length) {
+      final group = _groups[_step - 1];
+      final (question, tip) = stepQuestion(group.title);
+      final counting = live.countingFields;
+      return Column(
+        key: ValueKey('step-$_step'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          StepQuestion(icon: group.icon, question: question, tip: tip),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 20, 16, 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final f in group.fields)
+                    GuidedField(
+                      field: f,
+                      controller: _controllers[f]!,
+                      counts: counting.contains(f),
+                      enabled: !_saving,
+                      onFill: (values) => _applyLookup(f, values),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    if (_step == _groups.length + 1) {
+      return Column(
+        key: const ValueKey('step-files'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const StepQuestion(
+            icon: Icons.mic_none,
+            question: 'Say it or snap it',
+            tip: 'Anything new to add? Record a voice note for your family, '
+                'or add photos and papers.',
+          ),
+          _extrasCard(),
+        ],
+      );
+    }
+    return _review(live);
+  }
+
+  /// "What's changing": each changed detail, old value and new.
+  Widget _review(LiveReadiness live) {
+    final changed = _changed;
+    final title = _title.text.trim();
+    final toAdd = [
+      for (final m in live.missing)
+        if (!m.isLink) m,
+    ];
+    final rows = <Widget>[
+      if (title != widget.record.title)
+        _ChangeRow(field: 'Name', before: widget.record.title, after: title),
+      if (_subtype != widget.record.subtype)
+        _ChangeRow(
+            field: 'Kind', before: widget.record.subtype, after: _subtype),
+      for (final e in changed.entries)
+        _ChangeRow(
+          field: e.key == belongsToField ? 'Whose is it' : e.key,
+          before: (widget.values[e.key] ?? '').trim(),
+          after: e.value,
+        ),
+    ];
+    return Column(
+      key: const ValueKey('step-review'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const StepQuestion(
+          icon: Icons.fact_check_outlined,
+          question: "What's changing",
+          tip: 'Saved details are encrypted again on this device.',
+        ),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (rows.isEmpty && _extras.isEmpty)
+                  const Text('Nothing changed yet. Go back to update any '
+                      'detail, or close to keep it as it is.')
+                else
+                  ...rows,
+                if (_extras.isNotEmpty)
+                  Text(
+                    '${_extras.length} voice note(s) or file(s) to attach',
+                    style: const TextStyle(color: ClassicTheme.muted),
                   ),
+              ],
+            ),
+          ),
+        ),
+        if (toAdd.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          const Text('Still worth adding for your family',
+              style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final m in toAdd.take(6))
+                ActionChip(
+                  avatar: const Icon(Icons.add, size: 16),
+                  label: Text(m.label),
+                  onPressed: () {
+                    final i = _groups
+                        .indexWhere((g) => g.fields.any(m.fields.contains));
+                    if (i >= 0) _go(i + 1);
+                  },
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildGuided(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([..._controllers.values, _title]),
+      builder: (context, _) {
+        final live = _live;
+        final last = _step == _stepCount - 1;
+        final saveButton = FilledButton.icon(
+          onPressed: _saving ? null : _save,
+          icon: _saving
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: Colors.white),
+                )
+              : const Icon(Icons.lock_outline),
+          label: Text(_saving ? 'Saving…' : 'Save changes'),
+        );
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text('Edit record'),
+            actions: [
+              // A quick fix shouldn't need every step.
+              if (!last && _dirty)
+                TextButton(
+                  onPressed: _saving ? null : _save,
+                  child: const Text('Save'),
+                ),
+              _viewToggle(),
+            ],
+          ),
+          bottomNavigationBar: Material(
+            color: Colors.white,
+            elevation: 8,
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                child: Row(
+                  children: [
+                    if (_step > 0)
+                      TextButton.icon(
+                        onPressed: _saving ? null : () => _go(_step - 1),
+                        icon: const Icon(Icons.arrow_back),
+                        label: const Text('Back'),
+                      ),
+                    const Spacer(),
+                    if (last)
+                      saveButton
+                    else
+                      FilledButton.icon(
+                        onPressed: () => _go(_step + 1),
+                        iconAlignment: IconAlignment.end,
+                        icon: const Icon(Icons.arrow_forward),
+                        label: const Text('Next'),
+                      ),
+                  ],
                 ),
               ),
-            if (!_locked.contains(belongsToField))
-              WhoseCard(
-                value: whoseOptions.contains(_whose) ? _whose : 'Someone else',
-                enabled: !_saving,
-                onChanged: (v) => setState(() => _whose = v),
+            ),
+          ),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            children: [
+              GuidedProgressHeader(
+                score: live.score,
+                step: _step,
+                steps: _stepCount,
               ),
-            RecordBasicsCard(
-              nameController: _title,
-              types: _types,
-              type: _subtype,
-              enabled: !_saving,
-              onTypeChanged: (v) => setState(() => _subtype = v),
+              const SizedBox(height: 18),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: Tween(
+                      begin: const Offset(0.06, 0),
+                      end: Offset.zero,
+                    ).animate(animation),
+                    child: child,
+                  ),
+                ),
+                child: _guidedStep(live),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// One changed detail: the old value struck through, the new one below.
+class _ChangeRow extends StatelessWidget {
+  const _ChangeRow({
+    required this.field,
+    required this.before,
+    required this.after,
+  });
+
+  final String field;
+  final String before;
+  final String after;
+
+  @override
+  Widget build(BuildContext context) {
+    final hide = isSensitiveField(field);
+    String show(String v) => hide && v.isNotEmpty ? maskValue(v) : v;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(field,
+              style:
+                  const TextStyle(fontSize: 12.5, color: ClassicTheme.muted)),
+          const SizedBox(height: 2),
+          if (before.isNotEmpty)
+            Text(
+              show(before),
+              style: const TextStyle(
+                color: ClassicTheme.muted,
+                decoration: TextDecoration.lineThrough,
+              ),
             ),
-            RecordFieldSections(
-              fields: _fields,
-              extraFields: _extraFields,
-              controllers: _controllers,
-              enabled: !_saving,
-              onFill: _applyLookup,
+          Text(
+            after.isEmpty ? 'Removed' : show(after),
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: after.isEmpty ? const Color(0xFFB3261E) : ClassicTheme.ink,
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

@@ -47,11 +47,35 @@ NOTE: WE DO NOT STORE ANY USER DATA.
 void main() {
   final parser = BillParser();
 
+  test('consumer name: honorific dropped, run-on label cut', () {
+    final bill = parser.parse('''
+Tata Power
+Consumer Name : SHRI RAMESH CARVALHO Consumer No 900012345678
+Amount Payable Rs 1540
+''');
+    expect(bill.consumerName, 'Ramesh Carvalho');
+    expect(bill.consumerNumber, '900012345678');
+    expect(bill.valuesFor(const ['Consumer name', 'Consumer number']), {
+      'Consumer name': 'Ramesh Carvalho',
+      'Consumer number': '900012345678',
+    });
+  });
+
+  test('"name" inside another label is not the consumer', () {
+    final bill = parser.parse('''
+Adani Electricity
+BU Name: Andheri East
+Account No 152012345
+''');
+    expect(bill.consumerName, isNull);
+  });
+
   test('reads an MSEDCL electricity bill', () {
     final bill = parser.parse(_electricity);
     expect(bill.kind, BillKind.electricity);
     expect(bill.provider, 'MSEDCL (Mahavitaran)');
     expect(bill.consumerNumber, '170012345678');
+    expect(bill.consumerName, 'Prasad Dhonde');
     expect(bill.amount, '₹2,140'); // payable wins over bill amount
     expect(bill.dueDate, '18 Oct 2026');
     expect(bill.billingPeriod, 'Sep 2026');

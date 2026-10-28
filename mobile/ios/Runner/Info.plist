@@ -3,7 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Take photos of bills and documents to add them to your Tijori. Photos are encrypted on this phone.</string>
+	<string>Take photos of bills and documents to add them to your Tijori, and scan the code shown when you link another device. Photos are encrypted on this phone.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record voice notes for your records. Recordings are encrypted on this phone before they are saved.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose photos of bills and documents to add to your Tijori. They are encrypted on this phone.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

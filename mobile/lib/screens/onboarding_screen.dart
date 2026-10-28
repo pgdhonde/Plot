@@ -319,13 +319,18 @@ class _ChoicePage extends StatelessWidget {
                 Text(subtitle,
                     style: const TextStyle(color: TijoriTheme.muted)),
                 const SizedBox(height: 18),
-                GridView.count(
-                  crossAxisCount: 2,
+                GridView(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  childAspectRatio: 2.3,
+                  // Fixed tile height; wider screens get more columns rather
+                  // than taller tiles. Phones still show two.
+                  gridDelegate:
+                      const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 260,
+                    mainAxisExtent: 68,
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                  ),
                   children: [
                     for (final (id, label, icon) in options)
                       _Tile(

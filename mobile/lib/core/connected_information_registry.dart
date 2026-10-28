@@ -159,6 +159,7 @@ class ConnectedInformationRegistry {
         relationship: 'utilities',
         fields: [
           'Provider',
+          'Consumer name',
           'Consumer number',
           'Amount',
           'Billing period',

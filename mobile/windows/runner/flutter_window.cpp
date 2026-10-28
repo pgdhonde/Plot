@@ -27,6 +27,8 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   text_recognition_ = std::make_unique<TextRecognitionChannel>(
       flutter_controller_->engine()->messenger(), GetHandle());
+  screen_security_ = std::make_unique<ScreenSecurityChannel>(
+      flutter_controller_->engine()->messenger(), GetHandle());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -43,6 +45,7 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   text_recognition_ = nullptr;
+  screen_security_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -62,6 +65,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     if (result) {
       return *result;
     }
+  }
+
+  if (screen_security_) {
+    screen_security_->HandleMessage(message, wparam);
   }
 
   switch (message) {

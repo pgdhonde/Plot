@@ -1,0 +1,73 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:provider/provider.dart';
+import 'package:tijori/core/api_client.dart';
+import 'package:tijori/core/crypto_service.dart';
+import 'package:tijori/core/secure_store.dart';
+import 'package:tijori/screens/login_screen.dart';
+import 'package:tijori/screens/verify_signup_screen.dart';
+import 'package:tijori/state/app_state.dart';
+import 'package:tijori/theme.dart';
+
+void main() {
+  test('verification is on unless deliberately switched off', () {
+    expect(kVerifySignup, isTrue);
+  });
+
+  testWidgets('signup asks for a mobile and goes to the code screen',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.reset);
+
+    final requests = <http.Request>[];
+    final state = AppState(
+      api: ApiClient(
+        baseUrl: 'http://test',
+        client: MockClient((r) async {
+          requests.add(r);
+          return http.Response(
+            jsonEncode({
+              'signup_id': 's1',
+              'email': 'asha@example.com',
+              'mobile': '+919876543210',
+              'email_verified': false,
+              'mobile_verified': false,
+            }),
+            200,
+          );
+        }),
+      ),
+      crypto: CryptoService(),
+      store: SecureStore(),
+    );
+    await tester.pumpWidget(ChangeNotifierProvider.value(
+      value: state,
+      child: MaterialApp(theme: TijoriTheme.build(), home: const LoginScreen()),
+    ));
+
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Your name'), 'Asha');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Email'), 'asha@example.com');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Mobile number'), '9876543210');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Password'), 'a-long-password-1');
+    await tester.ensureVisible(find.text('Send verification codes'));
+    await tester.tap(find.text('Send verification codes'));
+    await tester.pumpAndSettle();
+
+    // The verified flow, not the development-only /auth/register shortcut.
+    expect(requests.single.url.path, '/api/v1/auth/signup/start');
+    expect(jsonDecode(requests.single.body)['mobile'], '+919876543210');
+    expect(find.byType(VerifySignupScreen), findsOneWidget);
+    expect(find.text('Email code'), findsOneWidget);
+    expect(find.text('SMS code'), findsOneWidget);
+    expect(find.textContaining('2Factor sender'), findsOneWidget);
+  });
+}

@@ -33,14 +33,17 @@ const _recordsPerPage = 8;
 /// The family at the centre with its six worlds around it. Tapping a world
 /// shows its categories; tapping a category shows its records.
 class FamilyUniverseScreen extends StatefulWidget {
-  const FamilyUniverseScreen({super.key});
+  const FamilyUniverseScreen({super.key, this.initialWorld});
+
+  /// Opens straight at this world's categories (e.g. from a Home tile).
+  final FamilyWorld? initialWorld;
 
   @override
   State<FamilyUniverseScreen> createState() => _FamilyUniverseScreenState();
 }
 
 class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
-  FamilyWorld? _world;
+  late FamilyWorld? _world = widget.initialWorld;
   String? _categoryId;
   int _page = 0;
 
@@ -199,7 +202,8 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
             iconColor: _recordBlue,
             title: r.title.isEmpty ? label : r.title,
             subtitle: [
-              label,
+              // The category is already in the centre: show the kind.
+              if (r.subtype.isNotEmpty) r.subtype else label,
               if (r.ownerName.isNotEmpty)
                 r.ownerName
               else if (_whose[r.id] case final who?)
@@ -240,7 +244,9 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
     }
 
     return PopScope(
-      canPop: world == null,
+      // Back steps up a level, except where the screen was opened.
+      canPop: world == null ||
+          (world == widget.initialWorld && categoryId == null),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _back();
       },

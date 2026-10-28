@@ -9,9 +9,10 @@ import 'ocr_text.dart';
 /// On-device text recognition. The image never leaves the device: no Tijori
 /// server or cloud OCR service sees it.
 ///
-/// Android and iOS use Google ML Kit; Windows uses the OCR engine built into
-/// Windows (see windows/runner/text_recognition.cpp). Elsewhere (web, macOS,
-/// Linux) callers fall back to manual entry.
+/// Android and iOS use Google ML Kit (Latin + Devanagari); Windows uses the
+/// OCR engine built into Windows, plus its Hindi/Marathi engines when those
+/// packs are installed (see windows/runner/text_recognition.cpp). Elsewhere
+/// (web, macOS, Linux) callers fall back to manual entry.
 class TextRecognitionService {
   static const _windowsChannel = MethodChannel('tijori/text_recognition');
 
@@ -27,7 +28,7 @@ class TextRecognitionService {
     final lines = Platform.isWindows
         ? await _recognizeOnWindows(imagePath)
         : await _recognizeWithMlKit(imagePath);
-    return joinOcrRows(lines);
+    return normalizeDigits(joinOcrRows(dedupeLines(lines)));
   }
 
   Future<List<OcrLine>> _recognizeOnWindows(String imagePath) async {
@@ -47,8 +48,23 @@ class TextRecognitionService {
     ];
   }
 
+  /// Latin (English) and Devanagari (Hindi, Marathi) readers, merged: the
+  /// Devanagari model adds only the lines that contain Devanagari, since the
+  /// Latin model reads English better (ADR-002).
   Future<List<OcrLine>> _recognizeWithMlKit(String imagePath) async {
-    final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+    final latin = await _mlKit(imagePath, TextRecognitionScript.latin);
+    List<OcrLine> devanagari;
+    try {
+      devanagari = await _mlKit(imagePath, TextRecognitionScript.devanagiri);
+    } catch (_) {
+      devanagari = const []; // model missing on this build: English only
+    }
+    return mergeScripts(latin, devanagari);
+  }
+
+  Future<List<OcrLine>> _mlKit(
+      String imagePath, TextRecognitionScript script) async {
+    final recognizer = TextRecognizer(script: script);
     try {
       final result =
           await recognizer.processImage(InputImage.fromFilePath(imagePath));

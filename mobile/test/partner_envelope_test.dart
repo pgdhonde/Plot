@@ -5,8 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tijori/core/crypto_service.dart';
 
 /// A field sealed by the reference partner client
-/// (backend/tools/partner_send.py) must decrypt with the app's own code.
+/// (backend/tools/partner_send.py) must open with the app's own code.
 /// If this fails, vendors following the published envelope can't deliver.
+/// Vendors have no registered key, so the app opens deliveries as
+/// unverified and re-seals them as the user's own on accept (ADR-005 F2).
 void main() {
   test('vendor-sealed field decrypts on device', () async {
     final recipient = SimpleKeyPairData(
@@ -26,12 +28,26 @@ void main() {
       'key_version': 1,
     });
 
-    final value = await CryptoService().decryptField(
-      field: field,
+    final value = utf8.decode(await CryptoService().openUnverifiedDelivery(
+      sealed: SealedBytes(
+        ciphertext: field.ciphertext,
+        nonce: field.nonce,
+        wrappedDek: field.wrappedDek,
+      ),
       recipientKeyPair: recipient,
-      senderPublicKey: await recipient.extractPublicKey(),
-    );
+    ));
 
     expect(value, 'Sale deed - Flat 1203');
+
+    // It is not this account's own value: the normal path refuses it.
+    await expectLater(
+      CryptoService().decryptField(
+        recordId: 'r1',
+        field: field,
+        recipientKeyPair: recipient,
+        senders: [await recipient.extractPublicKey()],
+      ),
+      throwsA(isA<EnvelopeException>()),
+    );
   });
 }

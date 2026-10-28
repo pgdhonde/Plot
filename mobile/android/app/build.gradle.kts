@@ -56,4 +56,7 @@ if (file("google-services.json").exists()) {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // On-device OCR for Hindi and Marathi (Devanagari), alongside the Latin
+    // model the plugin bundles. Same version as the plugin's (ADR-002).
+    implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")
 }

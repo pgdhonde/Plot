@@ -7,6 +7,10 @@ class Family {
   final String region;
   final String role;
 
+  /// On this family's people list but not a member: sees only the records
+  /// the family shared with them, and can't add anything (ADR-003).
+  bool get isGuest => role == 'guest';
+
   factory Family.fromJson(Map<String, dynamic> j) => Family(
         id: j['id'] as String,
         name: j['name_meta'] as String,
@@ -25,6 +29,7 @@ class Category {
     required this.fields,
     required this.actions,
     required this.related,
+    this.moreFields = const [],
   });
 
   final String id;
@@ -32,9 +37,18 @@ class Category {
   final String icon;
   final String pillar;
   final List<String> types;
+
+  /// Core details; these decide the record's readiness score.
   final List<String> fields;
+
+  /// Further details the form also offers; they don't count towards
+  /// readiness.
+  final List<String> moreFields;
   final List<String> actions;
   final List<String> related;
+
+  /// Everything the form shows, core details first.
+  List<String> get allFields => [...fields, ...moreFields];
 
   factory Category.fromJson(Map<String, dynamic> j) => Category(
         id: j['id'] as String,
@@ -43,6 +57,7 @@ class Category {
         pillar: j['pillar'] as String,
         types: List<String>.from(j['types'] as List),
         fields: List<String>.from(j['fields'] as List),
+        moreFields: List<String>.from((j['more_fields'] ?? const []) as List),
         actions: List<String>.from(j['actions'] as List),
         related: List<String>.from(j['related'] as List),
       );
@@ -58,6 +73,7 @@ class Record {
     required this.ownerUserId,
     required this.fields,
     this.ownerName = '',
+    this.ownerPublicKey = '',
   });
 
   final String id;
@@ -71,6 +87,10 @@ class Record {
   /// Who shared it, on records owned by someone else (empty for my own).
   final String ownerName;
 
+  /// The owner's account key, as the server lists it (ADR-005 F2): values in
+  /// a record shared with me must have been written by this key.
+  final String ownerPublicKey;
+
   factory Record.fromJson(Map<String, dynamic> j) => Record(
         id: j['id'] as String,
         familyId: j['family_id'] as String,
@@ -79,6 +99,7 @@ class Record {
         title: (j['title_meta'] ?? '') as String,
         ownerUserId: j['owner_user_id'] as String,
         ownerName: (j['owner_name'] ?? '') as String,
+        ownerPublicKey: (j['owner_public_key'] ?? '') as String,
         fields: (j['fields'] as List)
             .map((f) => EncryptedField.fromJson(f as Map<String, dynamic>))
             .toList(),

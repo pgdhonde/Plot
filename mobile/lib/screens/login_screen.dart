@@ -7,11 +7,15 @@ import '../state/app_state.dart';
 import '../theme.dart';
 import 'verify_signup_screen.dart';
 
-/// Email + SMS code verification at signup is built but paused for now.
-/// Turn it on with `flutter run --dart-define=TIJORI_VERIFY_SIGNUP=true`
-/// once the 2Factor and Gmail keys are in backend/.env. While off, signup
-/// uses the development-only /auth/register shortcut.
-const bool kVerifySignup = bool.fromEnvironment('TIJORI_VERIFY_SIGNUP');
+/// Signup verifies the email and the mobile number with one-time codes
+/// (email via SMTP, SMS via 2Factor). Without provider keys in
+/// backend/.env, a development backend prints the codes in its console.
+///
+/// For local testing only, `--dart-define=TIJORI_VERIFY_SIGNUP=false` skips
+/// verification via the /auth/register shortcut, which production servers
+/// refuse.
+const bool kVerifySignup =
+    bool.fromEnvironment('TIJORI_VERIFY_SIGNUP', defaultValue: true);
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -127,6 +131,32 @@ class _LoginScreenState extends State<LoginScreen> {
                       style: TextStyle(color: TijoriTheme.muted, height: 1.5),
                     ),
                     const SizedBox(height: 32),
+                    if (state.deviceWasRemoved) ...[
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFF4E5),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'This device was removed from your Tijori '
+                                'account. Its keys have been deleted from it.',
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Dismiss',
+                              icon: const Icon(Icons.close, size: 18),
+                              onPressed: state.dismissDeviceRemoved,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     if (_register) ...[
                       TextFormField(
                         controller: _name,

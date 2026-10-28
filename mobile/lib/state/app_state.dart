@@ -14,6 +14,10 @@ import 'package:flutter/foundation.dart'
 
 import '../core/api_client.dart';
 
+import '../core/app_lock.dart';
+
+import '../core/confirm_pictures.dart';
+
 import '../core/crypto_service.dart';
 
 import '../core/secure_store.dart';
@@ -36,11 +40,15 @@ import '../models/attachment_models.dart';
 
 import '../models/contact_models.dart';
 
+import '../models/device_models.dart';
+
 import '../models/flow_models.dart';
 
 import '../models/inbox_models.dart';
 
 import '../models/share_models.dart';
+
+import '../models/recovery_models.dart';
 
 import '../models/signup_models.dart';
 
@@ -74,7 +82,9 @@ class AppState extends ChangeNotifier {
 
     required this.store,
 
-  });
+  }) {
+    api.onDeviceRemoved = () => unawaited(_onDeviceRemoved());
+  }
 
 
 
@@ -101,6 +111,10 @@ class AppState extends ChangeNotifier {
   bool authenticated = false;
 
   String? userId;
+
+  /// The signed-in person's name, for greetings.
+  String displayName = '';
+  String email = '';
 
 
 
@@ -212,6 +226,9 @@ SecretKey? _userRootKey;// ignore: unused_field
       'mobile': mobile,
       'password': password,
     }) as Map<String, dynamic>;
+    // Memory only: lets the first Emergency Kit be saved without asking for
+    // the password again. Cleared once the kit is saved or skipped.
+    _signupPassword = password;
     return SignupSession(
       id: res['signup_id'] as String,
       email: res['email'] as String,
@@ -257,6 +274,8 @@ SecretKey? _userRootKey;// ignore: unused_field
       await _bindDeviceStorageToUser();
       await _setupCryptoIdentity();
       await _afterAuth();
+      // The home screen opens the Emergency Kit once (ADR-006).
+      pendingEmergencyKit = authenticated;
       unawaited(push.register(api));
     });
   }
@@ -345,6 +364,8 @@ SecretKey? _userRootKey;// ignore: unused_field
           'email': email,
 
           'password': password,
+          // Ties the sign-in to this device if it has keys (ADR-007).
+          if (await _deviceIdFor(email) case final id?) 'device_id': id,
 
           if (totp != null)
 
@@ -730,6 +751,9 @@ SecretKey? _userRootKey;// ignore: unused_field
 
 
         'crypto_version': 2,
+        // Made here so this device can sign itself into the device
+        // list (ADR-007).
+        'device_id': _newId(),
 
       },
 
@@ -748,6 +772,7 @@ SecretKey? _userRootKey;// ignore: unused_field
         responseMap['device_id']
 
             as String;
+    await _takeDeviceTokens(responseMap);
 
 
 
@@ -763,10 +788,10 @@ SecretKey? _userRootKey;// ignore: unused_field
 
 
 
-    await store.saveUserRootKey(
-
-      base64Encode(urkBytes),
-
+    // ADR-005 F3: only the copy locked with this device's key is stored.
+    await store.saveDeviceWrappedUrk(
+      deviceWrappedUrk.ciphertext,
+      deviceWrappedUrk.nonce,
     );
 
 
@@ -906,7 +931,10 @@ SecretKey? _userRootKey;// ignore: unused_field
   Future<String?> _bindDeviceStorageToUser() async {
     final me = await api.get('/auth/me') as Map<String, dynamic>;
     userId = me['id'] as String;
+    displayName = (me['display_name'] ?? '') as String;
+    email = (me['email'] ?? '') as String;
     store.scopeToUser(userId);
+    await store.saveUserIdForEmail(email, userId!);
 
     String? serverKey;
     try {
@@ -924,239 +952,115 @@ SecretKey? _userRootKey;// ignore: unused_field
   }
 
   Future<bool> _restoreLocalCryptoIdentity({String? expectedPublicKey}) async {
-
-    final urkB64 =
-
-        await store
-
-            .readUserRootKey();
-
-
-
-    final encryptedPrivate =
-
-        await store
-
-            .readAccountEncryptedPrivateKey();
-
-
-
-    final privateNonce =
-
-        await store
-
-            .readAccountPrivateKeyNonce();
-
-
-
-    final accountPublicB64 =
-
-        await store
-
-            .readAccountPublicKey();
-
-
-
-    if (urkB64 == null ||
-
-        encryptedPrivate == null ||
-
-        privateNonce == null ||
-
-        accountPublicB64 == null) {
-
-      return false;
-
-    }
-
-
-
     try {
-
-      final urk =
-
-          SecretKey(
-
-        base64Decode(urkB64),
-
-      );
-
-
-
-      final accountPrivateBytes =
-
-          await crypto.decryptSecret(
-
-        wrappingKey: urk,
-
-        ciphertext:
-
-            encryptedPrivate,
-
-        nonce:
-
-            privateNonce,
-
-      );
-
-
-
-      final keyPair =
-
-          await X25519()
-
-              .newKeyPairFromSeed(
-
-        accountPrivateBytes,
-
-      );
-
-
-
-      final calculatedPublic =
-
-          await keyPair
-
-              .extractPublicKey();
-
-
-
-      final expectedPublic =
-
-          base64Decode(
-
-        accountPublicB64,
-
-      );
-
-
-
-      if (!listEquals(
-        calculatedPublic.bytes,
-        expectedPublic,
-      )) {
-        throw StateError(
-          'Account encryption key validation failed',
-        );
+      final encryptedPrivate = await store.readAccountEncryptedPrivateKey();
+      final privateNonce = await store.readAccountPrivateKeyNonce();
+      final accountPublicB64 = await store.readAccountPublicKey();
+      if (encryptedPrivate == null ||
+          privateNonce == null ||
+          accountPublicB64 == null) {
+        return false;
       }
 
+      // This device's key; it opens the locked copy of the root key.
+      SimpleKeyPair? deviceKeyPair;
+      SimplePublicKey? devicePublic;
+      final devicePrivateB64 = await store.readDevicePrivateKey();
+      final devicePublicB64 = await store.readDevicePublicKey();
+      if (devicePrivateB64 != null && devicePublicB64 != null) {
+        final pair =
+            await X25519().newKeyPairFromSeed(base64Decode(devicePrivateB64));
+        final pub = await pair.extractPublicKey();
+        if (listEquals(pub.bytes, base64Decode(devicePublicB64))) {
+          deviceKeyPair = pair;
+          devicePublic = pub;
+        }
+      }
+
+      // ADR-005 F3: the root key is stored only locked with the device key.
+      // Older versions stored it raw: use that once, then migrate below.
+      Uint8List? urkBytes;
+      var legacy = false;
+      final wrapped = await store.readDeviceWrappedUrk();
+      if (wrapped != null && deviceKeyPair != null) {
+        urkBytes = await crypto.unwrapSecretForRecipient(
+          wrapped: wrapped.ciphertext,
+          nonce: wrapped.nonce,
+          recipientKeyPair: deviceKeyPair,
+        );
+      } else {
+        final raw = await store.readUserRootKey();
+        if (raw == null) return false;
+        urkBytes = base64Decode(raw);
+        legacy = true;
+      }
+      final urk = SecretKey(urkBytes);
+
+      final accountPrivateBytes = await crypto.decryptSecret(
+        wrappingKey: urk,
+        ciphertext: encryptedPrivate,
+        nonce: privateNonce,
+      );
+      final keyPair = await X25519().newKeyPairFromSeed(accountPrivateBytes);
+      final calculatedPublic = await keyPair.extractPublicKey();
+      if (!listEquals(calculatedPublic.bytes, base64Decode(accountPublicB64))) {
+        throw StateError('Account encryption key validation failed');
+      }
       // The keys must be this account's keys, not another user's.
       if (expectedPublicKey != null &&
           !listEquals(calculatedPublic.bytes, base64Decode(expectedPublicKey))) {
         throw StateError('Stored keys belong to a different account');
       }
 
+      _userRootKey = urk;
+      _accountKeyPair = keyPair;
+      _accountPublicKey = calculatedPublic;
+      _deviceKeyPair = deviceKeyPair;
+      _devicePublicKey = devicePublic;
 
-
-      _userRootKey =
-
-          urk;
-
-
-
-      _accountKeyPair =
-
-          keyPair;
-
-
-
-      _accountPublicKey =
-
-          calculatedPublic;
-
-
-
-      // Restore device key if available.
-
-      final devicePrivateB64 =
-
-          await store
-
-              .readDevicePrivateKey();
-
-
-
-      final devicePublicB64 =
-
-          await store
-
-              .readDevicePublicKey();
-
-
-
-      if (devicePrivateB64 != null &&
-
-          devicePublicB64 != null) {
-
-        final deviceKeyPair =
-
-            await X25519()
-
-                .newKeyPairFromSeed(
-
-          base64Decode(
-
-            devicePrivateB64,
-
-          ),
-
-        );
-
-
-
-        final calculatedDevicePublic =
-
-            await deviceKeyPair
-
-                .extractPublicKey();
-
-
-
-        if (listEquals(
-
-          calculatedDevicePublic.bytes,
-
-          base64Decode(
-
-            devicePublicB64,
-
-          ),
-
-        )) {
-
-          _deviceKeyPair =
-
-              deviceKeyPair;
-
-
-
-          _devicePublicKey =
-
-              calculatedDevicePublic;
-
-        }
-
+      if (legacy && deviceKeyPair != null && devicePublic != null) {
+        await _migrateRootKey(urkBytes, deviceKeyPair, devicePublic);
       }
-
-
-
       return true;
-
     } catch (_) {
-
       _userRootKey = null;
-
       _accountKeyPair = null;
-
       _accountPublicKey = null;
-
-
-
       return false;
-
     }
-
   }
+
+  /// ADR-005 F3 migration: lock the raw root key with this device's key,
+  /// check the locked copy opens to the same key, and only then delete the
+  /// raw key. On any failure the raw key stays and this runs again next
+  /// sign-in, so nobody is locked out.
+  Future<void> _migrateRootKey(
+    List<int> urkBytes,
+    SimpleKeyPair deviceKeyPair,
+    SimplePublicKey devicePublic,
+  ) async {
+    try {
+      final copy = await crypto.wrapSecretForRecipient(
+        secretBytes: urkBytes,
+        recipientPublicKey: devicePublic,
+      );
+      final opened = await crypto.unwrapSecretForRecipient(
+        wrapped: copy.ciphertext,
+        nonce: copy.nonce,
+        recipientKeyPair: deviceKeyPair,
+      );
+      if (!listEquals(opened, urkBytes)) return;
+      await store.saveDeviceWrappedUrk(copy.ciphertext, copy.nonce);
+      final saved = await store.readDeviceWrappedUrk();
+      if (saved?.ciphertext != copy.ciphertext) return;
+      await store.deleteUserRootKey();
+    } catch (_) {
+      // Keep the raw key; try again next time.
+    }
+  }
+
+  @visibleForTesting
+  set debugRootKey(List<int> bytes) => _userRootKey = SecretKey(bytes);
 
 
 
@@ -1205,6 +1109,9 @@ SecretKey? _userRootKey;// ignore: unused_field
     await loadCategories();
 
     await loadFamilies();
+    await loadBackupCodeStatus(notify: false);
+    passwordChecks = PasswordChecks.decode(await store.readPasswordChecks());
+    await _syncDeviceList();
 
   }
 
@@ -1242,6 +1149,8 @@ SecretKey? _userRootKey;// ignore: unused_field
     authenticated = false;
 
     userId = null;
+    displayName = '';
+    email = '';
 
 
 
@@ -1252,6 +1161,14 @@ SecretKey? _userRootKey;// ignore: unused_field
     records = [];
     sharedInFamily = [];
     plan = FamilyPlan();
+    // Decrypted task, instruction and contact text must not outlive the
+    // session.
+    activities = [];
+    assignedToMe = [];
+    instructions = {};
+    checkins = {};
+    contacts = [];
+    contactDetails = {};
 
     activeFamily = null;
 
@@ -1273,6 +1190,19 @@ SecretKey? _userRootKey;// ignore: unused_field
 
     recoveryKeyForBackup = null;
     cryptoRecoveryRequired = false;
+    backupCodes = null;
+    pendingEmergencyKit = false;
+    _signupPassword = null;
+    _pendingEnrolment = null;
+    locked = false;
+    revealAllowed = false;
+    passwordChecks = const PasswordChecks();
+    _unlockFailures = 0;
+    _wentAway = null;
+    changedKeys = {};
+    _signingKeyPair = null;
+    _signingPublicKey = null;
+    deviceListUnverified = false;
     store.scopeToUser(null);
     notifyListeners();
 
@@ -1301,6 +1231,8 @@ SecretKey? _userRootKey;// ignore: unused_field
     authenticated = false;
 
     userId = null;
+    displayName = '';
+    email = '';
 
 
 
@@ -1323,6 +1255,14 @@ SecretKey? _userRootKey;// ignore: unused_field
     records = [];
     sharedInFamily = [];
     plan = FamilyPlan();
+    // Decrypted task, instruction and contact text must not outlive the
+    // session.
+    activities = [];
+    assignedToMe = [];
+    instructions = {};
+    checkins = {};
+    contacts = [];
+    contactDetails = {};
 
     activeFamily = null;
 
@@ -1426,13 +1366,12 @@ SecretKey? _userRootKey;// ignore: unused_field
 
 
 
-    activeFamily ??=
-
-        families.isNotEmpty
-
-            ? families.first
-
-            : null;
+    // Keep the family on screen if it's still listed; otherwise start in
+    // the user's own family, and only then in one that shares with them.
+    activeFamily =
+        families.where((f) => f.id == activeFamily?.id).firstOrNull ??
+            families.where((f) => !f.isGuest).firstOrNull ??
+            families.firstOrNull;
 
 
 
@@ -1561,6 +1500,20 @@ SecretKey? _userRootKey;// ignore: unused_field
     // members shared with me are listed separately.
     records = [for (final r in all) if (r.ownerUserId == userId) r];
     sharedInFamily = [for (final r in all) if (r.ownerUserId != userId) r];
+    if (activeFamily!.isGuest) {
+      // Someone else's family: only what they shared with me. Their people,
+      // tasks, plans and links are not mine to see.
+      plan = FamilyPlan();
+      familyLinks = [];
+      activities = [];
+      flowRuns = [];
+      contacts = [];
+      contactDetails = {};
+      instructions = {};
+      checkins = {};
+      notifyListeners();
+      return;
+    }
     try {
       plan = FamilyPlan.decode(await store.readFamilyPlan(activeFamily!.id));
     } catch (_) {
@@ -1650,6 +1603,12 @@ SecretKey? _userRootKey;// ignore: unused_field
       );
 
     }
+    if (activeFamily!.isGuest) {
+      throw StateError(
+        "You can only view what the ${activeFamily!.name} family shared with "
+        'you. Switch to your own family to add records.',
+      );
+    }
 
 
 
@@ -1669,87 +1628,29 @@ SecretKey? _userRootKey;// ignore: unused_field
 
 
 
-    final encryptedFields =
-
-        <Map<String, dynamic>>[];
-
-
-
-    for (final entry
-
-        in fieldValues.entries) {
-
-      if (entry.value.trim().isEmpty) {
-
-        continue;
-
-      }
-
-
-
-      final encrypted =
-
-          await crypto.encryptField(
-
+    // Made here so each value can be bound to its record (ADR-005 F2).
+    final recordId = _newId();
+    final encryptedFields = <Map<String, dynamic>>[];
+    for (final entry in fieldValues.entries) {
+      if (entry.value.trim().isEmpty) continue;
+      final encrypted = await crypto.encryptField(
+        recordId: recordId,
         fieldKey: entry.key,
-
         plaintext: entry.value,
-
-        recipientPublicKey:
-
-            _accountPublicKey!,
-
-        senderKeyPair:
-
-            _accountKeyPair!,
-
+        recipientPublicKey: _accountPublicKey!,
+        senderKeyPair: _accountKeyPair!,
       );
-
-
-
-      encryptedFields.add(
-
-        encrypted.toJson(),
-
-      );
-
+      encryptedFields.add(encrypted.toJson());
     }
 
-
-
-    final res =
-
-        await api.post(
-
-      '/records',
-
-      {
-
-        'family_id':
-
-            activeFamily!.id,
-
-        'category':
-
-            categoryId,
-
-        'subtype_meta':
-
-            subtype,
-
-        'title_meta':
-
-            title,
-
-        'fields':
-
-            encryptedFields,
-
-      },
-
-    );
-
-
+    final res = await api.post('/records', {
+      'id': recordId,
+      'family_id': activeFamily!.id,
+      'category': categoryId,
+      'subtype_meta': subtype,
+      'title_meta': title,
+      'fields': encryptedFields,
+    });
 
     final record =
 
@@ -1781,93 +1682,58 @@ SecretKey? _userRootKey;// ignore: unused_field
 
 
 
-  /// Decrypt readable record fields locally.
-  Future<Map<String, String>> decryptRecord(Record record) =>
-      decryptFields(record.fields);
+  /// What a value that can't be opened shows.
+  static const unreadableValue = '•••• (unable to decrypt)';
 
-  /// Decrypt fields sealed to this account (record fields or inbox items).
-
-  Future<Map<String, String>>
-
-      decryptFields(
-
-    List<EncryptedField> fields,
-
-  ) async {
-
-    if (_accountKeyPair == null ||
-
-        _accountPublicKey == null) {
-
-      throw StateError(
-
-        'Encryption identity unavailable. '
-
-        'Recovery is required.',
-
-      );
-
-    }
-
-
-
-    final output =
-
-        <String, String>{};
-
-
-
-    for (final field
-
-        in fields) {
-
-      if (field.wrappedDek.isEmpty) {
-
-        continue;
-
-      }
-
-
-
+  /// Decrypt readable record fields locally. Each value must have been
+  /// written by the record's owner and sit where it was put (ADR-005 F2).
+  Future<Map<String, String>> decryptRecord(Record record) async {
+    final (keyPair, _) = _identity();
+    final senders = await _ownerSenders(
+        record.ownerUserId, record.ownerPublicKey,
+        name: record.ownerName);
+    final output = <String, String>{};
+    for (final field in record.fields) {
+      if (field.wrappedDek.isEmpty) continue;
       try {
-
-        final value =
-
-            await crypto.decryptField(
-
+        output[field.fieldKey] = await crypto.decryptField(
+          recordId: record.id,
           field: field,
-
-          recipientKeyPair:
-
-              _accountKeyPair!,
-
-          senderPublicKey:
-
-              _accountPublicKey!,
-
+          recipientKeyPair: keyPair,
+          senders: senders,
         );
-
-
-
-        output[field.fieldKey] =
-
-            value;
-
       } catch (_) {
-
-        output[field.fieldKey] =
-
-            '•••• (unable to decrypt)';
-
+        output[field.fieldKey] = unreadableValue;
       }
-
     }
-
-
-
     return output;
-
   }
+
+  /// A vendor delivery's fields, for review in the inbox. Vendors have no
+  /// registered key, so these are shown as unverified.
+  Future<Map<String, String>> openDeliveryFields(
+      List<EncryptedField> fields) async {
+    final (keyPair, _) = _identity();
+    final output = <String, String>{};
+    for (final field in fields) {
+      if (field.wrappedDek.isEmpty) continue;
+      try {
+        output[field.fieldKey] = utf8.decode(await crypto.openUnverifiedDelivery(
+          sealed: SealedBytes(
+            ciphertext: field.ciphertext,
+            nonce: field.nonce,
+            wrappedDek: field.wrappedDek,
+          ),
+          recipientKeyPair: keyPair,
+        ));
+      } catch (_) {
+        output[field.fieldKey] = unreadableValue;
+      }
+    }
+    return output;
+  }
+
+
 
 
 
@@ -1992,17 +1858,21 @@ SecretKey? _userRootKey;// ignore: unused_field
       throw StateError('Files must be 10 MB or smaller');
     }
     final (keyPair, publicKey) = _identity();
+    final id = _newId();
     final name = await crypto.encryptBytes(
       data: utf8.encode(fileName),
+      context: SealContext.attachment(recordId, id, 'name'),
       recipientPublicKey: publicKey,
       senderKeyPair: keyPair,
     );
     final content = await crypto.encryptBytes(
       data: bytes,
+      context: SealContext.attachment(recordId, id, 'content'),
       recipientPublicKey: publicKey,
       senderKeyPair: keyPair,
     );
     final res = await api.post('/records/$recordId/attachments', {
+      'id': id,
       'kind': kind,
       'mime_type': mimeType,
       'size_bytes': bytes.length,
@@ -2020,7 +1890,11 @@ SecretKey? _userRootKey;// ignore: unused_field
     try {
       name = utf8.decode(await crypto.decryptBytes(
         sealed: SealedBytes.fromJson(json['name'] as Map<String, dynamic>),
+        context: SealContext.attachment(
+            json['record_id'] as String, json['id'] as String, 'name'),
         recipientKeyPair: keyPair,
+        // Files are sealed to the uploader only.
+        senders: [await keyPair.extractPublicKey()],
       ));
     } catch (_) {
       name = 'Encrypted file';
@@ -2046,13 +1920,15 @@ SecretKey? _userRootKey;// ignore: unused_field
   }
 
   /// Downloads and decrypts an attachment's content on this device.
-  Future<Uint8List> downloadAttachment(String attachmentId) async {
-    final (keyPair, _) = _identity();
-    final res = await api.get('/attachments/$attachmentId/content')
+  Future<Uint8List> downloadAttachment(AttachmentItem item) async {
+    final (keyPair, publicKey) = _identity();
+    final res = await api.get('/attachments/${item.id}/content')
         as Map<String, dynamic>;
     return crypto.decryptBytes(
       sealed: SealedBytes.fromJson(res['content'] as Map<String, dynamic>),
+      context: SealContext.attachment(item.recordId, item.id, 'content'),
       recipientKeyPair: keyPair,
+      senders: [publicKey],
     );
   }
 
@@ -2070,6 +1946,7 @@ SecretKey? _userRootKey;// ignore: unused_field
       for (final e in values.entries)
         if (e.value.trim().isNotEmpty)
           (await crypto.encryptField(
+            recordId: recordId,
             fieldKey: e.key,
             plaintext: e.value.trim(),
             recipientPublicKey: publicKey,
@@ -2118,6 +1995,7 @@ SecretKey? _userRootKey;// ignore: unused_field
       final fields = [
         for (final e in values.entries)
           (await crypto.encryptField(
+            recordId: record.id,
             fieldKey: e.key,
             plaintext: e.value,
             recipientPublicKey: publicKey,
@@ -2206,11 +2084,17 @@ SecretKey? _userRootKey;// ignore: unused_field
     var alarm = false;
     var readable = false;
     final content = json['content'];
+    final recordId = json['record_id'] as String;
+    final activityId = json['id'] as String;
+    // Written by me, the record's owner, or the person it's assigned to.
+    final senders = await _activitySenders(json);
     if (content is Map<String, dynamic> && _accountKeyPair != null) {
       try {
         final clear = await crypto.decryptBytes(
           sealed: SealedBytes.fromJson(content),
+          context: SealContext.activity(recordId, activityId, 'content'),
           recipientKeyPair: _accountKeyPair!,
+          senders: senders,
         );
         final payload = jsonDecode(utf8.decode(clear)) as Map<String, dynamic>;
         title = (payload['title'] ?? '') as String;
@@ -2224,6 +2108,13 @@ SecretKey? _userRootKey;// ignore: unused_field
       }
     }
     final due = json['due'] as String?;
+    final evidenceSealed = json['evidence'];
+    final evidence = (await _openSealed(evidenceSealed,
+            context: SealContext.activity(recordId, activityId, 'evidence'),
+            senders: senders))['note'] as String? ??
+        '';
+    List<String> strings(Object? v) =>
+        v is List ? [for (final x in v) x.toString()] : const [];
     return ActivityItem(
       id: json['id'] as String,
       recordId: json['record_id'] as String,
@@ -2237,10 +2128,36 @@ SecretKey? _userRootKey;// ignore: unused_field
       remindAt: remindAt,
       remindOn: remindOn,
       alarm: alarm,
+      stage: (json['stage'] ?? '') as String,
+      instructionId: json['instruction_id'] as String?,
+      stepOrder: (json['step_order'] ?? 0) as int,
+      assigneeUserId: json['assignee_user_id'] as String?,
+      assigneeName: (json['assignee_name'] ?? '') as String,
+      assigneeEmail: (json['assignee_email'] ?? '') as String,
+      helperContactId: json['helper_contact_id'] as String?,
+      requires: strings(json['requires']),
+      reviewed: strings(json['reviewed']),
+      evidence: evidence,
+      approvedBy: json['approved_by'] as String?,
+      ownerUserId: (json['owner_user_id'] ?? '') as String,
+      ownerPublicKey: (json['owner_public_key'] ?? '') as String,
+      assigneePublicKey: (json['assignee_public_key'] ?? '') as String,
+      mine: (json['mine'] ?? true) as bool,
+      recordTitle: (json['record_title'] ?? '') as String,
+      recordCategory: (json['record_category'] ?? '') as String,
+      ownerName: (json['owner_name'] ?? '') as String,
+      contentWrappedDek: content is Map<String, dynamic>
+          ? (content['wrapped_dek'] ?? '') as String
+          : '',
+      evidenceWrappedDek: evidenceSealed is Map<String, dynamic>
+          ? (evidenceSealed['wrapped_dek'] ?? '') as String
+          : '',
     );
   }
 
   Future<Map<String, dynamic>> _sealActivity(
+    String recordId,
+    String activityId,
     String title,
     String notes, [
     String? remindAt,
@@ -2258,6 +2175,7 @@ SecretKey? _userRootKey;// ignore: unused_field
               '${formatHourMinute(remindOn.hour, remindOn.minute)}',
         if (alarm && remindOn != null) 'alarm': true,
       })),
+      context: SealContext.activity(recordId, activityId, 'content'),
       recipientPublicKey: publicKey,
       senderKeyPair: keyPair,
     );
@@ -2281,6 +2199,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     } on ApiException {
       activities = [];
     }
+    await loadWorkflow(notify: false);
     await syncReminders();
     if (notify) notifyListeners();
   }
@@ -2308,13 +2227,14 @@ SecretKey? _userRootKey;// ignore: unused_field
     DateTime? remindOn,
     bool alarm = false,
   }) async {
+    final id = _newId();
     final res = await api.post('/records/$recordId/activities', {
+      'id': id,
       'kind': kind,
       'priority': priority,
       if (due != null) 'due': _isoDate(due),
-      'content':
-          await _sealActivity(
-              title.trim(), notes.trim(), remindAt, remindOn, alarm),
+      'content': await _sealActivity(recordId, id, title.trim(), notes.trim(),
+          remindAt, remindOn, alarm),
     });
     final item = await _activityFromJson(res as Map<String, dynamic>);
     activities = [...activities, item];
@@ -2350,6 +2270,8 @@ SecretKey? _userRootKey;// ignore: unused_field
       if (status != null) 'status': status,
       if (title != null || notes != null || timeChanged)
         'content': await _sealActivity(
+          item.recordId,
+          item.id,
           (title ?? item.title).trim(),
           (notes ?? item.notes).trim(),
           clearRemindAt ? null : (remindAt ?? item.remindAt),
@@ -2366,11 +2288,1243 @@ SecretKey? _userRootKey;// ignore: unused_field
     return updated;
   }
 
+  /// Permanently deletes one of my records and everything tied to it on the
+  /// server (details, files, tasks, plans, links, shares). Owner only.
+  Future<void> deleteRecord(Record record) async {
+    await api.delete('/records/${record.id}');
+    final id = record.id;
+    records = [for (final r in records) if (r.id != id) r];
+    activities = [for (final a in activities) if (a.recordId != id) a];
+    flowRuns = [for (final f in flowRuns) if (f.recordId != id) f];
+    familyLinks = [
+      for (final l in familyLinks)
+        if (l.fromRecord != id && l.toRecord != id) l,
+    ];
+    instructions.remove(id);
+    notifyListeners();
+    await syncReminders();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Recovery: backup codes and the Emergency Kit (ADR-006)
+  // ---------------------------------------------------------------------------
+
+  /// How many backup codes are left; null until loaded or on an older server.
+  BackupCodeStatus? backupCodes;
+
+  /// True right after signup: the home screen opens the Emergency Kit once.
+  bool pendingEmergencyKit = false;
+
+  /// The password typed at signup, in memory only (see [startSignup]).
+  String? _signupPassword;
+  String? get signupPassword => _signupPassword;
+
+  /// No usable kit on an account whose keys are on this device.
+  bool get needsEmergencyKit =>
+      authenticated &&
+      !cryptoRecoveryRequired &&
+      (backupCodes?.none ?? false);
+
+  /// The signup kit was saved or skipped: forget the password.
+  void finishSignupKit() {
+    pendingEmergencyKit = false;
+    _signupPassword = null;
+    notifyListeners();
+  }
+
+  Future<void> loadBackupCodeStatus({bool notify = true}) async {
+    try {
+      backupCodes = BackupCodeStatus.fromJson(
+          await api.get('/crypto/recovery-codes/status')
+              as Map<String, dynamic>);
+    } catch (_) {
+      backupCodes = null; // older server, or offline: no banner
+    }
+    if (notify) notifyListeners();
+  }
+
+  /// Makes 10 new backup codes and replaces any old ones (they stop
+  /// working). The root key is locked with each code on this device; only
+  /// one-way lookup IDs and the locked copies are sent. The codes are
+  /// returned to show once and are not kept.
+  Future<List<String>> createBackupCodes(String password) async {
+    final uid = userId;
+    final urk = _userRootKey;
+    if (uid == null || urk == null) {
+      throw StateError("This device doesn't hold your encryption keys.");
+    }
+    final rootKey = await urk.extractBytes();
+    final codes = [for (var i = 0; i < 10; i++) crypto.generateBackupCode()];
+    final payload = <Map<String, String>>[];
+    for (final code in codes) {
+      final copy = await crypto.lockRootKeyWithBackupCode(
+          code: code, userId: uid, rootKey: rootKey);
+      payload.add({
+        'lookup_id': await crypto.backupCodeLookupId(code, uid),
+        'wrapped_urk': copy.ciphertext,
+        'nonce': copy.nonce,
+      });
+    }
+    final res = await api.put('/crypto/recovery-codes', {
+      'password': password,
+      'codes': payload,
+    });
+    backupCodes = BackupCodeStatus.fromJson(res as Map<String, dynamic>);
+    notifyListeners();
+    return codes;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Recovery on a new device with a backup code (ADR-006)
+  // ---------------------------------------------------------------------------
+
+  /// Step 1: the server sends codes to the verified email and mobile.
+  Future<RecoveryStart> startDeviceRecovery() async => RecoveryStart.fromJson(
+      await api.post('/recovery/start', const <String, dynamic>{})
+          as Map<String, dynamic>);
+
+  /// Step 2: both codes right → a recovery token (valid 10 minutes).
+  Future<String> verifyDeviceRecovery({
+    required String recoveryId,
+    required String emailCode,
+    required String mobileCode,
+  }) async {
+    final res = await api.post('/recovery/verify', {
+      'recovery_id': recoveryId,
+      'email_otp': emailCode.trim(),
+      'mobile_otp': mobileCode.trim(),
+    }) as Map<String, dynamic>;
+    return res['recovery_token'] as String;
+  }
+
+  /// Enrolment still to send after [recoverWithBackupCode] saved the keys.
+  Map<String, dynamic>? _pendingEnrolment;
+  bool get deviceEnrolmentPending => _pendingEnrolment != null;
+
+  /// Step 3: opens the root key with [code] on this device, checks it opens
+  /// this account's key, saves the keys here and registers this device.
+  /// The code never leaves the device; only its one-way lookup ID does.
+  ///
+  /// The keys are saved before the device is registered, so a network
+  /// error then can't waste the code: [DeviceEnrolmentPending] means the
+  /// details can be read already; call [finishDeviceEnrolment] to retry.
+  Future<void> recoverWithBackupCode({
+    required String recoveryToken,
+    required String code,
+  }) async {
+    final uid = userId;
+    if (uid == null) throw StateError('Not signed in.');
+    if (CryptoService.normalizeBackupCode(code) == null) {
+      throw const FormatException('Not a backup code');
+    }
+    final lookupId = await crypto.backupCodeLookupId(code, uid);
+    final pkg = await api.post('/recovery/package', {
+      'recovery_token': recoveryToken,
+      'lookup_id': lookupId,
+    }) as Map<String, dynamic>;
+
+    final urkBytes = await crypto.unlockRootKeyWithBackupCode(
+      code: code,
+      userId: uid,
+      ciphertext: pkg['wrapped_urk'] as String,
+      nonce: pkg['nonce'] as String,
+    );
+    final urk = SecretKey(urkBytes);
+    final encryptedPrivate = pkg['encrypted_account_private_key'] as String;
+    final privateNonce = pkg['private_key_nonce'] as String;
+    final accountPrivate = await crypto.decryptSecret(
+      wrappingKey: urk,
+      ciphertext: encryptedPrivate,
+      nonce: privateNonce,
+    );
+    final accountKeyPair = await X25519().newKeyPairFromSeed(accountPrivate);
+    final accountPublicKey = await accountKeyPair.extractPublicKey();
+
+    // The opened key must be this account's key as the server lists it.
+    final profile = await api.get('/crypto/profile') as Map<String, dynamic>;
+    final listed = base64Decode(profile['account_public_key'] as String);
+    if (!listEquals(accountPublicKey.bytes, listed) ||
+        !listEquals(accountPublicKey.bytes,
+            base64Decode(pkg['account_public_key'] as String))) {
+      throw StateError("The backup code opened a key that isn't this "
+          "account's. Nothing was changed.");
+    }
+
+    final deviceKeyPair = await crypto.generateKeyPair();
+    final devicePublicKey = await deviceKeyPair.extractPublicKey();
+    final devicePrivateBytes = await deviceKeyPair.extractPrivateKeyBytes();
+    final deviceWrappedUrk = await crypto.wrapSecretForRecipient(
+      secretBytes: urkBytes,
+      recipientPublicKey: devicePublicKey,
+    );
+
+    await store.saveCryptoVersion(2);
+    await store.saveDeviceWrappedUrk(
+        deviceWrappedUrk.ciphertext, deviceWrappedUrk.nonce);
+    await store.saveAccountPublicKey(base64Encode(accountPublicKey.bytes));
+    await store.saveAccountEncryptedPrivateKey(encryptedPrivate);
+    await store.saveAccountPrivateKeyNonce(privateNonce);
+    await store.saveDevicePrivateKey(base64Encode(devicePrivateBytes));
+    await store.saveDevicePublicKey(base64Encode(devicePublicKey.bytes));
+
+    _userRootKey = urk;
+    _accountKeyPair = accountKeyPair;
+    _accountPublicKey = accountPublicKey;
+    _deviceKeyPair = deviceKeyPair;
+    _devicePublicKey = devicePublicKey;
+    cryptoRecoveryRequired = false;
+
+    _pendingEnrolment = {
+      'device_id': _newId(),
+      'device_name': _deviceName(),
+      'device_public_key': base64Encode(devicePublicKey.bytes),
+      'wrapped_urk': deviceWrappedUrk.ciphertext,
+      'wrapped_urk_nonce': deviceWrappedUrk.nonce,
+      'recovery_token': recoveryToken,
+      'lookup_id': lookupId,
+    };
+    try {
+      await finishDeviceEnrolment();
+    } catch (e) {
+      notifyListeners();
+      throw DeviceEnrolmentPending(e);
+    }
+  }
+
+  /// Registers this device after [recoverWithBackupCode], which uses up the
+  /// backup code on the server, then loads everything with the new keys.
+  Future<void> finishDeviceEnrolment() async {
+    final body = _pendingEnrolment;
+    if (body == null) return;
+    final res =
+        await api.post('/devices/enroll', body) as Map<String, dynamic>;
+    await store.saveDeviceId(res['device_id'] as String);
+    await _takeDeviceTokens(res);
+    _pendingEnrolment = null;
+    await _afterAuth();
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Password checks and app lock (ADR-009)
+  // ---------------------------------------------------------------------------
+
+  PasswordChecks passwordChecks = const PasswordChecks();
+
+  /// Locked: the keys and decrypted details are cleared from memory until
+  /// the password is entered.
+  bool locked = false;
+
+  /// A hidden number was confirmed with the password; others show without
+  /// asking again until the next lock.
+  bool revealAllowed = false;
+
+  DateTime? _wentAway;
+  int _unlockFailures = 0;
+  static const maxUnlockTries = 5;
+
+  /// Offer the checks once, after the Emergency Kit is dealt with.
+  bool get needsPasswordChecksOffer =>
+      authenticated &&
+      !locked &&
+      !passwordChecks.offered &&
+      !pendingEmergencyKit &&
+      !needsEmergencyKit;
+
+  Future<void> savePasswordChecks(PasswordChecks checks) async {
+    passwordChecks = checks;
+    await store.savePasswordChecks(checks.encode());
+    notifyListeners();
+  }
+
+  /// Is [password] the signed-in user's password? Checked by the server.
+  Future<bool> checkPassword(String password) async {
+    try {
+      await api.post('/auth/check-password', {'password': password});
+      return true;
+    } on ApiException catch (e) {
+      if (e.statusCode == 403) return false;
+      rethrow;
+    }
+  }
+
+  /// Tijori went to the background.
+  void appPaused(DateTime now) {
+    if (!authenticated || locked || OutsideApp.active) return;
+    _wentAway ??= now;
+  }
+
+  /// Tijori is back: lock if it was away long enough.
+  void appResumed(DateTime now) {
+    final away = _wentAway;
+    _wentAway = null;
+    if (away != null &&
+        authenticated &&
+        !locked &&
+        passwordChecks.locksAfter(now.difference(away))) {
+      lock();
+    }
+  }
+
+  /// The screen turned off or the phone/session locked.
+  void screenTurnedOff() {
+    if (authenticated && !locked && passwordChecks.lockOnOpen) lock();
+  }
+
+  /// Clears the keys and decrypted details from memory.
+  void lock() {
+    locked = true;
+    revealAllowed = false;
+    _wentAway = null;
+    _userRootKey = null;
+    _accountKeyPair = null;
+    _accountPublicKey = null;
+    _deviceKeyPair = null;
+    _devicePublicKey = null;
+    _signingKeyPair = null;
+    plan = FamilyPlan();
+    activities = [];
+    assignedToMe = [];
+    flowRuns = [];
+    instructions = {};
+    checkins = {};
+    contactDetails = {};
+    notifyListeners();
+  }
+
+  /// No account key in memory (locked, or this device has none).
+  @visibleForTesting
+  bool get debugKeysInMemory =>
+      _userRootKey != null || _accountKeyPair != null;
+
+  /// Checks [password] with the server, then reopens the keys from this
+  /// device's locked copy and reloads. Five wrong tries sign out.
+  Future<UnlockResult> unlock(String password) async {
+    try {
+      if (!await checkPassword(password)) {
+        if (++_unlockFailures >= maxUnlockTries) {
+          await logout();
+          return UnlockResult.signedOut;
+        }
+        return UnlockResult.wrong;
+      }
+      _unlockFailures = 0;
+      final serverKey = await _bindDeviceStorageToUser();
+      cryptoRecoveryRequired =
+          !await _restoreLocalCryptoIdentity(expectedPublicKey: serverKey);
+      locked = false;
+      await _afterAuth();
+      notifyListeners();
+      return UnlockResult.unlocked;
+    } on ApiException catch (e) {
+      if (e.statusCode == 429) return UnlockResult.tooManyTries;
+      if (e.statusCode == 401) {
+        await logout();
+        return UnlockResult.signedOut;
+      }
+      rethrow;
+    } catch (_) {
+      return UnlockResult.offline;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Envelope v2: who may have written a value (ADR-005 F2)
+  // ---------------------------------------------------------------------------
+
+  /// A new random ID made on this phone, so values can be bound to their
+  /// record, file or task before the server has seen it. Same form as the
+  /// server's IDs: 32 lowercase hex characters.
+  String _newId() => [
+        for (final b in crypto.randomBytes(16))
+          b.toRadixString(16).padLeft(2, '0'),
+      ].join();
+
+  /// People whose security key changed since this phone first saw it, by
+  /// who ("user:<id>" / "email:<address>") → name. Their items are not shown
+  /// and nothing is shared with them until this is checked.
+  Map<String, String> changedKeys = {};
+
+  /// The key the server gives for [who], remembered on first sight. Keys
+  /// can't change on the server (ADR-005 F1), so a different one later is
+  /// suspicious: returns null and records a warning.
+  Future<SimplePublicKey?> _pinnedKey(String who, String keyB64,
+      {String name = ''}) async {
+    if (keyB64.isEmpty) return null;
+    final seen = await store.readPinnedKey(who);
+    if (seen == null) {
+      await store.savePinnedKey(who, keyB64);
+    } else if (seen != keyB64) {
+      if (!changedKeys.containsKey(who)) {
+        changedKeys = {...changedKeys, who: name};
+        notifyListeners();
+      }
+      return null;
+    }
+    // Paused after a check that didn't match (ADR-007): not used until
+    // they're confirmed again.
+    if (changedKeys.containsKey(who)) return null;
+    return SimplePublicKey(base64Decode(keyB64), type: KeyPairType.x25519);
+  }
+
+  StateError _keyChangedError(String who) => StateError(
+      "$who's security key has changed. Tijori won't share with them until "
+      'this is checked.');
+
+  /// Keys allowed to have written a value in a record owned by
+  /// [ownerUserId]: mine for my records, otherwise the owner's pinned key.
+  Future<List<SimplePublicKey>> _ownerSenders(
+      String ownerUserId, String ownerKeyB64,
+      {String name = ''}) async {
+    final own = _accountPublicKey;
+    if (own == null) return const [];
+    if (ownerUserId.isEmpty || ownerUserId == userId) return [own];
+    final key = await _pinnedKey('user:$ownerUserId', ownerKeyB64, name: name);
+    return key == null ? const [] : [key];
+  }
+
+  /// A task's content and evidence may be written by me, the record's owner
+  /// or the person it's assigned to.
+  Future<List<SimplePublicKey>> _activitySenders(
+      Map<String, dynamic> json) async {
+    final own = _accountPublicKey;
+    if (own == null) return const [];
+    final senders = [own];
+    Future<void> add(Object? user, Object? key, Object? name) async {
+      if (user is! String || user.isEmpty || user == userId) return;
+      final k = await _pinnedKey('user:$user', (key ?? '') as String,
+          name: (name ?? '') as String);
+      if (k != null) senders.add(k);
+    }
+
+    await add(json['owner_user_id'], json['owner_public_key'],
+        json['owner_name']);
+    await add(json['assignee_user_id'], json['assignee_public_key'],
+        json['assignee_name']);
+    return senders;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Your devices (ADR-007 Part 1)
+  // ---------------------------------------------------------------------------
+
+  /// Set when the server said this device was removed; the sign-in screen
+  /// explains what happened.
+  bool deviceWasRemoved = false;
+  bool _handlingRemoval = false;
+
+  /// This device's ID for [email]'s account, if it has keys here.
+  Future<String?> _deviceIdFor(String email) async {
+    final uid = await store.readUserIdForEmail(email.trim());
+    if (uid == null) return null;
+    store.scopeToUser(uid);
+    try {
+      return await store.readDeviceId();
+    } finally {
+      store.scopeToUser(userId);
+    }
+  }
+
+  /// New sign-in tokens tied to this device, from setup or enrolment.
+  Future<void> _takeDeviceTokens(Map<String, dynamic> res) async {
+    final access = (res['access_token'] ?? '') as String;
+    final refresh = (res['refresh_token'] ?? '') as String;
+    if (access.isEmpty) return;
+    api.setToken(access);
+    await store.saveTokens(access, refresh);
+  }
+
+  /// The server says this device was removed: delete its keys and sign out.
+  Future<void> _onDeviceRemoved() async {
+    if (_handlingRemoval || !authenticated) return;
+    _handlingRemoval = true;
+    try {
+      api.setToken(null); // nothing more is sent as this device
+      await store.wipeCryptoIdentity();
+      await logout();
+      deviceWasRemoved = true;
+      notifyListeners();
+    } finally {
+      _handlingRemoval = false;
+    }
+  }
+
+  void dismissDeviceRemoved() {
+    deviceWasRemoved = false;
+    notifyListeners();
+  }
+
+  Future<List<DeviceInfo>> loadDevices() async {
+    final res = await api.get('/devices') as Map<String, dynamic>;
+    return [
+      for (final d in res['devices'] as List)
+        DeviceInfo.fromJson(d as Map<String, dynamic>),
+    ];
+  }
+
+  /// Signs the device out everywhere and deletes its copy of the keys on the
+  /// server. Needs the password (checked by the server).
+  Future<void> removeDevice(String deviceId, String password) async {
+    await api.post('/devices/$deviceId/remove', {'password': password});
+    await _signDeviceList(remove: {deviceId});
+  }
+
+  // ---------------------------------------------------------------------------
+  // Signed device list (ADR-007 Part 2)
+  // ---------------------------------------------------------------------------
+
+  SimpleKeyPair? _signingKeyPair;
+  SimplePublicKey? _signingPublicKey;
+
+  /// The device list (or the signing key) couldn't be verified: no other
+  /// device is treated as approved and a warning shows.
+  bool deviceListUnverified = false;
+
+  /// Opens the account signing key — or makes it, for accounts that don't
+  /// have one yet — and signs this device into the list if it's missing.
+  /// Any device holding the root key may do this; a device the server added
+  /// on its own can't. Problems never block sign-in: they show as a warning.
+  Future<void> _syncDeviceList() async {
+    try {
+      if (!await _openSigningKey()) return;
+      final list = await _verifiedDeviceList();
+      final id = await store.readDeviceId();
+      final key = await store.readDevicePublicKey();
+      if (list == null || id == null || key == null) return;
+      if (list.approved[id] != key) {
+        await _signDeviceList(add: {id: key});
+      }
+    } on ApiException {
+      // Offline or an older server: try again next sign-in.
+    }
+  }
+
+  Future<bool> _openSigningKey() async {
+    final uid = userId;
+    final urk = _userRootKey;
+    if (uid == null || urk == null) return false;
+    if (_signingKeyPair != null) return true;
+    final profile = await api.get('/crypto/profile') as Map<String, dynamic>;
+    final publicB64 = (profile['signing_public_key'] ?? '') as String;
+    if (publicB64.isEmpty) {
+      // First sign-in after the update, or a new account: make it here.
+      final pair = await crypto.generateSigningKeyPair();
+      final locked = await crypto.lockSigningKey(
+          rootKey: urk, seed: await pair.extractPrivateKeyBytes(), userId: uid);
+      final public = await pair.extractPublicKey();
+      await api.put('/crypto/signing-key', {
+        'public_key': base64Encode(public.bytes),
+        'encrypted_private_key': locked.ciphertext,
+        'nonce': locked.nonce,
+      });
+      _signingKeyPair = pair;
+      _signingPublicKey = public;
+      return true;
+    }
+    try {
+      final seed = await crypto.unlockSigningKey(
+        rootKey: urk,
+        ciphertext: profile['encrypted_signing_private_key'] as String,
+        nonce: profile['signing_private_key_nonce'] as String,
+        userId: uid,
+      );
+      final pair = await crypto.signingKeyPairFromSeed(seed);
+      final public = await pair.extractPublicKey();
+      if (base64Encode(public.bytes) != publicB64) {
+        throw const EnvelopeException('Signing key does not match');
+      }
+      _signingKeyPair = pair;
+      _signingPublicKey = public;
+      return true;
+    } catch (_) {
+      // Locked with another root key, or the listed key isn't its pair.
+      deviceListUnverified = true;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// The list as last signed, checked here: right signature, this account,
+  /// and not older than a version this phone has seen. Null (and a warning)
+  /// if it fails.
+  Future<DeviceApprovals?> _verifiedDeviceList() async {
+    final signingKey = _signingPublicKey;
+    if (signingKey == null) return null;
+    final res = await api.get('/devices/signed-list') as Map<String, dynamic>;
+    final version = (res['version'] ?? 0) as int;
+    final seen = await store.readDeviceListVersion();
+    if (version == 0 && seen == 0) {
+      return const DeviceApprovals(verified: true);
+    }
+    final payload = (res['payload'] ?? '') as String;
+    var ok = version >= seen &&
+        await crypto.verifyDeviceList(
+          payload: payload,
+          signature: (res['signature'] ?? '') as String,
+          signingPublicKey: signingKey,
+        );
+    final approved = <String, String>{};
+    if (ok) {
+      final data = jsonDecode(payload) as Map<String, dynamic>;
+      ok = data['user'] == userId && data['version'] == version;
+      for (final d in data['devices'] as List) {
+        approved[(d as Map)['id'] as String] = d['key'] as String;
+      }
+    }
+    if (!ok) {
+      deviceListUnverified = true;
+      notifyListeners();
+      return null;
+    }
+    if (version > seen) await store.saveDeviceListVersion(version);
+    deviceListUnverified = false;
+    return DeviceApprovals(verified: true, approved: approved);
+  }
+
+  /// Signs and uploads the next version of the list.
+  Future<void> _signDeviceList({
+    Map<String, String> add = const {},
+    Set<String> remove = const {},
+  }) async {
+    final signingKey = _signingKeyPair;
+    final uid = userId;
+    if (signingKey == null || uid == null) return;
+    final current = await _verifiedDeviceList();
+    if (current == null) {
+      throw StateError("Your device list couldn't be verified.");
+    }
+    final devices = {...current.approved, ...add}
+      ..removeWhere((id, _) => remove.contains(id));
+    final version = await store.readDeviceListVersion() + 1;
+    final payload = CryptoService.deviceListPayload(
+        userId: uid, version: version, devices: devices);
+    await api.put('/devices/signed-list', {
+      'version': version,
+      'payload': payload,
+      'signature': await crypto.signDeviceList(payload, signingKey),
+    });
+    await store.saveDeviceListVersion(version);
+  }
+
+  /// Which devices the user's own devices have approved.
+  Future<DeviceApprovals> loadDeviceApprovals() async {
+    if (!await _openSigningKey()) {
+      return const DeviceApprovals(verified: false);
+    }
+    return await _verifiedDeviceList() ??
+        const DeviceApprovals(verified: false);
+  }
+
+  /// Approves a device the server lists but the signed list doesn't
+  /// (the screen asks for the password first).
+  Future<void> approveDevice(DeviceInfo device) =>
+      _signDeviceList(add: {device.id: device.publicKey});
+
+  // ---------------------------------------------------------------------------
+  // Linking a device (ADR-007 Part 3)
+  // ---------------------------------------------------------------------------
+
+  SimpleKeyPair? _linkDeviceKeyPair;
+  LinkStart? _linkStart;
+
+  /// On the new device: makes its device key and ID, opens a link session
+  /// and returns what to show (QR code, typed code, 6 digits).
+  Future<LinkStart> startLinking() async {
+    final profile = await api.get('/crypto/profile') as Map<String, dynamic>;
+    final signing = (profile['signing_public_key'] ?? '') as String;
+    if (signing.isEmpty) {
+      throw StateError('Open Tijori on your phone first so it can set up '
+          'linking, then try again.');
+    }
+    final pair = await crypto.generateKeyPair();
+    final publicKey = base64Encode((await pair.extractPublicKey()).bytes);
+    final deviceId = _newId();
+    final name = _deviceName();
+    final res = await api.post('/devices/link-sessions', {
+      'device_id': deviceId,
+      'device_name': name,
+      'device_public_key': publicKey,
+    }) as Map<String, dynamic>;
+    final sessionId = res['session_id'] as String;
+    _linkDeviceKeyPair = pair;
+    return _linkStart = LinkStart(
+      sessionId: sessionId,
+      deviceId: deviceId,
+      typedCode: res['code'] as String,
+      qrData: jsonEncode({
+        't': 'tijori-link-v1',
+        's': sessionId,
+        'd': deviceId,
+        'k': publicKey,
+        'n': name,
+      }),
+      matchCode: await CryptoService.linkCode(
+          sessionId: sessionId,
+          devicePublicKey: publicKey,
+          signingPublicKey: signing),
+      expiresAt: DateTime.parse(res['expires_at'] as String),
+    );
+  }
+
+  /// On the new device: true once the phone approved and this device has
+  /// opened everything; false while waiting. Throws if the link expired.
+  Future<bool> checkLinking() async {
+    final start = _linkStart;
+    final pair = _linkDeviceKeyPair;
+    final uid = userId;
+    if (start == null || pair == null || uid == null) {
+      throw StateError('Start linking again.');
+    }
+    final res = await api.get('/devices/link-sessions/${start.sessionId}')
+        as Map<String, dynamic>;
+    final status = res['status'] as String;
+    if (status == 'pending') return false;
+    if (status != 'approved' || res['device_id'] != start.deviceId) {
+      _linkStart = null;
+      _linkDeviceKeyPair = null;
+      throw StateError('This link has expired. Start again.');
+    }
+
+    // The root key must come from this account's key, for this session and
+    // this device; then it must open this account's key.
+    final profile = await api.get('/crypto/profile') as Map<String, dynamic>;
+    final accountPublic = SimplePublicKey(
+        base64Decode(profile['account_public_key'] as String),
+        type: KeyPairType.x25519);
+    final urkBytes = await crypto.decryptBytes(
+      sealed: SealedBytes.fromJson(res['sealed'] as Map<String, dynamic>),
+      context: SealContext.link(start.sessionId, start.deviceId),
+      recipientKeyPair: pair,
+      senders: [accountPublic],
+    );
+    final urk = SecretKey(urkBytes);
+    final encryptedPrivate = profile['encrypted_account_private_key'] as String;
+    final privateNonce = profile['private_key_nonce'] as String;
+    final accountPair = await X25519().newKeyPairFromSeed(
+        await crypto.decryptSecret(
+            wrappingKey: urk, ciphertext: encryptedPrivate, nonce: privateNonce));
+    final opened = await accountPair.extractPublicKey();
+    if (!listEquals(opened.bytes, accountPublic.bytes)) {
+      throw StateError("The key sent doesn't open this account. Nothing was "
+          'changed.');
+    }
+
+    final devicePublic = await pair.extractPublicKey();
+    final localCopy = await crypto.wrapSecretForRecipient(
+        secretBytes: urkBytes, recipientPublicKey: devicePublic);
+    await store.saveCryptoVersion(2);
+    await store.saveDeviceWrappedUrk(localCopy.ciphertext, localCopy.nonce);
+    await store.saveAccountPublicKey(base64Encode(opened.bytes));
+    await store.saveAccountEncryptedPrivateKey(encryptedPrivate);
+    await store.saveAccountPrivateKeyNonce(privateNonce);
+    await store.saveDevicePrivateKey(
+        base64Encode(await pair.extractPrivateKeyBytes()));
+    await store.saveDevicePublicKey(base64Encode(devicePublic.bytes));
+    await store.saveDeviceId(start.deviceId);
+    await _takeDeviceTokens(res);
+
+    _userRootKey = urk;
+    _accountKeyPair = accountPair;
+    _accountPublicKey = opened;
+    _deviceKeyPair = pair;
+    _devicePublicKey = devicePublic;
+    cryptoRecoveryRequired = false;
+    _linkStart = null;
+    _linkDeviceKeyPair = null;
+    await _afterAuth();
+    notifyListeners();
+    return true;
+  }
+
+  /// On the trusted phone: what a scanned QR code or a typed code asks for,
+  /// with the 6 digits this phone computes itself.
+  Future<LinkRequest> readLinkRequest({String? qr, String? typedCode}) async {
+    if (!await _openSigningKey() || _signingPublicKey == null) {
+      throw StateError("Tijori couldn't verify your account's signing key.");
+    }
+    final Map<String, dynamic> data;
+    if (qr != null) {
+      final raw = jsonDecode(qr);
+      if (raw is! Map || raw['t'] != 'tijori-link-v1') {
+        throw const FormatException("That isn't a Tijori link code.");
+      }
+      data = {
+        'session_id': raw['s'],
+        'device_id': raw['d'],
+        'device_public_key': raw['k'],
+        'device_name': raw['n'] ?? '',
+      };
+    } else {
+      data = await api.get('/devices/link-sessions/lookup?code='
+          '${Uri.encodeQueryComponent(typedCode ?? '')}') as Map<String, dynamic>;
+    }
+    final sessionId = data['session_id'] as String;
+    final publicKey = data['device_public_key'] as String;
+    return LinkRequest(
+      sessionId: sessionId,
+      deviceId: data['device_id'] as String,
+      deviceName: (data['device_name'] ?? '') as String,
+      devicePublicKey: publicKey,
+      matchCode: await CryptoService.linkCode(
+        sessionId: sessionId,
+        devicePublicKey: publicKey,
+        signingPublicKey: base64Encode(_signingPublicKey!.bytes),
+      ),
+    );
+  }
+
+  /// On the trusted phone, after the user confirmed the 6 digits match:
+  /// sends the root key sealed for the new device and signs it into the
+  /// device list.
+  // ---------------------------------------------------------------------------
+  // Confirming family members (ADR-007 Part 4)
+  // ---------------------------------------------------------------------------
+
+  /// People this phone confirmed, by their account ID.
+  Map<String, PersonConfirmation> confirmations = {};
+
+  Future<void> _loadConfirmations() async {
+    final found = <String, PersonConfirmation>{};
+    for (final c in contacts) {
+      if (c.userId.isEmpty || c.userId == userId) continue;
+      // Remembers their key on first sight; a later change pauses them.
+      await _pinnedKey('user:${c.userId}', c.accountPublicKey,
+          name: c.displayName);
+      final conf =
+          PersonConfirmation.decode(await store.readConfirmation(c.userId));
+      if (conf != null) found[c.userId] = conf;
+      if (await store.readConfirmPaused(c.userId)) {
+        changedKeys = {...changedKeys, 'user:${c.userId}': c.displayName};
+      }
+    }
+    confirmations = found;
+  }
+
+  ConfirmState confirmStateOf(ContactItem c) {
+    if (c.userId.isEmpty || c.accountPublicKey.isEmpty) {
+      return ConfirmState.notOnTijori;
+    }
+    if (changedKeys.containsKey('user:${c.userId}')) return ConfirmState.paused;
+    final conf = confirmations[c.userId];
+    return conf != null && conf.key == c.accountPublicKey
+        ? ConfirmState.confirmed
+        : ConfirmState.notConfirmed;
+  }
+
+  /// Family members on Tijori, and how many of them are confirmed.
+  (int, int) get familyConfirmed {
+    final family = [
+      for (final c in contacts)
+        if (c.isFamily && c.userId.isNotEmpty && c.userId != userId) c,
+    ];
+    final done = family
+        .where((c) => confirmStateOf(c) == ConfirmState.confirmed)
+        .length;
+    return (done, family.length);
+  }
+
+  String get _myAccountKey => base64Encode(_accountPublicKey!.bytes);
+
+  /// What this phone's QR code carries for [c] to scan: my key from this
+  /// phone, and the key my phone has for them.
+  String confirmQrFor(ContactItem c) => jsonEncode({
+        't': 'tijori-confirm-v1',
+        'u': userId,
+        'k': _myAccountKey,
+        'p': c.accountPublicKey,
+      });
+
+  /// Checks [c]'s scanned QR code: their key, straight from their phone,
+  /// must be the one the server gives me, and their phone must have my
+  /// real key. True (and confirmed) if both match.
+  Future<bool> checkConfirmQr(ContactItem c, String raw) async {
+    Object? data;
+    try {
+      data = jsonDecode(raw);
+    } catch (_) {
+      data = null;
+    }
+    if (data is! Map ||
+        data['t'] != 'tijori-confirm-v1' ||
+        data['u'] != c.userId) {
+      // Not their code (another person's, or not Tijori's): try again.
+      throw const FormatException("That isn't their Tijori confirm code.");
+    }
+    final ok = data['k'] == c.accountPublicKey && data['p'] == _myAccountKey;
+    if (ok) {
+      await markConfirmed(c, how: 'in person');
+    } else {
+      await markNotMatching(c);
+    }
+    return ok;
+  }
+
+  /// The 4 pictures to read aloud with [c] on a call.
+  Future<List<ConfirmPicture>> confirmPicturesWith(ContactItem c) async => [
+        for (final i in await CryptoService.confirmPictureIndexes(
+            _myAccountKey, c.accountPublicKey))
+          confirmPictures[i],
+      ];
+
+  /// [c]'s current key is really theirs: use it from now on, clear any
+  /// key-change warning for them, and show the badge.
+  Future<void> markConfirmed(ContactItem c, {required String how}) async {
+    final who = 'user:${c.userId}';
+    await store.savePinnedKey(who, c.accountPublicKey);
+    final conf = PersonConfirmation(
+        key: c.accountPublicKey, at: DateTime.now(), how: how);
+    await store.saveConfirmation(c.userId, conf.encode());
+    await store.setConfirmPaused(c.userId, false);
+    confirmations = {...confirmations, c.userId: conf};
+    changedKeys = {...changedKeys}..remove(who);
+    notifyListeners();
+  }
+
+  /// The check didn't match: sharing with [c] pauses until it does.
+  Future<void> markNotMatching(ContactItem c) async {
+    await store.setConfirmPaused(c.userId, true);
+    changedKeys = {...changedKeys, 'user:${c.userId}': c.displayName};
+    notifyListeners();
+  }
+
+  /// Sends [c] a push asking them to open Tijori to confirm together.
+  Future<void> requestConfirmation(ContactItem c) async {
+    await api.post(
+        '/families/${activeFamily!.id}/contacts/${c.id}/confirm-request');
+  }
+
+  /// The person with [email], if they're on Tijori and should be asked
+  /// about before the first share (asked once per person).
+  Future<ContactItem?> askBeforeSharingWith(String email) async {
+    final c = contacts
+        .where((c) => c.email.toLowerCase() == email.trim().toLowerCase())
+        .firstOrNull;
+    if (c == null || confirmStateOf(c) != ConfirmState.notConfirmed) {
+      return null;
+    }
+    if (await store.askedBeforeSharing(c.userId)) return null;
+    await store.markAskedBeforeSharing(c.userId);
+    return c;
+  }
+
+  Future<void> approveLink(LinkRequest request) async {
+    final urk = _userRootKey;
+    final account = _accountKeyPair;
+    if (urk == null || account == null) {
+      throw StateError("This device doesn't hold your encryption keys.");
+    }
+    final sealed = await crypto.encryptBytes(
+      data: await urk.extractBytes(),
+      context: SealContext.link(request.sessionId, request.deviceId),
+      recipientPublicKey: SimplePublicKey(
+          base64Decode(request.devicePublicKey),
+          type: KeyPairType.x25519),
+      senderKeyPair: account,
+    );
+    await api.post('/devices/link-sessions/${request.sessionId}/approve',
+        {'sealed': sealed.toJson()});
+    await _signDeviceList(add: {request.deviceId: request.devicePublicKey});
+  }
+
   Future<void> deleteActivity(ActivityItem item) async {
     await api.delete('/activities/${item.id}');
     activities = activities.where((a) => a.id != item.id).toList();
     notifyListeners();
     await syncReminders();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Family workflow (ADR-001): instructions, steps, assignment, evidence
+  // ---------------------------------------------------------------------------
+
+  /// Tasks on other people's records that were assigned to me.
+  List<ActivityItem> assignedToMe = [];
+
+  /// Instructions on my records in the active family, by record id.
+  Map<String, RecordInstruction> instructions = {};
+
+  /// Today's check-in answer ("covered" | "check"), if given.
+  Map<String, String> checkins = {};
+
+  Future<void> loadWorkflow({bool notify = true}) async {
+    if (activeFamily == null) return;
+    try {
+      final assigned = await api.get('/activities/assigned') as List;
+      assignedToMe = [
+        for (final a in assigned)
+          await _activityFromJson(a as Map<String, dynamic>),
+      ];
+    } on ApiException {
+      assignedToMe = [];
+    }
+    try {
+      final res =
+          await api.get('/families/${activeFamily!.id}/instructions') as List;
+      instructions = {
+        for (final j in res)
+          (j as Map<String, dynamic>)['record_id'] as String:
+              await _instructionFromJson(j),
+      };
+    } on ApiException {
+      instructions = {};
+    }
+    try {
+      final since = _isoDate(DateTime.now().subtract(const Duration(days: 7)));
+      final res = await api
+          .get('/families/${activeFamily!.id}/checkins?since=$since') as List;
+      checkins = {
+        for (final c in res)
+          (c as Map<String, dynamic>)['day'] as String: c['answer'] as String,
+      };
+    } on ApiException {
+      checkins = {};
+    }
+    if (notify) notifyListeners();
+  }
+
+  Future<RecordInstruction> _instructionFromJson(Map<String, dynamic> j) async {
+    final opened = await _openSealed(j['content'],
+        context: SealContext.instruction(j['record_id'] as String));
+    final review = j['review_on'] as String?;
+    return RecordInstruction(
+      id: j['id'] as String,
+      recordId: j['record_id'] as String,
+      instruction: (opened['instruction'] ?? '') as String,
+      why: (opened['why'] ?? '') as String,
+      precaution: (opened['precaution'] ?? '') as String,
+      decision: (opened['decision'] ?? instructionDecisions.first) as String,
+      reviewOn: review == null ? null : DateTime.tryParse(review),
+      readable: opened.isNotEmpty,
+    );
+  }
+
+  Future<RecordInstruction> saveInstruction({
+    required String recordId,
+    required String instruction,
+    String why = '',
+    String precaution = '',
+    String decision = 'Recorded family direction',
+    DateTime? reviewOn,
+  }) async {
+    final res = await api.put('/records/$recordId/instruction', {
+      'content': await _sealJson(context: SealContext.instruction(recordId), {
+        'instruction': instruction.trim(),
+        'why': why.trim(),
+        'precaution': precaution.trim(),
+        'decision': decision,
+      }),
+      if (reviewOn != null) 'review_on': _isoDate(reviewOn),
+    });
+    final ins = await _instructionFromJson(res as Map<String, dynamic>);
+    instructions = {...instructions, recordId: ins};
+    notifyListeners();
+    return ins;
+  }
+
+  Future<void> deleteInstruction(String recordId) async {
+    await api.delete('/records/$recordId/instruction');
+    instructions = {...instructions}..remove(recordId);
+    await loadActivities();
+  }
+
+  /// A step of [recordId]'s instruction.
+  Future<ActivityItem> addStep({
+    required String recordId,
+    required String title,
+    String notes = '',
+    DateTime? due,
+    String priority = 'Medium',
+    List<String> requires = const [],
+    String? helperContactId,
+  }) async {
+    final ins = instructions[recordId];
+    final order = activities
+        .where((a) => a.recordId == recordId && a.instructionId != null)
+        .length;
+    final id = _newId();
+    final res = await api.post('/records/$recordId/activities', {
+      'id': id,
+      'kind': 'Task',
+      'priority': priority,
+      if (due != null) 'due': _isoDate(due),
+      'content': await _sealActivity(recordId, id, title.trim(), notes.trim()),
+      if (ins != null) 'instruction_id': ins.id,
+      'step_order': order,
+      'requires': requires,
+      if (helperContactId != null) 'helper_contact_id': helperContactId,
+    });
+    final item = await _activityFromJson(res as Map<String, dynamic>);
+    activities = [...activities, item];
+    notifyListeners();
+    await syncReminders();
+    return item;
+  }
+
+  Future<ActivityItem> _patchWorkflow(
+      ActivityItem item, Map<String, dynamic> body) async {
+    final res = await api.patch('/activities/${item.id}', body);
+    final updated = await _activityFromJson(res as Map<String, dynamic>);
+    if (updated.mine) {
+      activities = [
+        for (final a in activities) a.id == item.id ? updated : a,
+      ];
+    } else {
+      assignedToMe = [
+        for (final a in assignedToMe) a.id == item.id ? updated : a,
+      ];
+    }
+    notifyListeners();
+    await syncReminders();
+    return updated;
+  }
+
+  /// Moves the task to [stage]. The server enforces the gates (evidence
+  /// before review, reviewed categories before approval, owner approves).
+  Future<ActivityItem> setStage(ActivityItem item, String stage) =>
+      _patchWorkflow(item, {'stage': stage});
+
+  Future<ActivityItem> setReviewed(ActivityItem item, List<String> reviewed) =>
+      _patchWorkflow(item, {'reviewed': reviewed});
+
+  Future<ActivityItem> setRequires(ActivityItem item, List<String> requires) =>
+      _patchWorkflow(item, {'requires': requires});
+
+  Future<ActivityItem> setHelper(ActivityItem item, String? contactId) =>
+      _patchWorkflow(item, {
+        if (contactId == null) 'clear_helper': true,
+        if (contactId != null) 'helper_contact_id': contactId,
+      });
+
+  /// Seals the evidence note once and wraps its key for the record owner
+  /// and the assignee, so both can read it.
+  Future<ActivityItem> saveEvidence(ActivityItem item, String note) async {
+    final (keyPair, publicKey) = _identity();
+    final context = SealContext.activity(item.recordId, item.id, 'evidence');
+    final sealed = await crypto.encryptBytes(
+      data: utf8.encode(jsonEncode({'note': note.trim()})),
+      context: context,
+      recipientPublicKey: publicKey,
+      senderKeyPair: keyPair,
+    );
+    final me = userId ?? '';
+    final wraps = <String, String>{me: sealed.wrappedDek};
+    Future<void> wrapFor(String? user, String publicKeyB64) async {
+      if (user == null || user.isEmpty || user == me || publicKeyB64.isEmpty) {
+        return;
+      }
+      final theirs = await _pinnedKey('user:$user', publicKeyB64);
+      if (theirs == null) throw _keyChangedError(user);
+      wraps[user] = await crypto.rewrapDekForRecipient(
+        wrappedDek: sealed.wrappedDek,
+        context: context,
+        ownKeyPair: keyPair,
+        recipientPublicKey: theirs,
+      );
+    }
+
+    await wrapFor(item.ownerUserId, item.ownerPublicKey);
+    await wrapFor(item.assigneeUserId, item.assigneePublicKey);
+    return _patchWorkflow(item, {
+      'evidence': {
+        'ciphertext': sealed.ciphertext,
+        'nonce': sealed.nonce,
+        'wraps': wraps,
+      },
+    });
+  }
+
+  /// Assigns [item] to one of the family's people (by email), re-wrapping
+  /// the task's keys for them on this device. null unassigns.
+  Future<ActivityItem> assignTask(ActivityItem item, String? email) async {
+    if (email == null) {
+      final res = await api.put('/activities/${item.id}/assignee', {'email': null});
+      return _replaceActivity(res as Map<String, dynamic>);
+    }
+    final (keyPair, _) = _identity();
+    final found = await api.post('/activities/${item.id}/assignee-lookup', {
+      'email': email.trim(),
+    }) as Map<String, dynamic>;
+    final foundEmail = found['email'] as String;
+    final theirs = await _pinnedKey(
+        'email:${foundEmail.toLowerCase()}', found['public_key'] as String,
+        name: foundEmail);
+    if (theirs == null) throw _keyChangedError(foundEmail);
+    Future<String?> rewrap(String wrapped, String part) async =>
+        wrapped.isEmpty
+            ? null
+            : crypto.rewrapDekForRecipient(
+                wrappedDek: wrapped,
+                context: SealContext.activity(item.recordId, item.id, part),
+                ownKeyPair: keyPair,
+                recipientPublicKey: theirs,
+              );
+    final res = await api.put('/activities/${item.id}/assignee', {
+      'email': foundEmail,
+      'content_wrapped_dek': await rewrap(item.contentWrappedDek, 'content'),
+      if (item.evidenceWrappedDek.isNotEmpty)
+        'evidence_wrapped_dek':
+            await rewrap(item.evidenceWrappedDek, 'evidence'),
+    });
+    return _replaceActivity(res as Map<String, dynamic>);
+  }
+
+  Future<ActivityItem> _replaceActivity(Map<String, dynamic> json) async {
+    final updated = await _activityFromJson(json);
+    activities = [
+      for (final a in activities) a.id == updated.id ? updated : a,
+    ];
+    notifyListeners();
+    return updated;
+  }
+
+  /// Today's family check-in. "check" adds a follow-up task due in a week.
+  Future<void> answerCheckin({
+    required String answer,
+    required String categoryId,
+    String? recordId,
+    String question = '',
+  }) async {
+    if (activeFamily == null) return;
+    final today = _isoDate(DateTime.now());
+    String? taskId;
+    if (answer == 'check' && recordId != null) {
+      final task = await createActivity(
+        recordId: recordId,
+        kind: 'Task',
+        title: 'Check: $question',
+        priority: 'High',
+        due: DateTime.now().add(const Duration(days: 7)),
+      );
+      taskId = task.id;
+    }
+    await api.post('/families/${activeFamily!.id}/checkins', {
+      'day': today,
+      'category_id': categoryId,
+      'answer': answer,
+      if (taskId != null) 'activity_id': taskId,
+    });
+    checkins = {...checkins, today: answer};
+    notifyListeners();
+  }
+
+  /// Contact details (phone, notes, fee, days), decrypted, by contact id.
+  Map<String, ContactDetails> contactDetails = {};
+
+  Future<void> saveContactDetails(String contactId, ContactDetails d) async {
+    if (activeFamily == null) return;
+    final res = await api.put(
+      '/families/${activeFamily!.id}/contacts/$contactId/details',
+      {
+        'details': d.isEmpty
+            ? null
+            : await _sealJson(d.toJson(),
+                context: SealContext.contactDetails(contactId)),
+      },
+    );
+    final updated = ContactItem.fromJson(res as Map<String, dynamic>);
+    contacts = [for (final c in contacts) c.id == contactId ? updated : c];
+    contactDetails = {...contactDetails, contactId: d};
+    notifyListeners();
   }
 
   // ---------------------------------------------------------------------------
@@ -2386,12 +3540,24 @@ SecretKey? _userRootKey;// ignore: unused_field
     ];
   }
 
-  Future<Map<String, dynamic>> _openSealed(Object? content) async {
-    if (content is! Map<String, dynamic> || _accountKeyPair == null) return {};
+  /// Opens a sealed JSON value bound to [context]. [senders] defaults to
+  /// this account only.
+  Future<Map<String, dynamic>> _openSealed(
+    Object? content, {
+    required String context,
+    List<SimplePublicKey>? senders,
+  }) async {
+    if (content is! Map<String, dynamic> ||
+        _accountKeyPair == null ||
+        _accountPublicKey == null) {
+      return {};
+    }
     try {
       final clear = await crypto.decryptBytes(
         sealed: SealedBytes.fromJson(content),
+        context: context,
         recipientKeyPair: _accountKeyPair!,
+        senders: senders ?? [_accountPublicKey!],
       );
       return jsonDecode(utf8.decode(clear)) as Map<String, dynamic>;
     } catch (_) {
@@ -2399,18 +3565,24 @@ SecretKey? _userRootKey;// ignore: unused_field
     }
   }
 
-  Future<Map<String, dynamic>> _sealJson(Map<String, dynamic> payload) async {
+  Future<Map<String, dynamic>> _sealJson(
+    Map<String, dynamic> payload, {
+    required String context,
+  }) async {
     final (keyPair, publicKey) = _identity();
     final sealed = await crypto.encryptBytes(
       data: utf8.encode(jsonEncode(payload)),
+      context: context,
       recipientPublicKey: publicKey,
       senderKeyPair: keyPair,
     );
     return sealed.toJson();
   }
 
-  Future<FlowStepState> _flowStepFromJson(Map<String, dynamic> s) async {
-    final opened = await _openSealed(s['content']);
+  Future<FlowStepState> _flowStepFromJson(
+      String flowId, Map<String, dynamic> s) async {
+    final opened = await _openSealed(s['content'],
+        context: SealContext.flowStep(flowId, s['index'] as int));
     final date = s['date'] as String?;
     return FlowStepState(
       index: s['index'] as int,
@@ -2422,7 +3594,9 @@ SecretKey? _userRootKey;// ignore: unused_field
   }
 
   Future<FlowRunItem> _flowFromJson(Map<String, dynamic> j) async {
-    final authority = await _openSealed(j['authority_content']);
+    final flowId = j['id'] as String;
+    final authority = await _openSealed(j['authority_content'],
+        context: SealContext.flowAuthority(flowId));
     return FlowRunItem(
       id: j['id'] as String,
       recordId: j['record_id'] as String,
@@ -2432,7 +3606,7 @@ SecretKey? _userRootKey;// ignore: unused_field
       authorityNote: (authority['note'] ?? '') as String,
       steps: [
         for (final s in j['steps'] as List)
-          await _flowStepFromJson(s as Map<String, dynamic>),
+          await _flowStepFromJson(flowId, s as Map<String, dynamic>),
       ],
     );
   }
@@ -2471,7 +3645,8 @@ SecretKey? _userRootKey;// ignore: unused_field
   Future<FlowRunItem> recordFlowAuthority(FlowRunItem run, String note) async {
     final res = await api.post('/flows/${run.id}/authority', {
       'authority': true,
-      'content': await _sealJson({'note': note.trim()}),
+      'content': await _sealJson({'note': note.trim()},
+          context: SealContext.flowAuthority(run.id)),
     });
     return _replaceRun(await _flowFromJson(res as Map<String, dynamic>));
   }
@@ -2491,7 +3666,7 @@ SecretKey? _userRootKey;// ignore: unused_field
       'content': await _sealJson({
         'outcome': outcome.trim(),
         'person': person.trim(),
-      }),
+      }, context: SealContext.flowStep(run.id, index)),
     });
     return _replaceRun(await _flowFromJson(res as Map<String, dynamic>));
   }
@@ -2536,6 +3711,14 @@ SecretKey? _userRootKey;// ignore: unused_field
       contacts = [
         for (final c in res) ContactItem.fromJson(c as Map<String, dynamic>),
       ];
+      await _loadConfirmations();
+      contactDetails = {
+        for (final c in res)
+          if ((c as Map<String, dynamic>)['details'] != null)
+            c['id'] as String:
+                ContactDetails.fromJson(await _openSealed(c['details'],
+                    context: SealContext.contactDetails(c['id'] as String))),
+      };
     } on ApiException {
       contacts = [];
     }
@@ -2591,15 +3774,17 @@ SecretKey? _userRootKey;// ignore: unused_field
     required String email,
     required List<String> fieldKeys,
     DateTime? expiresAt,
+    String purpose = '',
   }) async {
     final (keyPair, _) = _identity();
     final found = await api.post('/records/${record.id}/share-recipient', {
       'email': email.trim(),
     }) as Map<String, dynamic>;
-    final recipientKey = SimplePublicKey(
-      base64Decode(found['public_key'] as String),
-      type: KeyPairType.x25519,
-    );
+    final recipientEmail = found['email'] as String;
+    final recipientKey = await _pinnedKey(
+        'user:${found['user_id']}', found['public_key'] as String,
+        name: recipientEmail);
+    if (recipientKey == null) throw _keyChangedError(recipientEmail);
 
     // Use the latest copy so newly added fields are included.
     final current = Record.fromJson(
@@ -2610,6 +3795,7 @@ SecretKey? _userRootKey;// ignore: unused_field
       if (!fieldKeys.contains(f.fieldKey) || f.wrappedDek.isEmpty) continue;
       wrapped[f.fieldKey] = await crypto.rewrapDekForRecipient(
         wrappedDek: f.wrappedDek,
+        context: SealContext.field(record.id, f.fieldKey),
         ownKeyPair: keyPair,
         recipientPublicKey: recipientKey,
       );
@@ -2617,10 +3803,11 @@ SecretKey? _userRootKey;// ignore: unused_field
 
     final res = await api.post('/shares', {
       'record_id': record.id,
-      'recipient_email': found['email'],
+      'recipient_email': recipientEmail,
       'field_scope': fieldKeys,
       'recipient_wrapped_deks': wrapped,
       if (expiresAt != null) 'expires_at': _isoDate(expiresAt),
+      if (purpose.isNotEmpty) 'purpose': purpose,
     });
     return ShareGrantItem.fromJson(res as Map<String, dynamic>);
   }
@@ -2727,10 +3914,16 @@ SecretKey? _userRootKey;// ignore: unused_field
     await store.clearSession();
     authenticated = false;
     userId = null;
+    displayName = '';
+    email = '';
     families = [];
     activities = [];
     flowRuns = [];
     contacts = [];
+    contactDetails = {};
+    assignedToMe = [];
+    instructions = {};
+    checkins = {};
     familyLinks = [];
     await logout();
   }
@@ -2761,19 +3954,28 @@ SecretKey? _userRootKey;// ignore: unused_field
         .toList();
   }
 
-  /// Saves a delivery as a record in the active family. The server copies the
-  /// sealed fields as-is; nothing is decrypted off this device.
-  Future<Record> acceptDelivery(String deliveryId) async {
+  /// Saves a delivery as a record in the active family. The vendor's values
+  /// are opened here and saved as this account's own (envelope v2, ADR-005
+  /// F2); the server only closes the delivery and never copies the vendor's
+  /// ciphertext.
+  Future<Record> acceptDelivery(InboxItem item) async {
     if (activeFamily == null) {
       throw StateError('No active family');
     }
-    final res = await api.post(
-      '/inbox/$deliveryId/accept',
-      {'family_id': activeFamily!.id},
+    final values = await openDeliveryFields(item.fields);
+    final record = await createRecord(
+      categoryId: item.category,
+      subtype: item.subtype,
+      title: item.title.isEmpty ? item.partnerName : item.title,
+      fieldValues: {
+        for (final e in values.entries)
+          if (e.value != unreadableValue) e.key: e.value,
+      },
     );
-    final record = Record.fromJson(res as Map<String, dynamic>);
-    records = [...records, record];
-    notifyListeners();
+    await api.post('/inbox/${item.id}/accept', {
+      'family_id': activeFamily!.id,
+      'record_id': record.id,
+    });
     return record;
   }
 

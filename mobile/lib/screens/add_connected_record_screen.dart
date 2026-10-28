@@ -258,7 +258,12 @@ class _AddConnectedRecordScreenState extends State<AddConnectedRecordScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Theme(
+        data: ClassicTheme.build(),
+        child: Builder(builder: _buildForm),
+      );
+
+  Widget _buildForm(BuildContext context) {
     final topic = widget.topic;
     final state = context.watch<AppState>();
     final source = widget.sourceRecord.title.isEmpty
@@ -295,7 +300,7 @@ class _AddConnectedRecordScreenState extends State<AddConnectedRecordScreen> {
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.link, size: 18, color: TijoriTheme.accent),
+                  const Icon(Icons.link, size: 18, color: ClassicTheme.accent),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(

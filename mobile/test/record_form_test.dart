@@ -76,8 +76,9 @@ void main() {
 
     Future<RecordEditResult?> pumpEdit(
       WidgetTester tester,
-      Map<String, String> values,
-    ) async {
+      Map<String, String> values, {
+      bool allFields = true,
+    }) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 2.5;
       addTearDown(tester.view.reset);
@@ -127,6 +128,10 @@ void main() {
       ));
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
+      if (allFields) {
+        await tester.tap(find.text('All fields'));
+        await tester.pumpAndSettle();
+      }
       return result;
     }
 
@@ -181,6 +186,33 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(EditRecordScreen), findsNothing);
       expect(requests, isEmpty);
+    });
+
+    testWidgets('guided: quick save from any step, and what is changing',
+        (tester) async {
+      await pumpEdit(tester, {'Insurer': 'HDFC Ergo'}, allFields: false);
+      expect(find.text('Update Home cover'), findsOneWidget);
+      expect(find.text('Step 1 of 4'), findsOneWidget);
+      // Nothing changed yet: no quick save.
+      expect(find.widgetWithText(TextButton, 'Save'), findsNothing);
+
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      expect(find.text('HDFC Ergo'), findsOneWidget);
+      await tester.enterText(
+          find.widgetWithText(TextField, 'HDFC Ergo'), 'ICICI Lombard');
+      await tester.pump();
+      expect(find.widgetWithText(TextButton, 'Save'), findsOneWidget);
+
+      // The last step lists the change: old struck through, new below.
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      expect(find.text("What's changing"), findsOneWidget);
+      expect(find.text('HDFC Ergo'), findsOneWidget);
+      expect(find.text('ICICI Lombard'), findsOneWidget);
+      expect(find.text('Save changes'), findsOneWidget);
     });
   });
 }
