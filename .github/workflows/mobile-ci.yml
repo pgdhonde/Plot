@@ -23,12 +23,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
+          # Same Flutter as development; change deliberately.
+          flutter-version: 3.44.8
           cache: true
-      - run: flutter pub get
+      # Exactly the committed pubspec.lock: fail if anything would change.
+      - run: flutter pub get --enforce-lockfile
       - name: Analyze
         run: flutter analyze
       - name: Tests

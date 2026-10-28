@@ -46,10 +46,33 @@ are disabled and HSTS is sent. Build with `docker build -t tijori-backend .`
 ```bash
 cd backend
 uv venv --python 3.12 .venv
-uv pip install -e ".[dev]"
+uv pip install --require-hashes -r requirements-dev.lock
+uv pip install --no-deps -e .
 .venv/bin/uvicorn app.main:app --reload      # http://127.0.0.1:8000
 #   docs at /docs ; health at /health
 ```
+
+## Dependencies (pinned — ADR-010)
+
+`requirements.lock` (server + Postgres; used by the Docker image) and
+`requirements-dev.lock` (plus test and CI tools; used by CI) pin every package
+with checksums. CI and Docker install them with `--require-hashes`, so nothing
+is resolved at build time.
+
+To update, edit `pyproject.toml` if needed, then regenerate both files. The
+`--exclude-newer` date keeps out releases younger than two weeks (set it to two
+weeks before today); a security fix may be let through for one package with
+`--exclude-newer-package NAME=<today>` plus `--upgrade-package NAME`:
+
+```bash
+uv pip compile pyproject.toml --extra postgres --universal --python-version 3.12 \
+  --generate-hashes --exclude-newer YYYY-MM-DD --no-header -o requirements.lock
+uv pip compile pyproject.toml --extra postgres --extra dev --universal --python-version 3.12 \
+  --generate-hashes --exclude-newer YYYY-MM-DD --no-header -o requirements-dev.lock
+```
+
+Then run the tests and `pip-audit` before committing. Dependabot also proposes
+updates weekly.
 
 ## Test
 
