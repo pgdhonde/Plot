@@ -6,4 +6,10 @@ description = "Throwaway keys used only as test vectors"
 paths = [
   '''mobile/test/partner_envelope_test\.dart''',
   '''backend/tests/.*\.py''',
+  # SHA-256 fingerprints of the crypto code (ADR-010 R4), not secrets.
+  '''mobile/test/security/envelope_fingerprint\.json''',
+]
+# The made-up password the mobile tests sign up with.
+regexes = [
+  '''Correct-Horse-Battery-42''',
 ]

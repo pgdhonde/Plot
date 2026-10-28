@@ -30,6 +30,9 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Tests import shared helpers from tests.conftest; plain `pytest` (as in CI)
+# needs the backend folder on the import path for that.
+pythonpath = ["."]
 addopts = "-q"
 
 [tool.ruff]
