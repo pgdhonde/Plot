@@ -58,6 +58,10 @@ android {
             // must not happen by accident. Without the upload key the release
             // build stops (see below).
             if (hasUploadKey) signingConfig = signingConfigs.getByName("upload")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 }
