@@ -24,22 +24,25 @@ class BackupCodeStatus {
       );
 }
 
-/// Recovering on a new device: codes were sent to the email and mobile.
+/// Recovering on a new device: a code was sent to the email, and one to the
+/// mobile unless SMS is switched off (then [mobileHint] is null).
 class RecoveryStart {
   const RecoveryStart({
     required this.recoveryId,
     required this.emailHint,
-    required this.mobileHint,
+    this.mobileHint,
   });
 
   final String recoveryId;
   final String emailHint; // "pg…@gmail.com"
-  final String mobileHint; // "…0000"
+  final String? mobileHint; // "…0000"
+
+  bool get needsSmsCode => mobileHint != null;
 
   factory RecoveryStart.fromJson(Map<String, dynamic> j) => RecoveryStart(
         recoveryId: j['recovery_id'] as String,
         emailHint: (j['email_hint'] ?? '') as String,
-        mobileHint: (j['mobile_hint'] ?? '') as String,
+        mobileHint: j['mobile_hint'] as String?,
       );
 }
 

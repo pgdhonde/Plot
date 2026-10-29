@@ -65,10 +65,14 @@ class _VerifySignupScreenState extends State<VerifySignupScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    'We sent a 6-digit code to your email and another to '
-                    'your mobile. Codes expire in 5 minutes.',
-                    style: TextStyle(color: TijoriTheme.muted, height: 1.4),
+                  Text(
+                    _session.hasMobileStep
+                        ? 'We sent a 6-digit code to your email and another '
+                            'to your mobile. Codes expire in 5 minutes.'
+                        : 'We sent a 6-digit code to your email. It expires '
+                            'in 5 minutes.',
+                    style:
+                        const TextStyle(color: TijoriTheme.muted, height: 1.4),
                   ),
                   const SizedBox(height: 20),
                   _CodeCard(
@@ -81,18 +85,20 @@ class _VerifySignupScreenState extends State<VerifySignupScreen> {
                     session: _session,
                     onVerify: (code) => _verify('email', code),
                   ),
-                  const SizedBox(height: 14),
-                  _CodeCard(
-                    channel: 'mobile',
-                    icon: Icons.sms_outlined,
-                    title: 'SMS code',
-                    sentTo: _session.mobile,
-                    hint: "The SMS may come from a 2Factor sender name, not "
-                        '"Tijori".',
-                    verified: _session.mobileVerified,
-                    session: _session,
-                    onVerify: (code) => _verify('mobile', code),
-                  ),
+                  if (_session.hasMobileStep) ...[
+                    const SizedBox(height: 14),
+                    _CodeCard(
+                      channel: 'mobile',
+                      icon: Icons.sms_outlined,
+                      title: 'SMS code',
+                      sentTo: _session.mobile!,
+                      hint: "The SMS may come from a 2Factor sender name, not "
+                          '"Tijori".',
+                      verified: _session.mobileVerified,
+                      session: _session,
+                      onVerify: (code) => _verify('mobile', code),
+                    ),
+                  ],
                   const SizedBox(height: 20),
                   if (_completing)
                     const Row(

@@ -9,7 +9,8 @@ import '../theme.dart';
 import 'verify_signup_screen.dart';
 
 /// Signup verifies the email and the mobile number with one-time codes
-/// (email via SMTP, SMS via 2Factor). Without provider keys in
+/// (email via SMTP, SMS via 2Factor). While the server has SMS switched off,
+/// signup asks for the email only. Without provider keys in
 /// backend/.env, a development backend prints the codes in its console.
 ///
 /// For local testing only, `--dart-define=TIJORI_VERIFY_SIGNUP=false` skips
@@ -35,6 +36,12 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _register = !AppPlatform.isWeb;
   bool _starting = false;
   String? _signupError;
+
+  @override
+  void initState() {
+    super.initState();
+    context.read<AppState>().loadAuthOptions();
+  }
 
   @override
   void dispose() {
@@ -69,7 +76,7 @@ class _LoginScreenState extends State<LoginScreen> {
       final session = await state.startSignup(
         displayName: _name.text.trim(),
         email: _email.text.trim(),
-        mobile: '+91${_mobile.text.trim()}',
+        mobile: state.smsEnabled ? '+91${_mobile.text.trim()}' : null,
         password: _password.text,
       );
       if (!mounted) return;
@@ -82,7 +89,9 @@ class _LoginScreenState extends State<LoginScreen> {
                 ? 'This mobile number already has an account. Sign in instead.'
                 : 'This email already has an account. Sign in instead.',
             429 => 'Too many attempts. Please wait a while and try again.',
-            502 => "We couldn't send your codes right now. Please try again.",
+            502 => state.smsEnabled
+                ? "We couldn't send your codes right now. Please try again."
+                : "We couldn't send your code right now. Please try again.",
             _ => e.message,
           });
     } catch (_) {
@@ -189,7 +198,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ? null
                           : 'Enter a valid email',
                     ),
-                    if (verifying) ...[
+                    if (verifying && state.smsEnabled) ...[
                       const SizedBox(height: 14),
                       TextFormField(
                         controller: _mobile,

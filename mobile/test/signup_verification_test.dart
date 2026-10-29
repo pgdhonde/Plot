@@ -29,6 +29,9 @@ void main() {
       api: ApiClient(
         baseUrl: 'http://test',
         client: MockClient((r) async {
+          if (r.url.path.endsWith('/auth/options')) {
+            return http.Response(jsonEncode({'sms_enabled': true}), 200);
+          }
           requests.add(r);
           return http.Response(
             jsonEncode({
@@ -69,5 +72,62 @@ void main() {
     expect(find.text('Email code'), findsOneWidget);
     expect(find.text('SMS code'), findsOneWidget);
     expect(find.textContaining('2Factor sender'), findsOneWidget);
+  });
+
+  testWidgets('with SMS switched off, signup asks for the email only',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.reset);
+
+    final requests = <http.Request>[];
+    final state = AppState(
+      api: ApiClient(
+        baseUrl: 'http://test',
+        client: MockClient((r) async {
+          if (r.url.path.endsWith('/auth/options')) {
+            return http.Response(jsonEncode({'sms_enabled': false}), 200);
+          }
+          requests.add(r);
+          return http.Response(
+            jsonEncode({
+              'signup_id': 's1',
+              'email': 'asha@example.com',
+              'mobile': null,
+              'email_verified': false,
+              'mobile_verified': false,
+            }),
+            200,
+          );
+        }),
+      ),
+      crypto: CryptoService(),
+      store: SecureStore(),
+    );
+    await tester.pumpWidget(ChangeNotifierProvider.value(
+      value: state,
+      child: MaterialApp(theme: TijoriTheme.build(), home: const LoginScreen()),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(state.smsEnabled, isFalse);
+    expect(find.widgetWithText(TextFormField, 'Mobile number'), findsNothing);
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Your name'), 'Asha');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Email'), 'asha@example.com');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Password'), 'a-long-password-1');
+    await tester.ensureVisible(find.text('Send verification codes'));
+    await tester.tap(find.text('Send verification codes'));
+    await tester.pumpAndSettle();
+
+    expect(requests.single.url.path, '/api/v1/auth/signup/start');
+    expect((jsonDecode(requests.single.body) as Map).containsKey('mobile'),
+        isFalse);
+    expect(find.byType(VerifySignupScreen), findsOneWidget);
+    expect(find.text('Email code'), findsOneWidget);
+    expect(find.text('SMS code'), findsNothing);
+    expect(find.textContaining('It expires in 5 minutes'), findsOneWidget);
   });
 }

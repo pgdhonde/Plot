@@ -254,8 +254,8 @@ def test_new_codes_kill_old_ones(client, outbox):
     assert r.status_code == 200 and unlock(new[0], u["id"], r.json()) == urk
 
 
-def test_recovery_needs_codes_and_a_verified_mobile(client, outbox):
-    u = make_user(client, "plain@example.com")  # no kit, mobile not verified
+def test_recovery_needs_backup_codes(client, outbox):
+    u = make_user(client, "plain@example.com")  # no kit
     assert client.post("/api/v1/recovery/start", headers=u["headers"]).status_code == 409
     v = _verified_user(client, "nokit@example.com")
     assert client.post("/api/v1/recovery/start", headers=v["headers"]).status_code == 409

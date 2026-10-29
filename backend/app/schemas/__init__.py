@@ -52,15 +52,16 @@ class SignupStartIn(BaseModel):
 
     The backend will:
     - normalize/store email
-    - normalize/store mobile
+    - normalize/store mobile (only while SMS is on; ignored when off)
     - hash the password
     - generate email OTP
-    - generate mobile OTP
+    - generate mobile OTP (only while SMS is on)
     """
 
     email: EmailStr
 
-    mobile: str = Field(
+    mobile: str | None = Field(
+        default=None,
         min_length=8,
         max_length=20,
     )
@@ -80,7 +81,8 @@ class SignupStartOut(BaseModel):
     signup_id: str
 
     email: str
-    mobile: str
+    # None: no mobile step (SMS is off).
+    mobile: str | None = None
 
     email_verified: bool = False
     mobile_verified: bool = False
@@ -892,13 +894,20 @@ class RecoveryCodesStatusOut(BaseModel):
 class RecoveryStartOut(BaseModel):
     recovery_id: str
     email_hint: str
-    mobile_hint: str
+    # None: no SMS code this time (SMS is off, or no mobile on the account).
+    mobile_hint: str | None = None
 
 
 class RecoveryVerifyIn(BaseModel):
     recovery_id: str
     email_otp: str = Field(pattern=r"^\d{6}$")
-    mobile_otp: str = Field(pattern=r"^\d{6}$")
+    mobile_otp: str | None = Field(default=None, pattern=r"^\d{6}$")
+
+
+class AuthOptionsOut(BaseModel):
+    """What the sign-up and recovery screens should ask for."""
+
+    sms_enabled: bool
 
 
 class RecoveryTokenOut(BaseModel):

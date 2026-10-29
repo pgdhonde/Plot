@@ -100,7 +100,7 @@ class _RecoverDeviceScreenState extends State<RecoverDeviceScreen> {
           final token = await _state.verifyDeviceRecovery(
             recoveryId: _sent!.recoveryId,
             emailCode: _emailCode.text,
-            mobileCode: _mobileCode.text,
+            mobileCode: _sent!.needsSmsCode ? _mobileCode.text : null,
           );
           setState(() {
             _token = token;
@@ -110,8 +110,9 @@ class _RecoverDeviceScreenState extends State<RecoverDeviceScreen> {
           if (e.statusCode == 410 || e.statusCode == 404) {
             _restart('Those codes have expired. Send new ones.');
           } else if (e.statusCode == 400) {
-            setState(() => _error = "The codes don't match. Check both and "
-                'try again.');
+            setState(() => _error = _sent!.needsSmsCode
+                ? "The codes don't match. Check both and try again."
+                : "The code doesn't match. Check it and try again.");
           } else {
             setState(() => _error = _message(e));
           }
@@ -144,7 +145,7 @@ class _RecoverDeviceScreenState extends State<RecoverDeviceScreen> {
         } else if (e.statusCode == 404) {
           setState(() => _error =
               "That backup code isn't valid or was already used. Try "
-                  'another code from your Emergency Kit.');
+              'another code from your Emergency Kit.');
         } else {
           setState(() => _error = _message(e));
         }
@@ -196,9 +197,11 @@ class _RecoverDeviceScreenState extends State<RecoverDeviceScreen> {
       const Text("First, confirm it's you",
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
       const SizedBox(height: 6),
-      const Text(
-        "We'll send a code to your email and another to your mobile.",
-        style: TextStyle(color: TijoriTheme.muted),
+      Text(
+        _state.smsEnabled
+            ? "We'll send a code to your email and another to your mobile."
+            : "We'll send a code to your email.",
+        style: const TextStyle(color: TijoriTheme.muted),
       ),
       const SizedBox(height: 16),
       if (sent == null)
@@ -207,11 +210,15 @@ class _RecoverDeviceScreenState extends State<RecoverDeviceScreen> {
           child: Text(_busy ? 'Sending…' : 'Send codes'),
         )
       else ...[
-        Text('We sent codes to ${sent.emailHint} and ${sent.mobileHint}.'),
+        Text(sent.needsSmsCode
+            ? 'We sent codes to ${sent.emailHint} and ${sent.mobileHint}.'
+            : 'We sent a code to ${sent.emailHint}.'),
         const SizedBox(height: 12),
         _otpField(_emailCode, 'Code from your email'),
-        const SizedBox(height: 10),
-        _otpField(_mobileCode, 'Code from your SMS'),
+        if (sent.needsSmsCode) ...[
+          const SizedBox(height: 10),
+          _otpField(_mobileCode, 'Code from your SMS'),
+        ],
         const SizedBox(height: 14),
         FilledButton(
           onPressed: _busy ? null : _verify,

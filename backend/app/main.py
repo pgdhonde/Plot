@@ -22,6 +22,7 @@ from app.api import (
     sharing,
 )
 from app.core.config import get_settings
+from app.core.proxy import TrustedProxyMiddleware
 from app.core.web import WEB_HEADERS, is_website_path, mount_website
 from app.core.db import init_db
 
@@ -70,6 +71,9 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    # Added last, so it runs first: everything after sees the real visitor.
+    if settings.trusted_proxy_hops:
+        app.add_middleware(TrustedProxyMiddleware, hops=settings.trusted_proxy_hops)
 
     prefix = settings.api_v1_prefix
 

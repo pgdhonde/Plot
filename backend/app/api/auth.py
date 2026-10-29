@@ -30,6 +30,7 @@ from app.models import (
     User,
 )
 from app.schemas import (
+    AuthOptionsOut,
     LoginIn,
     PublicKeyOut,
     RefreshIn,
@@ -234,12 +235,19 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def _limit_sends(email: str, mobile: str) -> None:
+def _limit_sends(email: str, mobile: str | None) -> None:
     """Cap codes per email and per mobile so nobody can spam a person (or
     run up SMS charges) by restarting signup."""
     per_hour = settings.otp_sends_per_hour_per_contact
     limiter.hit(f"otp-email:{email}", per_hour, window_seconds=3600)
-    limiter.hit(f"otp-mobile:{mobile}", per_hour, window_seconds=3600)
+    if mobile:
+        limiter.hit(f"otp-mobile:{mobile}", per_hour, window_seconds=3600)
+
+
+def _account_verified(user: User) -> bool:
+    """Email verified, and the mobile too if the account has one. Accounts
+    made while SMS is off have no mobile yet."""
+    return user.email_verified and (not user.mobile or user.mobile_verified)
 
 
 
@@ -292,15 +300,21 @@ def signup_start(
         str(body.email)
     )
 
-    mobile = _normalize_mobile(
-        body.mobile
-    )
+    # While SMS is off, signup is email only: any mobile sent is ignored.
+    mobile: str | None = None
+    if settings.sms_enabled:
+        if not body.mobile:
+            raise HTTPException(
+                status_code=422,
+                detail="enter a 10-digit Indian mobile number",
+            )
+        mobile = _normalize_mobile(body.mobile)
+        _require_indian_mobile(mobile)
 
     # -------------------------------------------------------------------------
     # Prevent duplicate real accounts
     # -------------------------------------------------------------------------
 
-    _require_indian_mobile(mobile)
     limiter.hit(
         f"signup-ip:{_client_ip(request)}",
         settings.signup_starts_per_hour_per_ip,
@@ -319,34 +333,28 @@ def signup_start(
             detail="email already registered",
         )
 
-    existing_mobile = db.scalars(
-        select(User).where(
-            User.mobile == mobile
-        )
-    ).first()
+    if mobile is not None:
+        existing_mobile = db.scalars(
+            select(User).where(
+                User.mobile == mobile
+            )
+        ).first()
 
-    if existing_mobile is not None:
-        raise HTTPException(
-            status_code=409,
-            detail="mobile already registered",
-        )
+        if existing_mobile is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="mobile already registered",
+            )
 
     # -------------------------------------------------------------------------
     # Remove previous unfinished signup for same email/mobile
     # -------------------------------------------------------------------------
 
+    same_person = SignupVerification.email == email
+    if mobile is not None:
+        same_person = same_person | (SignupVerification.mobile == mobile)
     old_signups = db.scalars(
-        select(SignupVerification).where(
-            (
-                SignupVerification.email
-                == email
-            )
-            |
-            (
-                SignupVerification.mobile
-                == mobile
-            )
-        )
+        select(SignupVerification).where(same_person)
     ).all()
 
     for old in old_signups:
@@ -360,7 +368,8 @@ def signup_start(
 
     signup = SignupVerification(
         email=email,
-        mobile=mobile,
+        # The column is required; "" marks a signup without a mobile step.
+        mobile=mobile or "",
         display_name=body.display_name.strip(),
         password_hash=hash_password(
             body.password
@@ -395,19 +404,11 @@ def signup_start(
         )
     )
 
-    signup.mobile_otp_hash = (
-        _otp_hash(
-            signup.id,
-            "mobile",
-            mobile_otp,
-        )
-    )
+    if mobile is not None:
+        signup.mobile_otp_hash = _otp_hash(signup.id, "mobile", mobile_otp)
+        signup.mobile_otp_expires_at = expires_at
 
     signup.email_otp_expires_at = (
-        expires_at
-    )
-
-    signup.mobile_otp_expires_at = (
         expires_at
     )
 
@@ -424,9 +425,10 @@ def signup_start(
     # use "Resend code" instead of starting over.
     try:
         _send_email_otp(email, email_otp)
-        _send_mobile_otp(mobile, mobile_otp)
-        for channel in ("email", "mobile"):
-            _start_resend_cooldown(signup.id, channel)
+        _start_resend_cooldown(signup.id, "email")
+        if mobile is not None:
+            _send_mobile_otp(mobile, mobile_otp)
+            _start_resend_cooldown(signup.id, "mobile")
     except DeliveryError as exc:
         record_event(db, None, "auth.otp.send_failed", {"signup_id": signup.id})
         raise HTTPException(
@@ -438,7 +440,7 @@ def signup_start(
     return SignupStartOut(
         signup_id=signup.id,
         email=signup.email,
-        mobile=signup.mobile,
+        mobile=mobile,
         email_verified=False,
         mobile_verified=False,
     )
@@ -551,6 +553,12 @@ def verify_signup_mobile(
         body.signup_id,
     )
 
+    if not signup.mobile:
+        raise HTTPException(
+            status_code=409,
+            detail="this signup has no mobile step",
+        )
+
     if signup.mobile_verified:
         return SignupVerifyOut(
             signup_id=signup.id,
@@ -637,7 +645,8 @@ def signup_complete(
     db: Session = Depends(get_db),
 ) -> TokenOut:
     """
-    Create the real user only after BOTH verification steps succeed.
+    Create the real user only after the email, and the mobile if this
+    signup has one, are verified.
     """
 
     signup = _get_signup(
@@ -653,13 +662,15 @@ def signup_complete(
             ),
         )
 
-    if not signup.mobile_verified:
+    if signup.mobile and not signup.mobile_verified:
         raise HTTPException(
             status_code=400,
             detail=(
                 "mobile verification required"
             ),
         )
+
+    mobile = signup.mobile or None
 
     # Re-check uniqueness to prevent races.
     existing_email = db.scalars(
@@ -674,21 +685,22 @@ def signup_complete(
             detail="email already registered",
         )
 
-    existing_mobile = db.scalars(
-        select(User).where(
-            User.mobile == signup.mobile
-        )
-    ).first()
+    if mobile is not None:
+        existing_mobile = db.scalars(
+            select(User).where(
+                User.mobile == mobile
+            )
+        ).first()
 
-    if existing_mobile is not None:
-        raise HTTPException(
-            status_code=409,
-            detail="mobile already registered",
-        )
+        if existing_mobile is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="mobile already registered",
+            )
 
     user = User(
         email=signup.email,
-        mobile=signup.mobile,
+        mobile=mobile,
         password_hash=(
             signup.password_hash
         ),
@@ -696,7 +708,7 @@ def signup_complete(
             signup.display_name
         ),
         email_verified=True,
-        mobile_verified=True,
+        mobile_verified=mobile is not None,
         status="active",
     )
 
@@ -705,7 +717,6 @@ def signup_complete(
 
     user_id = user.id
     email = user.email
-    mobile = user.mobile
 
     # Pending signup no longer needed.
     db.delete(signup)
@@ -721,7 +732,7 @@ def signup_complete(
             "email": email,
             "mobile": mobile,
             "email_verified": True,
-            "mobile_verified": True,
+            "mobile_verified": mobile is not None,
         },
     )
 
@@ -860,10 +871,7 @@ def login(
     # Require verified account
     # -------------------------------------------------------------------------
 
-    if (
-        not user.email_verified
-        or not user.mobile_verified
-    ):
+    if not _account_verified(user):
         raise HTTPException(
             status_code=403,
             detail=(
@@ -1017,10 +1025,7 @@ def refresh(
             detail="account inactive",
         )
 
-    if (
-        not user.email_verified
-        or not user.mobile_verified
-    ):
+    if not _account_verified(user):
         raise HTTPException(
             status_code=403,
             detail=(
@@ -1164,6 +1169,13 @@ def _verify_totp(
 # =============================================================================
 
 
+@router.get("/auth/options", response_model=AuthOptionsOut)
+def auth_options() -> AuthOptionsOut:
+    """What sign-up and recovery ask for, so the app can hide the mobile
+    steps while SMS is off."""
+    return AuthOptionsOut(sms_enabled=settings.sms_enabled)
+
+
 @router.post("/auth/signup/resend", response_model=SignupResendOut)
 def resend_signup_code(
     body: SignupResendIn,
@@ -1173,6 +1185,8 @@ def resend_signup_code(
     attempt counter resets; sends are capped per contact per hour."""
     signup = _get_signup(db, body.signup_id)
     channel = body.channel
+    if channel == "mobile" and not signup.mobile:
+        raise HTTPException(status_code=409, detail="this signup has no mobile step")
     if getattr(signup, f"{channel}_verified"):
         raise HTTPException(status_code=409, detail=f"{channel} already verified")
 

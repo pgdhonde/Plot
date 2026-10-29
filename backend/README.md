@@ -37,7 +37,16 @@ Continuity & Support Platform API, following `.kiro/specs/tijori-platform/`.
 
 Set `TIJORI_ENVIRONMENT=production`. The app then **refuses to start** unless
 `TIJORI_JWT_SECRET` (32+ chars) and `TIJORI_CORS_ORIGINS` (explicit origins)
-are set (and, as everywhere, a PostgreSQL `TIJORI_DATABASE_URL`). API docs
+are set (and, as everywhere, a PostgreSQL `TIJORI_DATABASE_URL`). The 2Factor
+key is needed too unless `TIJORI_SMS_ENABLED=false` (email-only signup, and
+recovery by email code plus a backup code, until the SMS template is
+DLT-approved; the app asks `GET /api/v1/auth/options` and hides the mobile
+steps).
+
+Behind a hosting proxy (Render), set `TIJORI_TRUSTED_PROXY_HOPS=1` so the
+per-visitor limits see each visitor's address rather than the proxy's. Only
+the entry the proxy itself added is used; anything the visitor sent is
+ignored. Don't set it where the backend can be reached without the proxy. API docs
 are disabled and HSTS is sent. Build with `docker build -t tijori-backend .`
 (non-root image).
 

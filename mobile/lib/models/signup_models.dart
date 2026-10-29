@@ -11,11 +11,15 @@ class SignupSession {
 
   final String id;
   final String email;
-  final String mobile;
+
+  /// Null when signup has no mobile step (SMS is switched off on the server).
+  final String? mobile;
   final bool emailVerified;
   final bool mobileVerified;
 
-  bool get complete => emailVerified && mobileVerified;
+  bool get hasMobileStep => mobile != null;
+
+  bool get complete => emailVerified && (!hasMobileStep || mobileVerified);
 
   SignupSession copyWith({bool? emailVerified, bool? mobileVerified}) =>
       SignupSession(

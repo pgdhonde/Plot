@@ -199,7 +199,9 @@ def start_recovery(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> RecoveryStartOut:
-    """Send codes to the verified email and mobile."""
+    """Send a code to the verified email, and one to the verified mobile
+    while SMS is on and the account has one. Without the SMS code, recovery is
+    the email code plus a backup code (an operator decision while SMS is off)."""
     limiter.hit(f"recovery-start:{user.id}", 3, window_seconds=3600)
     _profile(db, user)
     if not _unused_codes(db, user.id):
@@ -207,11 +209,12 @@ def start_recovery(
             status_code=status.HTTP_409_CONFLICT,
             detail="No backup codes are set up for this account.",
         )
-    if not (user.email_verified and user.mobile_verified and user.mobile):
+    if not user.email_verified:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="A verified email and mobile number are needed to recover.",
+            detail="A verified email is needed to recover.",
         )
+    use_sms = get_settings().sms_enabled and bool(user.mobile) and user.mobile_verified
 
     session = RecoverySession(
         user_id=user.id,
@@ -224,21 +227,26 @@ def start_recovery(
     email_otp = auth._generate_otp()
     mobile_otp = auth._generate_otp()
     session.email_otp_hash = auth._otp_hash(session.id, "recovery-email", email_otp)
-    session.mobile_otp_hash = auth._otp_hash(session.id, "recovery-mobile", mobile_otp)
+    # "": this recovery has no SMS code (decided here, when it starts).
+    if use_sms:
+        session.mobile_otp_hash = auth._otp_hash(session.id, "recovery-mobile", mobile_otp)
     db.commit()
     try:
         auth._send_email_otp(user.email, email_otp)
-        auth._send_mobile_otp(user.mobile, mobile_otp)
+        if use_sms:
+            auth._send_mobile_otp(user.mobile, mobile_otp)
     except DeliveryError as exc:
         record_event(db, user.id, "recovery.otp.send_failed", {"recovery_id": session.id})
         raise HTTPException(
             status_code=502, detail=f"{exc}. Please try again in a moment."
         ) from None
-    record_event(db, user.id, "recovery.started", {"recovery_id": session.id})
+    record_event(
+        db, user.id, "recovery.started", {"recovery_id": session.id, "sms": use_sms}
+    )
     return RecoveryStartOut(
         recovery_id=session.id,
         email_hint=_hint_email(user.email),
-        mobile_hint=_hint_mobile(user.mobile),
+        mobile_hint=_hint_mobile(user.mobile) if use_sms else None,
     )
 
 
@@ -248,7 +256,7 @@ def verify_recovery(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> RecoveryTokenOut:
-    """Both codes right → a short-lived recovery token."""
+    """The codes right → a short-lived recovery token."""
     session = db.get(RecoverySession, body.recovery_id)
     if session is None or session.user_id != user.id or session.completed_at:
         raise HTTPException(status_code=404, detail="not found")
@@ -257,9 +265,12 @@ def verify_recovery(
     session.otp_attempts += 1
     ok = auth._verify_otp_hash(
         session.id, "recovery-email", body.email_otp, session.email_otp_hash
-    ) & auth._verify_otp_hash(
-        session.id, "recovery-mobile", body.mobile_otp, session.mobile_otp_hash
     )
+    # The SMS code is needed exactly when one was sent at the start.
+    if session.mobile_otp_hash:
+        ok &= auth._verify_otp_hash(
+            session.id, "recovery-mobile", body.mobile_otp or "", session.mobile_otp_hash
+        )
     if not ok:
         db.commit()
         record_event(db, user.id, "recovery.otp.wrong", {"recovery_id": session.id})

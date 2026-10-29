@@ -217,18 +217,37 @@ SecretKey? _userRootKey;// ignore: unused_field
   // Verified signup (email code + SMS code)
   // ---------------------------------------------------------------------------
 
-  /// Starts signup: the server sends a code to the email and to the mobile.
+  /// Whether the server sends SMS codes. While it doesn't (no DLT-approved
+  /// template yet), signup asks for the email only. Assumed on until
+  /// [loadAuthOptions] has asked.
+  bool smsEnabled = true;
+
+  Future<void> loadAuthOptions() async {
+    try {
+      final res = await api.get('/auth/options') as Map<String, dynamic>;
+      final enabled = res['sms_enabled'] as bool? ?? true;
+      if (enabled != smsEnabled) {
+        smsEnabled = enabled;
+        notifyListeners();
+      }
+    } catch (_) {
+      // Keep asking for the mobile; a server without SMS ignores it.
+    }
+  }
+
+  /// Starts signup: the server sends a code to the email, and to the mobile
+  /// if one is given and SMS is on.
   /// Throws [ApiException] (e.g. 409 already registered, 429 too many tries).
   Future<SignupSession> startSignup({
     required String displayName,
     required String email,
-    required String mobile,
+    String? mobile,
     required String password,
   }) async {
     final res = await api.post('/auth/signup/start', {
       'display_name': displayName,
       'email': email,
-      'mobile': mobile,
+      if (mobile != null) 'mobile': mobile,
       'password': password,
     }) as Map<String, dynamic>;
     // Memory only: lets the first Emergency Kit be saved without asking for
@@ -237,7 +256,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     return SignupSession(
       id: res['signup_id'] as String,
       email: res['email'] as String,
-      mobile: res['mobile'] as String,
+      mobile: res['mobile'] as String?,
       emailVerified: res['email_verified'] as bool,
       mobileVerified: res['mobile_verified'] as bool,
     );
@@ -2403,21 +2422,23 @@ SecretKey? _userRootKey;// ignore: unused_field
   // Recovery on a new device with a backup code (ADR-006)
   // ---------------------------------------------------------------------------
 
-  /// Step 1: the server sends codes to the verified email and mobile.
+  /// Step 1: the server sends a code to the verified email, and one to the
+  /// mobile while SMS is on.
   Future<RecoveryStart> startDeviceRecovery() async => RecoveryStart.fromJson(
       await api.post('/recovery/start', const <String, dynamic>{})
           as Map<String, dynamic>);
 
-  /// Step 2: both codes right → a recovery token (valid 10 minutes).
+  /// Step 2: the codes right → a recovery token (valid 10 minutes).
+  /// [mobileCode] is null when no SMS code was sent.
   Future<String> verifyDeviceRecovery({
     required String recoveryId,
     required String emailCode,
-    required String mobileCode,
+    String? mobileCode,
   }) async {
     final res = await api.post('/recovery/verify', {
       'recovery_id': recoveryId,
       'email_otp': emailCode.trim(),
-      'mobile_otp': mobileCode.trim(),
+      if (mobileCode != null) 'mobile_otp': mobileCode.trim(),
     }) as Map<String, dynamic>;
     return res['recovery_token'] as String;
   }

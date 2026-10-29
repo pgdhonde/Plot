@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     attachment_max_bytes: int = 10 * 1024 * 1024
 
     # Signup verification codes
+    # Off (TIJORI_SMS_ENABLED=false): signup asks for email only, no SMS is
+    # sent, and recovery uses the email code plus a backup code. For use until
+    # the SMS template is DLT-approved.
+    sms_enabled: bool = True
     # SMS via 2Factor.in. The key is a secret: set TIJORI_TWOFACTOR_API_KEY in
     # the server environment, never in the app.
     twofactor_api_key: str = ""
@@ -77,6 +81,13 @@ class Settings(BaseSettings):
     otp_sends_per_hour_per_contact: int = 5
     signup_starts_per_hour_per_ip: int = 10
 
+    # Proxies in front of the backend that add to X-Forwarded-For (Render: 1).
+    # The visitor's address is the entry that many places from the right; the
+    # entries further left are whatever the visitor sent and can't be
+    # trusted. 0: use the connection's own address (no proxy). Only set this
+    # when the backend can't be reached except through those proxies.
+    trusted_proxy_hops: int = 0
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
@@ -93,7 +104,7 @@ class Settings(BaseSettings):
                 raise ValueError("TIJORI_JWT_SECRET must be set to a 32+ char secret")
             if "*" in self.cors_origin_list:
                 raise ValueError("TIJORI_CORS_ORIGINS must list explicit origins")
-            if not self.twofactor_api_key:
+            if self.sms_enabled and not self.twofactor_api_key:
                 raise ValueError("TIJORI_TWOFACTOR_API_KEY is required to send SMS codes")
             if not (self.smtp_username and self.smtp_password):
                 raise ValueError(

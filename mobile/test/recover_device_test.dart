@@ -18,7 +18,8 @@ const _aCode = 'K7QF-2M9D-XR4T-8BHW-3NPA';
 /// The server's answer to the backup-code step.
 typedef _Package = http.Response Function();
 
-Future<List<String>> _pump(WidgetTester tester, _Package package) async {
+Future<List<String>> _pump(WidgetTester tester, _Package package,
+    {bool sms = true, List<Map>? verifyBodies}) async {
   tester.view.physicalSize = const Size(1080, 2400);
   tester.view.devicePixelRatio = 2.5;
   addTearDown(tester.view.reset);
@@ -31,11 +32,14 @@ Future<List<String>> _pump(WidgetTester tester, _Package package) async {
       client: MockClient((req) async {
         final path = req.url.path.replaceFirst('/api/v1', '');
         calls.add(path);
+        if (path == '/recovery/verify') {
+          verifyBodies?.add(jsonDecode(req.body) as Map);
+        }
         return switch (path) {
           '/recovery/start' => json({
               'recovery_id': 'rc1',
               'email_hint': 'p…@example.com',
-              'mobile_hint': '…0000',
+              'mobile_hint': sms ? '…0000' : null,
             }),
           '/recovery/verify' =>
             (jsonDecode(req.body) as Map)['email_otp'] == '111111'
@@ -88,6 +92,23 @@ void main() {
     await _confirmItsMe(tester, email: '999999');
     expect(find.textContaining("The codes don't match"), findsOneWidget);
     expect(find.text('Now enter a backup code'), findsNothing);
+  });
+
+  testWidgets('with SMS switched off, only the email code is asked for',
+      (tester) async {
+    final bodies = <Map>[];
+    await _pump(tester, () => http.Response('{}', 500),
+        sms: false, verifyBodies: bodies);
+    await tester.tap(find.text('Send codes'));
+    await tester.pumpAndSettle();
+    expect(find.text('We sent a code to p…@example.com.'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Code from your SMS'), findsNothing);
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Code from your email'), '111111');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(bodies.single.containsKey('mobile_otp'), isFalse);
+    expect(find.text('Now enter a backup code'), findsOneWidget);
   });
 
   testWidgets('a typo is caught on the phone, without a try', (tester) async {
