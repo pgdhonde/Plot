@@ -18,8 +18,8 @@ class Settings(BaseSettings):
     environment: str = "development"
     api_v1_prefix: str = "/api/v1"
 
-    # SQLite by default so the app runs anywhere; swap for Postgres in prod.
-    database_url: str = "sqlite:///./tijori.db"
+    # PostgreSQL only, in every environment: postgresql+psycopg://user:pass@host/db
+    database_url: str = ""
 
     # JWT / auth
     jwt_secret: str = _DEV_JWT_SECRET
@@ -83,13 +83,16 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _refuse_insecure_defaults(self) -> Settings:
+        if not self.database_url.startswith("postgresql"):
+            raise ValueError(
+                "TIJORI_DATABASE_URL must point to PostgreSQL "
+                "(postgresql+psycopg://user:password@host:5432/tijori)"
+            )
         if self.environment != "development":
             if self.jwt_secret == _DEV_JWT_SECRET or len(self.jwt_secret) < 32:
                 raise ValueError("TIJORI_JWT_SECRET must be set to a 32+ char secret")
             if "*" in self.cors_origin_list:
                 raise ValueError("TIJORI_CORS_ORIGINS must list explicit origins")
-            if self.database_url.startswith("sqlite"):
-                raise ValueError("TIJORI_DATABASE_URL must point to PostgreSQL")
             if not self.twofactor_api_key:
                 raise ValueError("TIJORI_TWOFACTOR_API_KEY is required to send SMS codes")
             if not (self.smtp_username and self.smtp_password):

@@ -180,8 +180,8 @@ def _aware_datetime(
     value: datetime | None,
 ) -> datetime | None:
     """
-    SQLite may return naive datetimes even though timezone=True
-    was requested.
+    Treat a datetime without a time zone as UTC (a safety net; the
+    columns store the time zone).
     """
 
     if value is None:

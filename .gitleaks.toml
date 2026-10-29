@@ -12,4 +12,6 @@ paths = [
 # The made-up password the mobile tests sign up with.
 regexes = [
   '''Correct-Horse-Battery-42''',
+  # The throwaway PostgreSQL that CI starts for the tests.
+  '''ci-only-password''',
 ]

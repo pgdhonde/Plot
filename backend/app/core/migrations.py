@@ -9,8 +9,6 @@ This stands in for Alembic until that dependency is approved (see ADR-001).
 """
 from __future__ import annotations
 
-import re
-
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
 
@@ -63,18 +61,10 @@ def _postgres_type(sql: str) -> str:
     return sql.replace("BLOB", "BYTEA").replace("DATETIME", "TIMESTAMP WITH TIME ZONE")
 
 
-def _sqlite_type(sql: str) -> str:
-    # SQLite won't drop a column that takes part in a foreign key, which
-    # would make downgrade impossible; it doesn't enforce them by default
-    # anyway. PostgreSQL keeps the references.
-    return re.sub(r"\s*REFERENCES \w+\(\w+\)", "", sql)
-
-
 def upgrade(engine: Engine) -> list[str]:
     """Add missing columns. Returns the ones added (for logging and tests)."""
     added: list[str] = []
     insp = inspect(engine)
-    postgres = engine.dialect.name == "postgresql"
     with engine.begin() as conn:
         for table, columns in ADDED_COLUMNS.items():
             if not insp.has_table(table):
@@ -83,7 +73,7 @@ def upgrade(engine: Engine) -> list[str]:
             for name, sql in columns:
                 if name in existing:
                     continue
-                kind = _postgres_type(sql) if postgres else _sqlite_type(sql)
+                kind = _postgres_type(sql)
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {kind}"))
                 added.append(f"{table}.{name}")
         # Existing tasks: done ones are in the "done" stage.
@@ -93,7 +83,7 @@ def upgrade(engine: Engine) -> list[str]:
 
 
 def downgrade(engine: Engine) -> None:
-    """Remove the ADR-001 columns and tables (SQLite 3.35+ or PostgreSQL)."""
+    """Remove the added columns and tables."""
     insp = inspect(engine)
     with engine.begin() as conn:
         for table, columns in ADDED_COLUMNS.items():

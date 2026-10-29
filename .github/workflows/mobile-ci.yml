@@ -2,10 +2,10 @@ name: Mobile CI
 
 on:
   pull_request:
-    paths: ["mobile/**", "backend/app/**", ".github/workflows/mobile-ci.yml"]
+    paths: ["mobile/**", "backend/app/**", "backend/pyproject.toml", ".github/workflows/mobile-ci.yml"]
   push:
     branches: [main, feat/tijori-full-app, feat/family-os-frontend-mockup]
-    paths: ["mobile/**", "backend/app/**", ".github/workflows/mobile-ci.yml"]
+    paths: ["mobile/**", "backend/app/**", "backend/pyproject.toml", ".github/workflows/mobile-ci.yml"]
 
 permissions:
   contents: read
@@ -46,6 +46,20 @@ jobs:
   web-build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # The served-website check runs the backend, which needs PostgreSQL.
+    services:
+      postgres:
+        image: postgres:17.6@sha256:00bc86618629af00d2937fdc5a5d63db3ff8450acf52f0636ec813c7f4902929
+        env:
+          POSTGRES_USER: tijori
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: tijori_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tijori" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      TIJORI_TEST_DATABASE_URL: postgresql+psycopg://tijori:ci-only-password@localhost:5432/tijori_test
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0

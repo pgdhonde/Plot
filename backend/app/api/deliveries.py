@@ -68,7 +68,7 @@ def _now() -> datetime:
 
 
 def _aware(value: datetime) -> datetime:
-    # SQLite drops tzinfo on read.
+    # A datetime without a time zone is UTC (safety net).
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 

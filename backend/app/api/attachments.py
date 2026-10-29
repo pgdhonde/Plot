@@ -229,6 +229,7 @@ def upsert_fields(
             RecordField.record_id == rec.id, RecordField.field_key.in_(keys | removed)
         )
     ).all()
+    cryptos = []
     for field in old:
         for wrapped in db.scalars(
             select(WrappedDEK).where(WrappedDEK.crypto_id == field.crypto_id)
@@ -237,7 +238,11 @@ def upsert_fields(
         crypto = db.get(ObjectCrypto, field.crypto_id)
         db.delete(field)
         if crypto is not None:
-            db.delete(crypto)
+            cryptos.append(crypto)
+    # The field and its wrapped keys point at the crypto row: they go first.
+    db.flush()
+    for crypto in cryptos:
+        db.delete(crypto)
     db.flush()
     insert_encrypted_fields(db, rec, body.fields, key)
     db.commit()

@@ -1,45 +1,83 @@
-"""Test fixtures: isolated in-memory DB per test and a reference client crypto."""
+"""Test fixtures: a PostgreSQL test database emptied before each test, and a
+reference client crypto.
+
+The tests use their own database, named in TIJORI_TEST_DATABASE_URL (from the
+environment or backend/.env). Its name must end in "_test": the tests empty
+it, so they refuse to run against the real one.
+"""
 from __future__ import annotations
 
 import base64
 import os
+from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from dotenv import dotenv_values
+from sqlalchemy.engine import make_url
 
-from app.core.db import Base, get_db
-from app.crypto import envelope
-from app.main import create_app
+TEST_DATABASE_URL = (
+    os.environ.get("TIJORI_TEST_DATABASE_URL")
+    or dotenv_values(Path(__file__).parents[1] / ".env").get("TIJORI_TEST_DATABASE_URL")
+    or ""
+)
+if not TEST_DATABASE_URL.startswith("postgresql"):
+    pytest.exit("Set TIJORI_TEST_DATABASE_URL to a PostgreSQL test database "
+                "(see README, Database)", returncode=4)
+if not (make_url(TEST_DATABASE_URL).database or "").endswith("_test"):
+    pytest.exit("TIJORI_TEST_DATABASE_URL must name a database ending in _test; "
+                "the tests empty it", returncode=4)
+# The app reads its database from here when imported below.
+os.environ["TIJORI_DATABASE_URL"] = TEST_DATABASE_URL
+
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+from sqlalchemy.orm import sessionmaker  # noqa: E402
+
+from app import models  # noqa: E402, F401  (registers the tables)
+from app.core.db import Base, engine, get_db  # noqa: E402
+from app.crypto import envelope  # noqa: E402
+from app.main import create_app  # noqa: E402
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _tables():
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
+    yield
+    engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _empty_tables(_tables):
+    names = ", ".join(t.name for t in Base.metadata.sorted_tables)
+    with engine.begin() as conn:
+        conn.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
 
 
 @pytest.fixture
 def client():
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-        future=True,
-    )
     TestingSession = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
-    Base.metadata.create_all(bind=engine)
+    sessions = []
 
     app = create_app()
 
     def override_get_db():
         db = TestingSession()
+        sessions.append(db)
         try:
             yield db
         finally:
             db.close()
 
     app.dependency_overrides[get_db] = override_get_db
-    # Avoid startup re-creating tables on the real engine.
+    # Tables are made once per run (above).
     app.router.on_startup.clear()
     with TestClient(app) as c:
         yield c
+    # Some tests borrow a session directly; close them so nothing holds a
+    # lock on the tables when the next test empties them.
+    for db in sessions:
+        db.close()
 
 
 def b64(b: bytes) -> str:

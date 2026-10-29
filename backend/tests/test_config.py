@@ -28,6 +28,7 @@ def test_secure_production_settings_load():
         {"jwt_secret": "short"},
         {"cors_origins": "*"},
         {"database_url": "sqlite:///./tijori.db"},
+        {"database_url": ""},
         {"twofactor_api_key": ""},
         {"smtp_password": ""},
         {"twofactor_base_url": "http://2factor.in/API/V1"},
@@ -36,3 +37,9 @@ def test_secure_production_settings_load():
 def test_insecure_production_settings_rejected(override):
     with pytest.raises(ValidationError):
         Settings(**{**SECURE, **override})
+
+
+@pytest.mark.parametrize("url", ["", "sqlite:///./tijori.db", "sqlite://"])
+def test_postgresql_only_even_in_development(url):
+    with pytest.raises(ValidationError, match="PostgreSQL"):
+        Settings(environment="development", database_url=url)

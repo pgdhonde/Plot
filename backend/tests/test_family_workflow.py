@@ -8,7 +8,8 @@ import json
 import pytest
 from sqlalchemy import create_engine, inspect, select, text
 
-from app.core.db import get_db
+from app.core.db import Base, get_db
+from app.core.db import engine as test_engine
 from app.core.migrations import downgrade, upgrade
 from app.core.ratelimit import limiter
 from app.crypto import envelope
@@ -318,23 +319,41 @@ def test_daily_checkin(client):
     assert client.get(url, headers=helper["headers"]).status_code == 404
 
 
-def test_migration_adds_columns_to_an_old_database(tmp_path):
-    engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}", future=True)
+@pytest.fixture
+def old_database():
+    """An empty area (schema) of the test database standing in for an
+    older Tijori database."""
+    with test_engine.begin() as conn:
+        conn.execute(text("DROP SCHEMA IF EXISTS migration_check CASCADE"))
+        conn.execute(text("CREATE SCHEMA migration_check"))
+    engine = create_engine(test_engine.url, future=True,
+                           connect_args={"options": "-csearch_path=migration_check"})
+    yield engine
+    engine.dispose()
+    with test_engine.begin() as conn:
+        conn.execute(text("DROP SCHEMA migration_check CASCADE"))
+
+
+def test_migration_adds_columns_to_an_old_database(old_database):
+    engine = old_database
     with engine.begin() as conn:
         conn.execute(text(
             "CREATE TABLE activities (id VARCHAR PRIMARY KEY, record_id VARCHAR, kind VARCHAR,"
             " priority VARCHAR, due VARCHAR, assignee_meta VARCHAR, status VARCHAR,"
-            " title_meta VARCHAR, ciphertext BLOB, crypto_id VARCHAR, created_at DATETIME)"
+            " title_meta VARCHAR, ciphertext BYTEA, crypto_id VARCHAR,"
+            " created_at TIMESTAMP WITH TIME ZONE)"
         ))
         conn.execute(text(
             "CREATE TABLE share_grants (id VARCHAR PRIMARY KEY, record_id VARCHAR,"
             " recipient_user_id VARCHAR, field_scope JSON, expires_at VARCHAR,"
-            " status VARCHAR, created_at DATETIME)"
+            " status VARCHAR, created_at TIMESTAMP WITH TIME ZONE)"
         ))
         conn.execute(text(
             "INSERT INTO activities (id, record_id, kind, priority, status)"
             " VALUES ('a1', 'r1', 'Task', 'Medium', 'Done'), ('a2', 'r1', 'Task', 'Low', 'Open')"
         ))
+    # As at startup: new tables first (the old two are kept), then columns.
+    Base.metadata.create_all(bind=engine)
 
     added = upgrade(engine)
     assert "activities.stage" in added and "share_grants.purpose" in added
@@ -344,6 +363,8 @@ def test_migration_adds_columns_to_an_old_database(tmp_path):
     assert stages == {"a1": "done", "a2": "planned"}
 
     downgrade(engine)
-    cols = {c["name"] for c in inspect(engine).get_columns("activities")}
+    insp = inspect(engine)
+    cols = {c["name"] for c in insp.get_columns("activities")}
     assert "stage" not in cols and "evidence_ciphertext" not in cols
+    assert not insp.has_table("link_sessions")
     assert Activity.__tablename__ == "activities"

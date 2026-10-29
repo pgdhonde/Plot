@@ -4,7 +4,7 @@ from __future__ import annotations
 import base64
 
 import pytest
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 
 from app.core.db import get_db
 from app.core.ratelimit import limiter
@@ -35,11 +35,8 @@ def _reset_limiter():
 
 
 def _db(client):
-    db = next(client.app.dependency_overrides[get_db]())
-    # Enforce foreign keys like PostgreSQL does, so leftovers fail loudly.
-    db.execute(text("PRAGMA foreign_keys=ON"))
-    assert db.execute(text("PRAGMA foreign_keys")).scalar() == 1
-    return db
+    # PostgreSQL enforces foreign keys, so leftovers fail loudly.
+    return next(client.app.dependency_overrides[get_db]())
 
 
 def _count(db, model, *where):

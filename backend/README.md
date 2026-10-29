@@ -36,10 +36,33 @@ Continuity & Support Platform API, following `.kiro/specs/tijori-platform/`.
 ## Production configuration
 
 Set `TIJORI_ENVIRONMENT=production`. The app then **refuses to start** unless
-`TIJORI_JWT_SECRET` (32+ chars), `TIJORI_CORS_ORIGINS` (explicit origins) and
-a PostgreSQL `TIJORI_DATABASE_URL` (`postgresql+psycopg://…`) are set. API docs
+`TIJORI_JWT_SECRET` (32+ chars) and `TIJORI_CORS_ORIGINS` (explicit origins)
+are set (and, as everywhere, a PostgreSQL `TIJORI_DATABASE_URL`). API docs
 are disabled and HSTS is sent. Build with `docker build -t tijori-backend .`
 (non-root image).
+
+## Database (PostgreSQL only)
+
+Tijori runs on PostgreSQL only, in every environment; the backend refuses to
+start without a PostgreSQL `TIJORI_DATABASE_URL`. Create a login, the
+database and a separate test database (as the `postgres` user in `psql`):
+
+```sql
+CREATE USER tijori WITH PASSWORD '<password>';
+CREATE DATABASE tijori OWNER tijori;
+CREATE DATABASE tijori_test OWNER tijori;
+```
+
+Then in `backend/.env` (not in git; write `@` in the password as `%40`):
+
+```
+TIJORI_DATABASE_URL=postgresql+psycopg://tijori:<password>@localhost:5432/tijori
+TIJORI_TEST_DATABASE_URL=postgresql+psycopg://tijori:<password>@localhost:5432/tijori_test
+```
+
+The backend creates its tables at startup. The tests use only the test
+database and empty it before every test; they refuse a database whose name
+doesn't end in `_test`.
 
 ## Run
 
@@ -77,7 +100,7 @@ updates weekly.
 ## Test
 
 ```bash
-.venv/bin/pytest
+.venv/bin/pytest      # needs TIJORI_TEST_DATABASE_URL (see Database)
 ```
 
 ## Layout
@@ -93,5 +116,4 @@ app/
 tests/         auth/keys, zero-knowledge records, authz+sharing, flows+privacy
 ```
 
-Default storage is SQLite (`tijori.db`) for portability; set
-`TIJORI_DATABASE_URL` to a PostgreSQL DSN for production.
+Storage is PostgreSQL (see Database).
