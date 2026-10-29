@@ -28,6 +28,10 @@ dev = [
     "pip-audit>=2.7",
 ]
 
+[tool.setuptools.packages.find]
+# Only the app is installed; web_dist/ holds the website files (ADR-008 Part 3).
+include = ["app*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # Tests import shared helpers from tests.conftest; plain `pytest` (as in CI)
