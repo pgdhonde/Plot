@@ -13,6 +13,9 @@ RUN useradd --create-home --uid 10001 tijori
 WORKDIR /app
 COPY --from=build /install /usr/local
 COPY app ./app
+# The website release (ADR-008), placed by the deploy step; see web_dist/README.md.
+COPY web_dist ./web_dist
+ENV TIJORI_WEB_ROOT=/app/web_dist
 USER tijori
 EXPOSE 8000
 # TIJORI_JWT_SECRET, TIJORI_DATABASE_URL (postgresql+psycopg://...) and TIJORI_CORS_ORIGINS must be

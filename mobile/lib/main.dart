@@ -21,10 +21,15 @@ import 'theme.dart';
 /// `adb reverse tcp:8000 tcp:8000` so the device's 127.0.0.1:8000 reaches the
 /// backend on this PC over USB. Override with
 /// `--dart-define=TIJORI_API=https://...` for other environments.
-const String kBaseUrl = String.fromEnvironment(
-  'TIJORI_API',
-  defaultValue: 'http://127.0.0.1:8000',
-);
+const String _configuredApi = String.fromEnvironment('TIJORI_API');
+
+/// The website talks to the server it was loaded from, on the same address
+/// (ADR-008), unless a build sets TIJORI_API.
+String get apiBaseUrl => _configuredApi.isNotEmpty
+    ? _configuredApi
+    : AppPlatform.isWeb
+        ? Uri.base.origin
+        : 'http://127.0.0.1:8000';
 
 void main() {
   runApp(const TijoriApp());
@@ -37,7 +42,7 @@ class TijoriApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return ChangeNotifierProvider(
       create: (_) => AppState(
-        api: ApiClient(baseUrl: kBaseUrl),
+        api: ApiClient(baseUrl: apiBaseUrl),
         crypto: CryptoService(),
         // The web keeps nothing in the browser yet (ADR-008 Part 1).
         store: AppPlatform.isWeb ? SecureStore(MemorySecureStorage()) : SecureStore(),

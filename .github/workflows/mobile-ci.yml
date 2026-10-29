@@ -2,10 +2,10 @@ name: Mobile CI
 
 on:
   pull_request:
-    paths: ["mobile/**", ".github/workflows/mobile-ci.yml"]
+    paths: ["mobile/**", "backend/app/**", ".github/workflows/mobile-ci.yml"]
   push:
     branches: [main, feat/tijori-full-app, feat/family-os-frontend-mockup]
-    paths: ["mobile/**", ".github/workflows/mobile-ci.yml"]
+    paths: ["mobile/**", "backend/app/**", ".github/workflows/mobile-ci.yml"]
 
 permissions:
   contents: read
@@ -42,10 +42,10 @@ jobs:
             echo "Use https for any non-local endpoint" && exit 1
           fi
 
-  # ADR-008: the website must load nothing from outside Tijori.
+  # ADR-008: the website — built once, checked, sealed and listed.
   web-build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
@@ -53,11 +53,35 @@ jobs:
           channel: stable
           flutter-version: 3.44.8
           cache: true
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
       - run: flutter pub get --enforce-lockfile
       - name: Build the website
         run: flutter build web --no-web-resources-cdn --no-wasm-dry-run
       - name: Nothing loaded from outside Tijori
         run: python3 -I tool/check_web_build.py build/web
+      - name: Seal the scripts and list the release check codes
+        run: python3 -I tool/finish_web_build.py build/web --commit "$GITHUB_SHA"
+      - name: Reproducible — a clean second build gives the same check codes
+        run: |
+          cp build/web/.well-known/tijori-release.json /tmp/first.json
+          flutter clean && flutter pub get --enforce-lockfile
+          flutter build web --no-web-resources-cdn --no-wasm-dry-run
+          python3 -I tool/finish_web_build.py build/web --commit "$GITHUB_SHA"
+          python3 -I tool/finish_web_build.py --compare /tmp/first.json build/web/.well-known/tijori-release.json
       # ADR-008 Part 2: the browser's storage lock, in a real (headless) Chrome.
       - name: Browser key storage
         run: python3 -I tool/test_browser_keys.py
+      # ADR-008 Part 3: the backend serving this build, in a real browser.
+      - name: Served with the security headers; tampering refused
+        run: |
+          python3 -m pip install --require-hashes -r ../backend/requirements.lock
+          python3 -m pip install --no-deps ../backend
+          python3 -I tool/test_web_served.py build/web --python python3
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tijori-web-${{ github.sha }}
+          path: mobile/build/web
+          include-hidden-files: true
+          retention-days: 90

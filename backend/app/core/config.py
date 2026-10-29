@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     # This flag is asserted by tests, not a runtime toggle for behaviour.
     zero_knowledge: bool = True
 
+    # Folder holding the website (the Flutter web build, ADR-008). Empty: the
+    # backend serves only the API.
+    web_root: str = ""
+
     # Comma-separated list of allowed browser origins. "*" is only accepted in
     # development.
     cors_origins: str = "*"

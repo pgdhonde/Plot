@@ -22,6 +22,7 @@ from app.api import (
     sharing,
 )
 from app.core.config import get_settings
+from app.core.web import WEB_HEADERS, is_website_path, mount_website
 from app.core.db import init_db
 
 settings = get_settings()
@@ -47,8 +48,16 @@ def create_app() -> FastAPI:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
-        # API responses carry ciphertext and metadata; never cache them.
-        response.headers.setdefault("Cache-Control", "no-store")
+        # Only Tijori's own code may run (ADR-008), on every response.
+        for name, value in WEB_HEADERS.items():
+            response.headers.setdefault(name, value)
+        if is_website_path(request.url.path, settings.api_v1_prefix):
+            # Website files: the browser re-checks each time, so a release
+            # reaches everyone at once.
+            response.headers.setdefault("Cache-Control", "no-cache")
+        else:
+            # API responses carry ciphertext and metadata; never cache them.
+            response.headers.setdefault("Cache-Control", "no-store")
         if settings.environment != "development":
             response.headers.setdefault(
                 "Strict-Transport-Security", "max-age=63072000; includeSubDomains"
@@ -176,6 +185,9 @@ def create_app() -> FastAPI:
             "zero_knowledge": settings.zero_knowledge,
             "crypto_version": 2,
         }
+
+    # The website, last: API routes always win (ADR-008).
+    mount_website(app, settings.web_root)
 
     @app.on_event("startup")
     def _startup() -> None:

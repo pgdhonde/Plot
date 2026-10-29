@@ -10,3 +10,7 @@ build/
 # Firebase service-account key: a secret, never commit
 *firebase-adminsdk*.json
 firebase-service-account.json
+
+# The website release goes here at deploy time (see web_dist/README.md).
+web_dist/*
+!web_dist/README.md
