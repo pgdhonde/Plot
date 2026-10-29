@@ -83,13 +83,12 @@ void main() {
     expect(TijoriTheme.build().textTheme.bodyMedium!.fontFamily, 'Roboto');
   });
 
-  testWidgets('the banner says details are locked, with no unlock buttons',
+  testWidgets('the banner offers to unlock this browser (ADR-008 Part 2)',
       (tester) async {
     await _pump(tester, _state(), const HomeShell());
     expect(find.textContaining("This browser can't open your details yet"),
         findsOneWidget);
-    expect(find.text('Link with my phone'), findsNothing);
-    expect(find.text('Use a backup code'), findsNothing);
+    expect(find.text('Link with my phone'), findsOneWidget);
   });
 
   testWidgets('More hides app-only items and says the apps are safest',

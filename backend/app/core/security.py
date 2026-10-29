@@ -53,25 +53,37 @@ def _create_token(sub: str, token_type: str, expires: timedelta, extra: dict | N
 
 
 def create_access_token(
-    user_id: str, extra: dict | None = None, device_id: str | None = None
+    user_id: str,
+    extra: dict | None = None,
+    device_id: str | None = None,
+    session_end: int | None = None,
 ) -> str:
     """[device_id] ties the token to a device (ADR-007): removing the device
-    stops it at once."""
+    stops it at once. [session_end] (Unix time) ends a web sign-in for good
+    (ADR-008): no token outlives it."""
     claims = dict(extra or {})
     if device_id:
         claims["did"] = device_id
-    return _create_token(
-        user_id, "access", timedelta(minutes=settings.access_token_minutes), claims
-    )
+    lifetime = timedelta(minutes=settings.access_token_minutes)
+    if session_end is not None:
+        claims["sx"] = session_end
+        left = session_end - int(datetime.now(timezone.utc).timestamp())
+        lifetime = min(lifetime, timedelta(seconds=max(left, 0)))
+    return _create_token(user_id, "access", lifetime, claims)
 
 
-def create_refresh_token(user_id: str, device_id: str | None = None) -> str:
-    return _create_token(
-        user_id,
-        "refresh",
-        timedelta(days=settings.refresh_token_days),
-        {"did": device_id} if device_id else None,
-    )
+def create_refresh_token(
+    user_id: str, device_id: str | None = None, session_end: int | None = None
+) -> str:
+    claims: dict = {}
+    if device_id:
+        claims["did"] = device_id
+    lifetime = timedelta(days=settings.refresh_token_days)
+    if session_end is not None:
+        claims["sx"] = session_end
+        left = session_end - int(datetime.now(timezone.utc).timestamp())
+        lifetime = min(lifetime, timedelta(seconds=max(left, 0)))
+    return _create_token(user_id, "refresh", lifetime, claims or None)
 
 
 def decode_token(token: str) -> dict:

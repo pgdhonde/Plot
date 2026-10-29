@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api_client.dart';
 import '../core/app_lock.dart';
+import '../core/platform.dart';
 import '../core/screen_security.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
@@ -382,6 +384,7 @@ class _AppLockLayerState extends State<AppLockLayer>
     with WidgetsBindingObserver {
   late final AppState _state = context.read<AppState>();
   StreamSubscription<void>? _screenOff;
+  Timer? _webClock;
   bool _covered = false;
   bool _wasLocked = false;
 
@@ -393,6 +396,17 @@ class _AppLockLayerState extends State<AppLockLayer>
     _screenOff = ScreenSecurity.instance.screenOff
         .listen((_) => _state.screenTurnedOff());
     _state.addListener(_onState);
+    if (AppPlatform.isWeb) {
+      // Lock after 10 minutes without use; sign out after 12 hours.
+      _webClock = Timer.periodic(
+          const Duration(seconds: 30), (_) => _state.webTick(DateTime.now()));
+      HardwareKeyboard.instance.addHandler(_onKey);
+    }
+  }
+
+  bool _onKey(KeyEvent _) {
+    _state.webActivity(DateTime.now());
+    return false;
   }
 
   void _onState() {
@@ -428,18 +442,29 @@ class _AppLockLayerState extends State<AppLockLayer>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _screenOff?.cancel();
+    _webClock?.cancel();
+    if (AppPlatform.isWeb) HardwareKeyboard.instance.removeHandler(_onKey);
     _state.removeListener(_onState);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
+    final page = Stack(
       textDirection: TextDirection.ltr,
       children: [
         widget.child,
         if (_covered) const Positioned.fill(child: PrivacyCover()),
       ],
+    );
+    if (!AppPlatform.isWeb) return page;
+    void used(PointerEvent _) => _state.webActivity(DateTime.now());
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: used,
+      onPointerHover: used,
+      onPointerSignal: used,
+      child: page,
     );
   }
 }

@@ -782,6 +782,9 @@ class DeviceKey(Base):
         nullable=True,
 
     )
+    # app | browser | browser-temporary (ADR-008). Temporary browsers keep
+    # nothing and are removed when their 12-hour sign-in ends.
+    kind: Mapped[str] = mapped_column(String(24), default="app")
 
 
 
@@ -1275,5 +1278,6 @@ class LinkSession(Base):
     # The root key sealed for the new device, until it collects it.
     sealed: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     approved_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    device_kind: Mapped[str] = mapped_column(String(24), default="app")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

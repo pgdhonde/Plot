@@ -12,6 +12,7 @@ import '../models/device_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import 'lock_screen.dart';
+import 'web_trust.dart';
 
 /// "123456" → "123 456", easier to read aloud.
 String _spaced(String code) => '${code.substring(0, 3)} ${code.substring(3)}';
@@ -119,6 +120,8 @@ class _LinkThisDeviceScreenState extends State<LinkThisDeviceScreen> {
       if (done && mounted) {
         _poll?.cancel();
         final messenger = ScaffoldMessenger.of(context);
+        if (AppPlatform.isWeb) await askTrustThisBrowser(context);
+        if (!mounted) return;
         Navigator.of(context).pop();
         messenger.showSnackBar(const SnackBar(
             content: Text('This device is linked. Your details can be read '

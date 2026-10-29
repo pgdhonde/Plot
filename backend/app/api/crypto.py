@@ -31,11 +31,16 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_token_device_id
+from app.api.deps import get_current_user, get_token_device_id, get_token_session_end
 from app.core.security import verify_password
 from app.core.ratelimit import limiter
 from app.services.device_list import current_list, store_signed_list
-from app.services.devices import remove_device, require_device_slot, tokens_for
+from app.services.devices import (
+    active_device,
+    remove_device,
+    require_device_slot,
+    tokens_for,
+)
 from app.core.db import get_db
 from app.models import (
     AccountCryptoProfile,
@@ -475,6 +480,7 @@ def list_devices(
                     device.device_public_key
                 ),
                 status=device.status,
+                kind=device.kind,
                 created_at=device.created_at,
                 last_seen_at=device.last_seen_at,
                 this_device=device.id == this_device,
@@ -492,6 +498,7 @@ def enroll_device(
     body: DeviceEnrollIn,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    session_end: int | None = Depends(get_token_session_end),
 ) -> DeviceEnrollOut:
     """
     Register a new trusted device after client-side recovery.
@@ -584,6 +591,7 @@ def enroll_device(
             "X25519+HKDF-SHA256+AES-256-GCM"
         ),
         status="active",
+        kind=body.device_kind,
         last_seen_at=datetime.now(
             timezone.utc
         ),
@@ -617,7 +625,7 @@ def enroll_device(
     record_event(db, user.id, "recovery.completed",
                  {"device_name": device.device_name})
 
-    tokens = tokens_for(user.id, device.id)
+    tokens = tokens_for(user.id, device.id, session_end)
     return DeviceEnrollOut(
         device_id=device.id,
         status="active",
@@ -652,6 +660,27 @@ def remove(
         return {"status": "already_removed", "device_id": device.id}
     remove_device(db, user, device)
     return {"status": "removed", "device_id": device.id}
+
+
+@router.post("/devices/{device_id}/trust")
+def trust_browser(
+    device_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    this_device: str | None = Depends(get_token_device_id),
+) -> dict:
+    """"Trust this browser": a temporary browser becomes a kept one. Only the
+    browser itself can ask, from its own sign-in (ADR-008)."""
+    device = active_device(db, user.id, device_id)
+    if device is None or device.id != this_device:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="device not found")
+    if device.kind != "browser-temporary":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="Only a temporary browser can be trusted.")
+    device.kind = "browser"
+    db.commit()
+    record_event(db, user.id, "device.browser.trusted", {"device_id": device.id})
+    return {"status": "trusted", "device_id": device.id}
 
 
 @router.post("/devices/{device_id}/revoke", include_in_schema=False)

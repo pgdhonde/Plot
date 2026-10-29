@@ -1,6 +1,8 @@
 """Shared API dependencies."""
 from __future__ import annotations
 
+import time
+
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
@@ -12,6 +14,8 @@ from app.services.devices import active_device, touch
 
 # The app signs out and deletes its keys when it sees this (ADR-007).
 DEVICE_REMOVED = "This device was removed from your account."
+# A web sign-in is over after 12 hours (ADR-008).
+WEB_SESSION_OVER = "Your web sign-in has ended. Please sign in again."
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -30,6 +34,8 @@ def get_current_user(
         ) from None
     if payload.get("type") != "access":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="wrong token type")
+    if payload.get("sx") is not None and time.time() >= payload["sx"]:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=WEB_SESSION_OVER)
     user = db.get(User, payload.get("sub"))
     if user is None or user.status != "active":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="user not found")
@@ -43,6 +49,18 @@ def get_current_user(
             )
         touch(db, device)
     return user
+
+
+def get_token_session_end(
+    creds: HTTPAuthorizationCredentials | None = Depends(bearer),
+) -> int | None:
+    """When the current web sign-in ends (ADR-008), if it is one."""
+    if creds is None:
+        return None
+    try:
+        return decode_token(creds.credentials).get("sx")
+    except ValueError:
+        return None
 
 
 def get_token_device_id(

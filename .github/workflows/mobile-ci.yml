@@ -58,3 +58,6 @@ jobs:
         run: flutter build web --no-web-resources-cdn --no-wasm-dry-run
       - name: Nothing loaded from outside Tijori
         run: python3 -I tool/check_web_build.py build/web
+      # ADR-008 Part 2: the browser's storage lock, in a real (headless) Chrome.
+      - name: Browser key storage
+        run: python3 -I tool/test_browser_keys.py

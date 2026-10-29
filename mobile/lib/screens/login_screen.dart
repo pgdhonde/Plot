@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api_client.dart';
+import '../core/platform.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import 'verify_signup_screen.dart';
@@ -30,7 +31,8 @@ class _LoginScreenState extends State<LoginScreen> {
   final _email = TextEditingController();
   final _mobile = TextEditingController();
   final _password = TextEditingController();
-  bool _register = true;
+  // On the web, accounts are created in the app (ADR-008).
+  bool _register = !AppPlatform.isWeb;
   bool _starting = false;
   String? _signupError;
 
@@ -132,6 +134,14 @@ class _LoginScreenState extends State<LoginScreen> {
                       style: TextStyle(color: TijoriTheme.muted, height: 1.5),
                     ),
                     const SizedBox(height: 32),
+                    if (state.webSessionEnded) ...[
+                      const Text(
+                        'Your web sign-in ended after 12 hours. Please sign '
+                        'in again.',
+                        style: TextStyle(color: TijoriTheme.muted),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     if (state.deviceWasRemoved) ...[
                       Container(
                         padding: const EdgeInsets.all(12),
@@ -242,17 +252,28 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ? 'Send verification codes'
                                   : 'Create account'),
                     ),
-                    TextButton(
-                      onPressed: busy
-                          ? null
-                          : () => setState(() {
-                                _register = !_register;
-                                _signupError = null;
-                              }),
-                      child: Text(_register
-                          ? 'I already have an account'
-                          : 'Create a new account'),
-                    ),
+                    if (AppPlatform.isWeb)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 12),
+                        child: Text(
+                          'New to Tijori? Create your account in the Tijori '
+                          'app, then sign in here.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: TijoriTheme.muted),
+                        ),
+                      )
+                    else
+                      TextButton(
+                        onPressed: busy
+                            ? null
+                            : () => setState(() {
+                                  _register = !_register;
+                                  _signupError = null;
+                                }),
+                        child: Text(_register
+                            ? 'I already have an account'
+                            : 'Create a new account'),
+                      ),
                   ],
                 ),
               ),

@@ -9,7 +9,9 @@ import '../core/crypto_service.dart';
 import '../models/recovery_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../core/platform.dart';
 import 'emergency_kit_screen.dart';
+import 'web_trust.dart';
 
 enum _Step { confirm, code, done }
 
@@ -129,6 +131,7 @@ class _RecoverDeviceScreenState extends State<RecoverDeviceScreen> {
             recoveryToken: _token!, code: _backupCode.text);
         _backupCode.clear();
         setState(() => _step = _Step.done);
+        if (AppPlatform.isWeb && mounted) await askTrustThisBrowser(context);
       } on DeviceEnrolmentPending {
         _backupCode.clear();
         setState(() {

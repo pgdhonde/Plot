@@ -36,6 +36,12 @@ ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
     "share_grants": [
         ("purpose", "VARCHAR(24) NOT NULL DEFAULT ''"),
     ],
+    "link_sessions": [
+        ("device_kind", "VARCHAR(24) NOT NULL DEFAULT 'app'"),
+    ],
+    "device_keys": [
+        ("kind", "VARCHAR(24) NOT NULL DEFAULT 'app'"),
+    ],
     "account_crypto_profiles": [
         ("signing_public_key", "BLOB"),
         ("encrypted_signing_private_key", "BLOB"),

@@ -1,5 +1,5 @@
 {
-  "envelope_version": 6,
+  "envelope_version": 7,
   "note": "Regenerate only with a reviewed envelope version bump (see crypto_rules_test.dart).",
   "functions": {
     "randomBytes": "7f522255f425116d1b5b9e622229e368cf6a06c60403e5ae732d15502c6497f1",
@@ -46,6 +46,7 @@
     "backupCodeLookupId": "3d4267b1f39ad5cf8ed2df3647938f5724b9fce74cb6bbb8b7276889acca0ed3",
     "_backupCodeAad": "ebf396a1775ba0da63172fce8cd51dad04cb47fa28925cdda1ff6f42eb11c0da",
     "lockRootKeyWithBackupCode": "5c7bc28a75f2f3f1d638b0b2e66a3bbeb73d85d6db3a6f50e36292a2baf141f4",
-    "unlockRootKeyWithBackupCode": "a24d0f6368192dab9f68fa8184255e2e6f164cc2575a1f83e137d9c85ecc2007"
+    "unlockRootKeyWithBackupCode": "a24d0f6368192dab9f68fa8184255e2e6f164cc2575a1f83e137d9c85ecc2007",
+    "file:web/tijori_keys.js": "4faa1c8cd8b2e967c2eea994f2c011db307b82144fb4aeb3773d25136a37ac8e"
   }
 }

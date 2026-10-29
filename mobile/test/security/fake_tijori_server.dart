@@ -93,6 +93,12 @@ class FakeTijoriServer {
   /// a dishonest server would.
   String? swapLinkKey;
 
+  /// When set, every request is refused as a web sign-in past its 12 hours.
+  bool webSessionOver = false;
+
+  /// Browsers trusted with "Trust this browser" (ADR-008).
+  final trusted = <String>[];
+
   /// Every device enrolment the app sent.
   final enrolments = <Map<String, dynamic>>[];
 
@@ -120,6 +126,10 @@ class FakeTijoriServer {
     if (offline) throw http.ClientException('offline', req.url);
     final path = req.url.path.replaceFirst('/api/v1', '');
     requests.add(RecordedRequest(req.method, path, req.headers, req.body));
+    if (webSessionOver) {
+      return http.Response(
+          '{"detail":"Your web sign-in has ended. Please sign in again."}', 401);
+    }
     if (deviceRemoved &&
         req.headers['Authorization'] == 'Bearer $deviceToken') {
       return http.Response(
@@ -287,6 +297,10 @@ class FakeTijoriServer {
           'access_token': 'linked-device-token',
           'refresh_token': 'linked-device-refresh',
         };
+      case ('POST', final p)
+          when p.startsWith('/devices/') && p.endsWith('/trust'):
+        trusted.add(p.split('/')[2]);
+        return {'status': 'trusted'};
       case ('POST', final p) when p.endsWith('/confirm-request'):
         return _noContent;
       case ('POST', '/recovery/start'):

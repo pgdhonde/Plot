@@ -16,6 +16,10 @@ import '../core/api_client.dart';
 
 import '../core/app_lock.dart';
 
+import '../core/browser_keys.dart';
+
+import '../core/platform.dart';
+
 import '../core/confirm_pictures.dart';
 
 import '../core/crypto_service.dart';
@@ -84,6 +88,7 @@ class AppState extends ChangeNotifier {
 
   }) {
     api.onDeviceRemoved = () => unawaited(_onDeviceRemoved());
+    api.onWebSessionEnded = () => unawaited(_endWebSession());
   }
 
 
@@ -364,6 +369,8 @@ SecretKey? _userRootKey;// ignore: unused_field
           'email': email,
 
           'password': password,
+          // A web sign-in ends after 12 hours (ADR-008).
+          if (AppPlatform.isWeb) 'client': 'web',
           // Ties the sign-in to this device if it has keys (ADR-007).
           if (await _deviceIdFor(email) case final id?) 'device_id': id,
 
@@ -935,6 +942,16 @@ SecretKey? _userRootKey;// ignore: unused_field
     email = (me['email'] ?? '') as String;
     store.scopeToUser(userId);
     await store.saveUserIdForEmail(email, userId!);
+    if (AppPlatform.isWeb) {
+      webSignedInAt ??= DateTime.now();
+      webLastActivity = DateTime.now();
+      webSessionEnded = false;
+      try {
+        await browserKeys.rememberAccount(email, userId!);
+      } catch (_) {
+        // Storage blocked (private window): nothing is remembered.
+      }
+    }
 
     String? serverKey;
     try {
@@ -952,6 +969,9 @@ SecretKey? _userRootKey;// ignore: unused_field
   }
 
   Future<bool> _restoreLocalCryptoIdentity({String? expectedPublicKey}) async {
+    if (AppPlatform.isWeb) {
+      return _restoreBrowserKeys(expectedPublicKey: expectedPublicKey);
+    }
     try {
       final encryptedPrivate = await store.readAccountEncryptedPrivateKey();
       final privateNonce = await store.readAccountPrivateKeyNonce();
@@ -1126,6 +1146,11 @@ SecretKey? _userRootKey;// ignore: unused_field
 
 
   Future<void> logout() async {
+    if (AppPlatform.isWeb) {
+      await store.wipeCryptoIdentity();
+      webTrusted = false;
+      webSignedInAt = null;
+    }
     // Reminders show decrypted titles: never leave them for the next user.
     await reminders.cancelAll().catchError((_) {});
 
@@ -2477,6 +2502,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     _pendingEnrolment = {
       'device_id': _newId(),
       'device_name': _deviceName(),
+      if (AppPlatform.isWeb) 'device_kind': 'browser-temporary',
       'device_public_key': base64Encode(devicePublicKey.bytes),
       'wrapped_urk': deviceWrappedUrk.ciphertext,
       'wrapped_urk_nonce': deviceWrappedUrk.nonce,
@@ -2550,6 +2576,8 @@ SecretKey? _userRootKey;// ignore: unused_field
 
   /// Tijori went to the background.
   void appPaused(DateTime now) {
+    // The web locks on idle time instead (webTick).
+    if (AppPlatform.isWeb) return;
     if (!authenticated || locked || OutsideApp.active) return;
     _wentAway ??= now;
   }
@@ -2573,6 +2601,15 @@ SecretKey? _userRootKey;// ignore: unused_field
 
   /// Clears the keys and decrypted details from memory.
   void lock() {
+    if (AppPlatform.isWeb && !webTrusted) {
+      // A temporary browser keeps nothing to unlock with (ADR-008).
+      unawaited(logout());
+      return;
+    }
+    if (AppPlatform.isWeb) {
+      // Its keys come back from the storage lock after the password.
+      unawaited(store.wipeCryptoIdentity());
+    }
     locked = true;
     revealAllowed = false;
     _wentAway = null;
@@ -2715,6 +2752,15 @@ SecretKey? _userRootKey;// ignore: unused_field
 
   /// This device's ID for [email]'s account, if it has keys here.
   Future<String?> _deviceIdFor(String email) async {
+    if (AppPlatform.isWeb) {
+      // A trusted browser remembers its device (ADR-008).
+      try {
+        final uid = await browserKeys.account(email.trim());
+        return uid == null ? null : await browserKeys.deviceId(uid);
+      } catch (_) {
+        return null;
+      }
+    }
     final uid = await store.readUserIdForEmail(email.trim());
     if (uid == null) return null;
     store.scopeToUser(uid);
@@ -2944,6 +2990,7 @@ SecretKey? _userRootKey;// ignore: unused_field
       'device_id': deviceId,
       'device_name': name,
       'device_public_key': publicKey,
+      if (AppPlatform.isWeb) 'device_kind': 'browser-temporary',
     }) as Map<String, dynamic>;
     final sessionId = res['session_id'] as String;
     _linkDeviceKeyPair = pair;
@@ -3224,6 +3271,101 @@ SecretKey? _userRootKey;// ignore: unused_field
     await api.post('/devices/link-sessions/${request.sessionId}/approve',
         {'sealed': sealed.toJson()});
     await _signDeviceList(add: {request.deviceId: request.devicePublicKey});
+  }
+
+  // ---------------------------------------------------------------------------
+  // The browser (ADR-008 Part 2)
+  // ---------------------------------------------------------------------------
+
+  BrowserKeys? _browserKeys;
+  BrowserKeys get browserKeys => _browserKeys ??= BrowserKeys();
+
+  @visibleForTesting
+  set debugBrowserKeys(BrowserKeys keys) => _browserKeys = keys;
+
+  /// This browser keeps the root key under its storage lock ("Trust this
+  /// browser"). Otherwise it's temporary: nothing kept, gone with the tab.
+  bool webTrusted = false;
+
+  /// The web sign-in ends 12 hours after it starts, and locks after 10
+  /// minutes without use (ADR-008).
+  static const webIdleLock = Duration(minutes: 10);
+  static const webSessionLength = Duration(hours: 12);
+  DateTime? webSignedInAt;
+  DateTime webLastActivity = DateTime.now();
+
+  /// Set when the 12 hours ran out; the sign-in screen says so.
+  bool webSessionEnded = false;
+
+  /// A trusted browser: opens the saved root key and this account's key.
+  Future<bool> _restoreBrowserKeys({String? expectedPublicKey}) async {
+    final uid = userId;
+    if (uid == null) return false;
+    try {
+      final urkBytes = await browserKeys.open(uid);
+      if (urkBytes == null) return false;
+      final profile = await api.get('/crypto/profile') as Map<String, dynamic>;
+      final accountPublic =
+          base64Decode(profile['account_public_key'] as String);
+      final urk = SecretKey(urkBytes);
+      final pair = await X25519().newKeyPairFromSeed(await crypto.decryptSecret(
+        wrappingKey: urk,
+        ciphertext: profile['encrypted_account_private_key'] as String,
+        nonce: profile['private_key_nonce'] as String,
+      ));
+      final opened = await pair.extractPublicKey();
+      if (!listEquals(opened.bytes, accountPublic) ||
+          (expectedPublicKey != null &&
+              !listEquals(opened.bytes, base64Decode(expectedPublicKey)))) {
+        return false;
+      }
+      final deviceId = await browserKeys.deviceId(uid);
+      if (deviceId != null) await store.saveDeviceId(deviceId);
+      _userRootKey = urk;
+      _accountKeyPair = pair;
+      _accountPublicKey = opened;
+      webTrusted = true;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// "Trust this browser": keeps the root key here under the storage lock,
+  /// and tells Tijori it's no longer temporary.
+  Future<void> trustThisBrowser() async {
+    final uid = userId;
+    final urk = _userRootKey;
+    final deviceId = await store.readDeviceId();
+    if (uid == null || urk == null || deviceId == null) {
+      throw StateError('This browser has no keys to keep.');
+    }
+    await api.post('/devices/$deviceId/trust');
+    await browserKeys.save(uid, await urk.extractBytes(), deviceId);
+    webTrusted = true;
+    notifyListeners();
+  }
+
+  /// The person is using the page (pointer or keys).
+  void webActivity(DateTime now) => webLastActivity = now;
+
+  /// Checked every so often: lock after 10 minutes idle, sign out after 12
+  /// hours.
+  void webTick(DateTime now) {
+    if (!AppPlatform.isWeb || !authenticated) return;
+    final since = webSignedInAt;
+    if (since != null && now.difference(since) >= webSessionLength) {
+      unawaited(_endWebSession());
+      return;
+    }
+    if (!locked && now.difference(webLastActivity) >= webIdleLock) lock();
+  }
+
+  Future<void> _endWebSession() async {
+    if (!authenticated) return;
+    await logout();
+    webSessionEnded = true;
+    notifyListeners();
   }
 
   Future<void> deleteActivity(ActivityItem item) async {

@@ -6,6 +6,7 @@ class DeviceInfo {
     required this.active,
     required this.thisDevice,
     this.publicKey = '',
+    this.kind = 'app',
     this.addedAt,
     this.lastUsedAt,
   });
@@ -17,6 +18,9 @@ class DeviceInfo {
 
   /// The device's key as the server lists it (base64).
   final String publicKey;
+
+  /// app | browser | browser-temporary (ADR-008).
+  final String kind;
   final DateTime? addedAt;
   final DateTime? lastUsedAt;
 
@@ -35,6 +39,7 @@ class DeviceInfo {
         active: j['status'] == 'active',
         thisDevice: j['this_device'] == true,
         publicKey: (j['device_public_key'] ?? '') as String,
+        kind: (j['kind'] ?? 'app') as String,
         addedAt: DateTime.tryParse((j['created_at'] ?? '') as String),
         lastUsedAt: DateTime.tryParse((j['last_seen_at'] ?? '') as String),
       );

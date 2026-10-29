@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import DEVICE_REMOVED, get_current_user
-from app.services.devices import active_device, tokens_for
+from app.services.devices import active_device, tokens_for, web_session_end
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.security import (
@@ -968,7 +968,8 @@ def login(
     )
     # Tied to this device only if it is one of the user's active devices.
     device = active_device(db, user.id, body.device_id)
-    return tokens_for(user.id, device.id if device else None)
+    return tokens_for(user.id, device.id if device else None,
+                      web_session_end() if body.client == "web" else None)
 
 
 # =============================================================================
@@ -1029,7 +1030,8 @@ def refresh(
     device_id = payload.get("did")
     if device_id is not None and active_device(db, user.id, device_id) is None:
         raise HTTPException(status_code=401, detail=DEVICE_REMOVED)
-    return tokens_for(user.id, device_id)
+    # A web sign-in keeps its end; refreshing never extends it.
+    return tokens_for(user.id, device_id, payload.get("sx"))
 
 
 # =============================================================================

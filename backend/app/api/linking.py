@@ -26,7 +26,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_token_device_id
+from app.api.deps import get_current_user, get_token_device_id, get_token_session_end
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.ratelimit import limiter
@@ -101,6 +101,7 @@ def start_link(
         device_id=body.device_id,
         device_name=body.device_name,
         device_public_key=key,
+        device_kind=body.device_kind,
         code_hash=_code_hash(raw),
         expires_at=_now() + SESSION_TTL,
     )
@@ -163,6 +164,7 @@ def approve_link(
         wrapped_urk=b"",
         wrapped_urk_nonce=b"",
         wrap_alg="link-v1",
+        kind=s.device_kind,
         status="active",
         last_seen_at=_now(),
     )
@@ -192,6 +194,7 @@ def poll_link(
     session_id: str,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    session_end: int | None = Depends(get_token_session_end),
 ) -> LinkPollOut:
     """The new device waits for approval, then collects its package once."""
     s = _session(db, user, session_id)
@@ -199,6 +202,7 @@ def poll_link(
         return LinkPollOut(status=s.status)
     sealed, s.sealed, s.status = s.sealed, None, "collected"
     db.commit()
-    tokens = tokens_for(user.id, s.device_id)
+    # A browser keeps the end of the sign-in it was linked from (ADR-008).
+    tokens = tokens_for(user.id, s.device_id, session_end)
     return LinkPollOut(status="approved", device_id=s.device_id, sealed=sealed,
                        access_token=tokens.access_token, refresh_token=tokens.refresh_token)

@@ -18,10 +18,15 @@ class RegisterIn(BaseModel):
     display_name: str = ""
 
 
+DeviceKind = Literal["app", "browser", "browser-temporary"]
+
+
 class LoginIn(BaseModel):
     email: EmailStr
     password: str
     totp: str | None = None
+    # "web": the sign-in ends after 12 hours, whatever happens (ADR-008).
+    client: Literal["app", "web"] = "app"
     # This device's ID, if it has keys (ADR-007): ties the tokens to it.
     device_id: str | None = Field(default=None, max_length=64)
 
@@ -242,6 +247,7 @@ class DeviceOut(BaseModel):
     device_name: str
     device_public_key: str
     status: str
+    kind: str = "app"
     created_at: dt.datetime | None = None
     last_seen_at: dt.datetime | None = None
     this_device: bool = False
@@ -276,6 +282,8 @@ class DeviceEnrollIn(BaseModel):
     lookup_id: LookupId | None = None
     # Made on the phone, so it can sign itself into the device list (ADR-007).
     device_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
+    # A browser starts as temporary until the user trusts it (ADR-008).
+    device_kind: DeviceKind = "app"
 
 
 class DeviceEnrollOut(BaseModel):
@@ -922,6 +930,7 @@ class LinkStartIn(BaseModel):
     device_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
     device_name: str = Field(default="", max_length=80)
     device_public_key: str = Field(min_length=40, max_length=64)
+    device_kind: DeviceKind = "app"
 
 
 class LinkStartOut(BaseModel):

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"><title>tijori_keys.js test</title></head>
+<body>
+<pre id="out">RUNNING</pre>
+<script src="../../web/tijori_keys.js"></script>
+<script>
+// Runs web/tijori_keys.js in a real browser (tool/test_browser_keys.py).
+(async function () {
+  var lines = [], failed = 0;
+  function check(name, ok) { lines.push((ok ? "PASS " : "FAIL ") + name); if (!ok) failed++; }
+  function same(a, b) { return a && b && a.length === b.length && a.every(function (x, i) { return x === b[i]; }); }
+  var K = window.tijoriKeys;
+  try {
+    var root = crypto.getRandomValues(new Uint8Array(32));
+    await K.save("u1", root, "d1");
+
+    check("the root key opens again", same(await K.open("u1"), root));
+    check("the device ID is kept", (await K.deviceId("u1")) === "d1");
+    check("the storage lock is not exportable", (await K.lockExportable("u1")) === false);
+
+    // Reach into storage as an attacker script would.
+    var rec = await new Promise(function (res) {
+      var r = indexedDB.open("tijori-keys", 1);
+      r.onsuccess = function () {
+        var g = r.result.transaction("keys").objectStore("keys").get("root:u1");
+        g.onsuccess = function () { res(g.result); };
+      };
+    });
+    var exported = true;
+    try { await crypto.subtle.exportKey("raw", rec.lock); } catch (e) { exported = false; }
+    check("exporting the lock is refused", !exported);
+    check("the stored copy is not the root key", !same(rec.sealed.slice(0, 32), root));
+
+    // The same record filed under another account doesn't open.
+    await new Promise(function (res) {
+      var r = indexedDB.open("tijori-keys", 1);
+      r.onsuccess = function () {
+        var tx = r.result.transaction("keys", "readwrite");
+        tx.objectStore("keys").put(rec, "root:u2");
+        tx.oncomplete = res;
+      };
+    });
+    var opened = true;
+    try { await K.open("u2"); } catch (e) { opened = false; }
+    check("a copy under another account doesn't open", !opened);
+
+    check("an account that kept nothing has nothing", (await K.open("u3")) === null);
+
+    await K.rememberAccount("P@Example.com", "u1");
+    check("the account is found by email", (await K.account("p@example.com")) === "u1");
+
+    await K.forget("u1");
+    check("forget removes the root key", (await K.open("u1")) === null);
+  } catch (e) {
+    check("no errors: " + e, false);
+  }
+  document.getElementById("out").textContent =
+    lines.join("\n") + "\n" + (failed ? "RESULT: FAIL" : "RESULT: PASS");
+  // Report back to tool/test_browser_keys.py.
+  fetch("/result", { method: "POST", body: document.getElementById("out").textContent });
+})();
+</script>
+</body>
+</html>

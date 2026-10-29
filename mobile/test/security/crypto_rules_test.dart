@@ -22,6 +22,10 @@ import 'package:flutter_test/flutter_test.dart';
 const _cryptoFile = 'lib/core/crypto_service.dart';
 const _fingerprintFile = 'test/security/envelope_fingerprint.json';
 
+/// Whole files in the encryption format too (ADR-008: the browser's storage
+/// lock lives in JavaScript), fingerprinted as "file:<path>".
+const _fingerprintedFiles = ['web/tijori_keys.js'];
+
 /// R3: the only files allowed to pull raw bytes out of a key.
 const _keyExtractionAllowed = {
   'lib/core/crypto_service.dart',
@@ -182,6 +186,22 @@ Future<Map<String, String>> envelopeFingerprints(String source) async {
     out[name] =
         hash.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   }
+  for (final path in _fingerprintedFiles) {
+    final file = File(path);
+    if (!file.existsSync()) {
+      out['file:$path'] = 'MISSING';
+      continue;
+    }
+    // Like functions: comments and whitespace don't count.
+    final code = const LineSplitter()
+        .convert(file.readAsStringSync())
+        .map((l) => l.replaceFirst(RegExp(r'^\s*//.*$'), ''))
+        .join()
+        .replaceAll(RegExp(r'\s+'), '');
+    final hash = await Sha256().hash(utf8.encode(code));
+    out['file:$path'] =
+        hash.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
   return out;
 }
 
@@ -246,7 +266,7 @@ void main() {
       final saved = (jsonDecode(file.readAsStringSync())['functions'] as Map)
           .cast<String, String>();
       final changed = [
-        for (final name in _envelopeFunctions)
+        for (final name in current.keys)
           if (saved[name] != current[name]) name,
       ];
       expect(changed, isEmpty,

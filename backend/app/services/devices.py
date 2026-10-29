@@ -24,22 +24,51 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+WEB_SESSION = timedelta(hours=12)
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
 def active_device(db: Session, user_id: str, device_id: str | None) -> DeviceKey | None:
-    """The user's own active device with this ID, or None."""
+    """The user's own active device with this ID, or None. A temporary
+    browser is removed once its 12-hour sign-in is over (ADR-008)."""
     if not device_id:
         return None
     device = db.get(DeviceKey, device_id)
     if device is None or device.user_id != user_id or device.status != "active":
         return None
+    if (
+        device.kind == "browser-temporary"
+        and device.created_at is not None
+        and _now() - _aware(device.created_at) >= WEB_SESSION
+    ):
+        device.status = REMOVED
+        device.revoked_at = _now()
+        device.wrapped_urk = b""
+        device.wrapped_urk_nonce = b""
+        db.commit()
+        record_event(db, user_id, "device.temporary.expired", {"device_id": device.id})
+        return None
     return device
 
 
-def tokens_for(user_id: str, device_id: str | None) -> TokenOut:
+def web_session_end() -> int:
+    """When a web sign-in made now must end (Unix time)."""
+    return int((_now() + WEB_SESSION).timestamp())
+
+
+def tokens_for(
+    user_id: str, device_id: str | None, session_end: int | None = None
+) -> TokenOut:
     """Sign-in tokens, tied to the device when there is one: removing the
-    device then stops them at once."""
+    device then stops them at once. [session_end] caps a web sign-in."""
     return TokenOut(
-        access_token=create_access_token(user_id, device_id=device_id),
-        refresh_token=create_refresh_token(user_id, device_id=device_id),
+        access_token=create_access_token(
+            user_id, device_id=device_id, session_end=session_end),
+        refresh_token=create_refresh_token(
+            user_id, device_id=device_id, session_end=session_end),
     )
 
 

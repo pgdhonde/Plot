@@ -172,6 +172,9 @@ class _DevicesScreenState extends State<DevicesScreen> {
                         subtitle: Text(
                           [
                             if (d.thisDevice) 'This device',
+                            if (d.kind == 'browser') 'Browser',
+                            if (d.kind == 'browser-temporary')
+                              'Temporary browser',
                             'Added ${_date(d.addedAt)}',
                             'Last used ${_date(d.lastUsedAt)}',
                             if (!d.thisDevice && !approvals.approves(d))

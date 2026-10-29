@@ -17,6 +17,9 @@ class ApiClient {
   /// (ADR-007); the app then signs out and deletes its keys.
   void Function()? onDeviceRemoved;
 
+  /// Called when a web sign-in has reached its 12 hours (ADR-008).
+  void Function()? onWebSessionEnded;
+
   void setToken(String? token) => _accessToken = token;
 
   Map<String, String> get _headers => {
@@ -61,6 +64,10 @@ class ApiClient {
       if (res.statusCode == 401 &&
           '$detail'.contains('removed from your account')) {
         onDeviceRemoved?.call();
+      }
+      if (res.statusCode == 401 &&
+          '$detail'.contains('web sign-in has ended')) {
+        onWebSessionEnded?.call();
       }
       throw ApiException(res.statusCode, detail?.toString() ?? 'error');
     }
