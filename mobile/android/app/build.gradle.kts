@@ -1,8 +1,21 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Release signing with the Play upload key. android/key.properties (never in
+// git) names the keystore: storeFile, keyAlias, and storePassword/keyPassword
+// unless TIJORI_KEYSTORE_PASSWORD is set in the environment instead.
+val keyProperties = Properties().apply {
+    val f = rootProject.file("key.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val keystorePassword: String? = keyProperties.getProperty("storePassword")
+    ?: System.getenv("TIJORI_KEYSTORE_PASSWORD")
+val hasUploadKey = keyProperties.getProperty("storeFile") != null && keystorePassword != null
 
 android {
     namespace = "ai.tijori.tijori"
@@ -28,12 +41,35 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasUploadKey) {
+            create("upload") {
+                storeFile = file(keyProperties.getProperty("storeFile"))
+                storePassword = keystorePassword
+                keyAlias = keyProperties.getProperty("keyAlias") ?: "upload"
+                keyPassword = keyProperties.getProperty("keyPassword") ?: keystorePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Never the debug key: Play rejects it, and a debug-signed upload
+            // must not happen by accident. Without the upload key the release
+            // build stops (see below).
+            if (hasUploadKey) signingConfig = signingConfigs.getByName("upload")
         }
+    }
+}
+
+// Fail release builds early, with a clear message, when the key is missing.
+gradle.taskGraph.whenReady {
+    val releaseTask = allTasks.any { it.project == project && it.name.contains("Release") }
+    if (releaseTask && !hasUploadKey) {
+        throw GradleException(
+            "Release signing: android/key.properties needs storeFile and keyAlias, " +
+                "plus storePassword (or set TIJORI_KEYSTORE_PASSWORD).",
+        )
     }
 }
 
