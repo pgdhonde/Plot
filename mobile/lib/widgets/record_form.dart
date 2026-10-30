@@ -7,6 +7,7 @@ import '../screens/lock_screen.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import 'lookup_field.dart';
+import 'people_picker.dart';
 
 // =============================================================================
 // Field grouping and per-field hints, shared by every category's form and by
@@ -291,7 +292,9 @@ class FormSectionCard extends StatelessWidget {
 }
 
 /// One record field: icon, right keyboard, date picker or lookup as needed.
-class RecordFieldInput extends StatelessWidget {
+/// Fields that name a person (Nominee, Executor…) can also be chosen from
+/// the family members and trusted contacts in People.
+class RecordFieldInput extends StatefulWidget {
   const RecordFieldInput({
     super.key,
     required this.field,
@@ -308,21 +311,62 @@ class RecordFieldInput extends StatelessWidget {
   final bool enabled;
 
   @override
+  State<RecordFieldInput> createState() => _RecordFieldInputState();
+}
+
+class _RecordFieldInputState extends State<RecordFieldInput> {
+  final _focus = FocusNode();
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickPeople() async {
+    final c = widget.controller;
+    final result =
+        await showPeoplePicker(context, field: widget.field, current: c.text);
+    if (!mounted) return;
+    switch (result) {
+      case PeoplePicked(:final value):
+        c.text = value;
+      case TypeSomeoneElse():
+        if (c.text.trim().isNotEmpty && !c.text.trimRight().endsWith(',')) {
+          c.text = '${c.text.trimRight()}, ';
+        }
+        c.selection = TextSelection.collapsed(offset: c.text.length);
+        _focus.requestFocus();
+      case null:
+        break;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final field = widget.field;
     final long = _isLong(field);
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: LookupTextField(
         field: field,
-        controller: controller,
+        controller: widget.controller,
+        focusNode: _focus,
         keyboardType: fieldKeyboard(field),
         // The ₹ icon already marks amounts.
         prefixIcon: fieldIcon(field),
         minLines: 1,
         maxLines: long ? 4 : 1,
-        enabled: enabled,
-        note: note,
-        onFill: onFill,
+        enabled: widget.enabled,
+        note: widget.note,
+        onFill: widget.onFill,
+        suffixIcon: widget.enabled && isPeopleField(field)
+            ? IconButton(
+                tooltip: 'Choose from your family',
+                icon: const Icon(Icons.people_alt_outlined),
+                onPressed: _pickPeople,
+              )
+            : null,
       ),
     );
   }

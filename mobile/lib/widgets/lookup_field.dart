@@ -19,6 +19,8 @@ class LookupTextField extends StatefulWidget {
     this.minLines,
     this.maxLines = 1,
     this.enabled = true,
+    this.focusNode,
+    this.suffixIcon,
   });
 
   final String field;
@@ -35,6 +37,11 @@ class LookupTextField extends StatefulWidget {
   final int? minLines;
   final int maxLines;
   final bool enabled;
+  final FocusNode? focusNode;
+
+  /// A button on the right (e.g. "Choose from your family"); a field with a
+  /// lookup shows the lookup button instead.
+  final Widget? suffixIcon;
 
   @override
   State<LookupTextField> createState() => _LookupTextFieldState();
@@ -107,6 +114,7 @@ class _LookupTextFieldState extends State<LookupTextField> {
     final lookup = fieldLookups[widget.field];
     return TextFormField(
       controller: widget.controller,
+      focusNode: widget.focusNode,
       keyboardType: widget.keyboardType,
       enabled: widget.enabled,
       minLines: widget.minLines,
@@ -125,7 +133,7 @@ class _LookupTextFieldState extends State<LookupTextField> {
         helperText: widget.note ?? lookup?.privacyNote,
         helperMaxLines: 2,
         suffixIcon: lookup == null
-            ? null
+            ? widget.suffixIcon
             : _busy
                 ? const Padding(
                     padding: EdgeInsets.all(14),
