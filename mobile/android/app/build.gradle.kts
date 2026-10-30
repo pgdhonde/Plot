@@ -66,6 +66,30 @@ android {
     }
 }
 
+// Every native library must be a real library (ELF) after stripping. A
+// damaged one (e.g. a half-written compile output reused by a later build)
+// fails to load at startup, and every plugin registered after it is missing.
+val strippedReleaseLibs = layout.buildDirectory.dir("intermediates/stripped_native_libs/release")
+tasks.matching { it.name == "stripReleaseDebugSymbols" }.configureEach {
+    doLast {
+        val elf = byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte())
+        val broken = strippedReleaseLibs.get().asFile.walkTopDown()
+            .filter { it.isFile && it.name.endsWith(".so") }
+            .filter { f ->
+                val head = ByteArray(4)
+                val n = f.inputStream().use { it.read(head) }
+                n < 4 || !head.contentEquals(elf)
+            }
+            .toList()
+        if (broken.isNotEmpty()) {
+            throw GradleException(
+                "Broken native libraries after stripping (not ELF): " +
+                    broken.joinToString { it.relativeTo(strippedReleaseLibs.get().asFile).path },
+            )
+        }
+    }
+}
+
 // Fail release builds early, with a clear message, when the key is missing.
 gradle.taskGraph.whenReady {
     val releaseTask = allTasks.any { it.project == project && it.name.contains("Release") }
