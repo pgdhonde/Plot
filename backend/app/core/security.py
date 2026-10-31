@@ -44,12 +44,36 @@ def _create_token(sub: str, token_type: str, expires: timedelta, extra: dict | N
         "sub": sub,
         "type": token_type,
         "iat": now,
+        # Millisecond issue time: a password reset ends every token issued
+        # before it, even within the same second.
+        "iatms": int(now.timestamp() * 1000),
         "exp": now + expires,
         "jti": uuid.uuid4().hex,
     }
     if extra:
         payload.update(extra)
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+
+def create_signed_token(
+    sub: str, token_type: str, expires: timedelta, claims: dict | None = None
+) -> str:
+    """A short-lived signed ticket of [token_type] (e.g. a password reset)."""
+    return _create_token(sub, token_type, expires, claims)
+
+
+def issued_before(payload: dict, moment: datetime | None) -> bool:
+    """Was the token issued before [moment] (e.g. a password change)?"""
+    if moment is None:
+        return False
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    # Older tokens have whole seconds only: counted as issued at the end of
+    # that second, so one from the same second as the change is refused.
+    issued = payload.get("iatms")
+    if issued is None:
+        issued = int(payload.get("iat", 0)) * 1000 + 999
+    return int(issued) <= int(moment.timestamp() * 1000)
 
 
 def create_access_token(

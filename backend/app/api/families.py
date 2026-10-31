@@ -33,8 +33,9 @@ from app.schemas import (
     MemberIn,
     Sealed,
 )
+from app.services.account_deletion import delete_records
 from app.services.audit import record_event
-from app.services.authz import require_membership
+from app.services.authz import is_family_owner, require_membership, require_owner
 from app.services.keys import trusted_key
 from app.services.push import notify_user
 
@@ -68,20 +69,26 @@ def list_families(
         FamilyOut(id=f.id, name_meta=f.name_meta, region=f.region, role=m.role)
         for f, m in rows
     ]
-    # Families that put this user on their people list: "guest" — they see
-    # only what that family shares with them (ADR-003). Listed after their own.
+    # Families that put this user on their people list, after their own: as
+    # a Family member they are a member (ADR-011); as a trusted contact a
+    # "guest" who sees only what that family shares with them (ADR-003).
     member_of = {f.id for f in mine}
-    guest = db.scalars(
-        select(Family)
+    listed = db.execute(
+        select(Family, FamilyContact.relation)
         .join(FamilyContact, FamilyContact.family_id == Family.id)
         .where(FamilyContact.email == user.email.strip().lower())
         .order_by(Family.name_meta)
     ).all()
-    return mine + [
-        FamilyOut(id=f.id, name_meta=f.name_meta, region=f.region, role="guest")
-        for f in guest
-        if f.id not in member_of
-    ]
+    out = list(mine)
+    for f, relation in listed:
+        if f.id in member_of:
+            continue
+        member_of.add(f.id)
+        out.append(FamilyOut(
+            id=f.id, name_meta=f.name_meta, region=f.region,
+            role="member" if relation == "family" else "guest",
+        ))
+    return out
 
 
 @router.post("/families/{family_id}/members", status_code=201)
@@ -119,15 +126,26 @@ CONTACT_ADDS_PER_HOUR = 30
 
 
 def _manager(db: Session, user: User, family_id: str) -> FamilyMember:
-    member = require_membership(db, user, family_id)
-    if member.role not in {"owner", "member"}:
-        raise HTTPException(status_code=403, detail="forbidden")
-    return member
+    """Only the family's owner manages its people list (ADR-011)."""
+    return require_owner(db, user, family_id)
+
+
+def _records_added_by(db: Session, family_id: str, account: User | None) -> int:
+    """How many records a member added to the family (deleted if they are
+    removed, ADR-011)."""
+    if account is None:
+        return 0
+    return len(db.scalars(
+        select(Record.id).where(
+            Record.family_id == family_id, Record.owner_user_id == account.id
+        )
+    ).all())
 
 
 def _contact_out(db: Session, c: FamilyContact, viewer: User | None = None) -> ContactOut:
     account = db.scalars(select(User).where(User.email == c.email)).first()
     key = trusted_key(db, account.id) if account is not None and account.status == "active" else None
+    owner_view = viewer is not None and is_family_owner(db, viewer, c.family_id)
     return ContactOut(
         id=c.id,
         email=c.email,
@@ -136,6 +154,29 @@ def _contact_out(db: Session, c: FamilyContact, viewer: User | None = None) -> C
         relationship=c.relationship,
         status="active" if key is not None else "pending",
         details=_details_for(db, c, viewer),
+        user_id=account.id if key is not None else "",
+        account_public_key=base64.b64encode(key.public_key).decode() if key is not None else "",
+        records_added=(
+            _records_added_by(db, c.family_id, account)
+            if owner_view and c.relation == "family" else 0
+        ),
+    )
+
+
+def _member_out(db: Session, member: FamilyMember) -> ContactOut | None:
+    """A stored member (e.g. the family's owner) shown on other members'
+    people list, so they can share with them. Id "member:<user id>"."""
+    account = db.get(User, member.user_id)
+    if account is None:
+        return None
+    key = trusted_key(db, account.id) if account.status == "active" else None
+    return ContactOut(
+        id=f"member:{account.id}",
+        email=account.email,
+        name=account.display_name or "",
+        relation="family",
+        relationship="Family owner" if member.role == "owner" else "",
+        status="active" if key is not None else "pending",
         user_id=account.id if key is not None else "",
         account_public_key=base64.b64encode(key.public_key).decode() if key is not None else "",
     )
@@ -179,13 +220,33 @@ def _drop_details(db: Session, c: FamilyContact) -> None:
 def list_contacts(
     family_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> list[ContactOut]:
-    require_membership(db, user, family_id)
+    member = require_membership(db, user, family_id)
     contacts = db.scalars(
         select(FamilyContact)
         .where(FamilyContact.family_id == family_id)
         .order_by(FamilyContact.relation, FamilyContact.created_at)
     ).all()
-    return [_contact_out(db, c, user) for c in contacts]
+    if member.role == "owner":
+        return [_contact_out(db, c, user) for c in contacts]
+    # Other members: the family's members only (they can share with no one
+    # else, ADR-011), not themselves; the owner's trusted contacts stay private.
+    me = user.email.strip().lower()
+    stored = db.scalars(
+        select(FamilyMember).where(
+            FamilyMember.family_id == family_id, FamilyMember.user_id != user.id
+        )
+    ).all()
+    listed_emails = {c.email for c in contacts}
+    out = [
+        m for m in (_member_out(db, s) for s in stored)
+        if m is not None and m.email.lower() not in listed_emails
+    ]
+    out += [
+        _contact_out(db, c, user)
+        for c in contacts
+        if c.relation == "family" and c.email != me
+    ]
+    return out
 
 
 @router.post("/families/{family_id}/contacts/{contact_id}/confirm-request",
@@ -201,10 +262,21 @@ def request_confirmation(
     itself never goes through the server."""
     require_membership(db, user, family_id)
     limiter.hit(f"confirm-request:{user.id}", 5, window_seconds=3600)
-    contact = db.get(FamilyContact, contact_id)
-    if contact is None or contact.family_id != family_id:
-        raise HTTPException(status_code=404, detail="not found")
-    account = db.scalars(select(User).where(User.email == contact.email)).first()
+    if contact_id.startswith("member:"):
+        stored = db.scalars(
+            select(FamilyMember).where(
+                FamilyMember.family_id == family_id,
+                FamilyMember.user_id == contact_id.removeprefix("member:"),
+            )
+        ).first()
+        if stored is None:
+            raise HTTPException(status_code=404, detail="not found")
+        account = db.get(User, stored.user_id)
+    else:
+        contact = db.get(FamilyContact, contact_id)
+        if contact is None or contact.family_id != family_id:
+            raise HTTPException(status_code=404, detail="not found")
+        account = db.scalars(select(User).where(User.email == contact.email)).first()
     if account is None or account.status != "active":
         raise HTTPException(status_code=409, detail="They aren't on Tijori yet.")
     notify_user(db, account.id, "confirm_request")
@@ -305,7 +377,22 @@ def remove_contact(
         raise HTTPException(status_code=404, detail="not found")
 
     revoked = 0
+    deleted = 0
     account = db.scalars(select(User).where(User.email == contact.email)).first()
+    if account is not None and contact.relation == "family" and not db.scalars(
+        select(FamilyMember.id).where(
+            FamilyMember.family_id == family_id, FamilyMember.user_id == account.id
+        )
+    ).first():
+        # Records they added as a member go with them (ADR-011, product owner
+        # decision 4c). The app warns the owner with the count first.
+        own = list(db.scalars(
+            select(Record.id).where(
+                Record.family_id == family_id, Record.owner_user_id == account.id
+            )
+        ))
+        delete_records(db, own)
+        deleted = len(own)
     if account is not None:
         key_ids = select(UserKey.id).where(UserKey.user_id == account.id)
         family_records = select(Record.id).where(Record.family_id == family_id)
@@ -359,6 +446,9 @@ def remove_contact(
     db.commit()
     record_event(
         db, user.id, "contact.remove",
-        {"family_id": family_id, "contact_id": contact_id, "shares_revoked": revoked},
+        {
+            "family_id": family_id, "contact_id": contact_id,
+            "shares_revoked": revoked, "records_deleted": deleted,
+        },
     )
-    return {"removed": True, "shares_revoked": revoked}
+    return {"removed": True, "shares_revoked": revoked, "records_deleted": deleted}

@@ -838,6 +838,9 @@ class ContactOut(BaseModel):
     # their account and account key, which the app compares in person.
     user_id: str = ""
     account_public_key: str = ""
+    # Shown to the family's owner for a Family member: records they added to
+    # the family, which removing them deletes (ADR-011).
+    records_added: int = 0
 
 
 class ContactDetailsIn(BaseModel):
@@ -902,6 +905,25 @@ class RecoveryVerifyIn(BaseModel):
     recovery_id: str
     email_otp: str = Field(pattern=r"^\d{6}$")
     mobile_otp: str | None = Field(default=None, pattern=r"^\d{6}$")
+
+
+class PasswordResetStartIn(BaseModel):
+    email: EmailStr
+
+
+class PasswordResetStartOut(BaseModel):
+    # A short-lived signed reset ticket, sent back with the code(s).
+    reset_id: str
+    # Also ask for an SMS code.
+    needs_sms: bool
+    resend_after_seconds: int
+
+
+class PasswordResetCompleteIn(BaseModel):
+    reset_id: str = Field(min_length=20, max_length=4096)
+    email_code: str = Field(pattern=r"^\d{6}$")
+    mobile_code: str | None = Field(default=None, pattern=r"^\d{6}$")
+    new_password: str = Field(min_length=8, max_length=200)
 
 
 class AuthOptionsOut(BaseModel):

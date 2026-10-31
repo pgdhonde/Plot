@@ -125,6 +125,7 @@ from app.services.authz import (
 
 
 
+    can_add_records,
     can_write_record,
 
 
@@ -212,8 +213,11 @@ def create_record(
 
 
     require_membership(db, user, body.family_id)
-
-
+    # Owners and members add records; viewers and guests don't (ADR-011).
+    if not can_add_records(db, user, body.family_id):
+        raise HTTPException(
+            status_code=403, detail="You can't add records to this family."
+        )
 
     key = _owner_key(db, user.id)
     if body.id is not None and db.get(Record, body.id) is not None:

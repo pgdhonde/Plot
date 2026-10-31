@@ -282,9 +282,9 @@ def test_contact_details_are_sealed_for_the_writer(client):
     assert r.status_code == 200, r.text
     people = client.get(f"/api/v1/families/{fam}/contacts", headers=owner["headers"]).json()
     assert _open(owner["device"], people[0]["details"])["phone"] == "+91 98200 00000"
-    # Outsiders can't write them.
+    # Only the family's owner manages its people (ADR-011).
     assert client.put(f"/api/v1/families/{fam}/contacts/{contact['id']}/details",
-                      json={"details": None}, headers=helper["headers"]).status_code == 404
+                      json={"details": None}, headers=helper["headers"]).status_code == 403
     client.put(f"/api/v1/families/{fam}/contacts/{contact['id']}/details",
                json={"details": None}, headers=owner["headers"])
     people = client.get(f"/api/v1/families/{fam}/contacts", headers=owner["headers"]).json()
@@ -316,7 +316,8 @@ def test_daily_checkin(client):
     assert len(got) == 1 and got[0]["answer"] == "check" and got[0]["activity_id"] == task["id"]
     assert client.post(url, json={"day": "2026-10-20", "answer": "maybe"},
                        headers=owner["headers"]).status_code == 422
-    assert client.get(url, headers=helper["headers"]).status_code == 404
+    # A family member sees only their own check-ins (ADR-011).
+    assert client.get(url, headers=helper["headers"]).json() == []
 
 
 @pytest.fixture

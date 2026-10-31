@@ -848,5 +848,6 @@ String _roleLabel(String role) => switch (role) {
       'owner' => 'You manage this family',
       'viewer' => 'Viewer',
       'guest' => 'You see only what they share with you',
+      'member' => 'Member · your records here are private until you share',
       _ => 'Member',
     };

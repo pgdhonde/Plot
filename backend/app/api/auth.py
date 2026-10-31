@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import DEVICE_REMOVED, get_current_user
+from app.api.deps import DEVICE_REMOVED, PASSWORD_CHANGED, get_current_user
 from app.services.devices import active_device, tokens_for, web_session_end
 from app.core.config import get_settings
 from app.core.db import get_db
@@ -21,6 +21,7 @@ from app.core.security import (
     create_refresh_token,
     decode_token,
     hash_password,
+    issued_before,
     verify_password,
 )
 from app.models import (
@@ -1024,6 +1025,9 @@ def refresh(
             status_code=403,
             detail="account inactive",
         )
+
+    if issued_before(payload, user.password_changed_at):
+        raise HTTPException(status_code=401, detail=PASSWORD_CHANGED)
 
     if not _account_verified(user):
         raise HTTPException(

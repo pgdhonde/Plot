@@ -315,6 +315,37 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
   // Pieces shared by both views
   // ---------------------------------------------------------------------------
 
+  /// In someone else's family (ADR-011): what happens to what you add here.
+  List<Widget> _memberNotice() {
+    final family = context.read<AppState>().activeFamily;
+    if (family == null || !family.isMember) return const [];
+    return [
+      Container(
+        margin: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFEEF4FD),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.info_outline, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                "You're adding this to ${family.name}. Only you can see it "
+                "until you share it. If you're removed from this family, "
+                'records you added here are deleted.',
+                style: const TextStyle(height: 1.35),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ];
+  }
+
   List<Widget> _documentSection() => [
         if (!_canScan && _document != null) ...[
           Card(
@@ -455,6 +486,7 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
                 'and add documents any time later.',
           ),
           const SizedBox(height: 16),
+          ..._memberNotice(),
           ..._documentSection(),
           _basics(),
           _whoseCard(),
@@ -521,6 +553,7 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
             question: "Let's add your ${category.name.toLowerCase()}",
             tip: whyItMatters(category.id),
           ),
+          ..._memberNotice(),
           ..._documentSection(),
           _basics(),
           _whoseCard(),

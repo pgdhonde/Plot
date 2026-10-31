@@ -228,7 +228,7 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
         ],
       _Tab.people => [
           gap(_RecordPeople(record: r)),
-          gap(_SharingCard(record: r)),
+          gap(_SharingCard(record: r, onAddDetails: _edit)),
         ],
       _Tab.documents => [
           gap(AttachmentsSection(record: r)),
@@ -1058,9 +1058,10 @@ class _DetailsCard extends StatelessWidget {
 // =============================================================================
 
 class _SharingCard extends StatelessWidget {
-  const _SharingCard({required this.record});
+  const _SharingCard({required this.record, required this.onAddDetails});
 
   final Record record;
+  final VoidCallback onAddDetails;
 
   @override
   Widget build(BuildContext context) {
@@ -1086,7 +1087,7 @@ class _SharingCard extends StatelessWidget {
               style: TextStyle(color: TijoriTheme.muted, fontSize: 12.5),
             ),
             const SizedBox(height: 6),
-            SharedWithBar(record: record),
+            SharedWithBar(record: record, onAddDetails: onAddDetails),
           ],
         ),
       ),

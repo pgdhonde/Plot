@@ -11,6 +11,13 @@ class Family {
   /// the family shared with them, and can't add anything (ADR-003).
   bool get isGuest => role == 'guest';
 
+  /// Manages the family's people and settings (ADR-011).
+  bool get isOwner => role == 'owner';
+
+  /// Added to someone else's family as a Family member: adds their own
+  /// records (private until shared) and shares with the family (ADR-011).
+  bool get isMember => role == 'member';
+
   factory Family.fromJson(Map<String, dynamic> j) => Family(
         id: j['id'] as String,
         name: j['name_meta'] as String,

@@ -27,8 +27,6 @@ from app.core.db import get_db
 from app.core.ratelimit import limiter
 from app.models import (
     Family,
-    FamilyContact,
-    FamilyMember,
     Record,
     RecordField,
     ShareGrant,
@@ -39,7 +37,12 @@ from app.models import (
 from app.schemas import RecipientLookupIn, RecipientOut, ShareIn, ShareOut
 from app.services.audit import record_event
 from app.services.push import notify_user
-from app.services.authz import can_read_record, can_write_record
+from app.services.authz import (
+    can_read_record,
+    can_share_with,
+    can_write_record,
+    member_family_ids,
+)
 from app.services.keys import trusted_key
 
 router = APIRouter()
@@ -61,15 +64,11 @@ def _writable_record(db: Session, user: User, record_id: str) -> Record:
     return rec
 
 
-def _require_contact(db: Session, family_id: str, email: str) -> None:
-    """Records can only be shared with the family's people (members and
-    trusted contacts added first)."""
-    contact = db.scalars(
-        select(FamilyContact).where(
-            FamilyContact.family_id == family_id, FamilyContact.email == email.lower()
-        )
-    ).first()
-    if contact is None:
+def _require_contact(db: Session, sharer: User, family_id: str, email: str) -> None:
+    """Records can only be shared with the family's people: the owner with
+    anyone on the people list, other members with the family's members
+    (ADR-011)."""
+    if not can_share_with(db, sharer, family_id, email):
         raise HTTPException(
             status_code=403,
             detail="Add them as a family member or trusted contact first.",
@@ -114,7 +113,7 @@ def find_share_recipient(
     email = str(body.email).strip().lower()
     if email == user.email.lower():
         raise HTTPException(status_code=422, detail="You can't share with yourself.")
-    _require_contact(db, rec.family_id, email)
+    _require_contact(db, user, rec.family_id, email)
     recipient = db.scalars(select(User).where(User.email == email)).first()
     key = _active_key(db, recipient.id) if recipient else None
     record_event(
@@ -151,7 +150,7 @@ def create_share(
         raise HTTPException(status_code=404, detail="recipient not found")
     if recipient.id == user.id:
         raise HTTPException(status_code=422, detail="You can't share with yourself.")
-    _require_contact(db, rec.family_id, recipient.email)
+    _require_contact(db, user, rec.family_id, recipient.email)
     if not body.field_scope:
         raise HTTPException(status_code=422, detail="choose at least one detail to share")
     if body.expires_at:
@@ -274,9 +273,7 @@ def shared_with_me(
             ShareGrant.recipient_user_id == user.id, ShareGrant.status == "active"
         )
     ).all()
-    my_families = set(
-        db.scalars(select(FamilyMember.family_id).where(FamilyMember.user_id == user.id))
-    )
+    my_families = set(db.scalars(member_family_ids(user)))
     out = []
     for g in grants:
         if _expired(g.expires_at):

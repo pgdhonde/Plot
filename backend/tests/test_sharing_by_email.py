@@ -37,7 +37,8 @@ def _setup(client):
     for email in ("asha.kulkarni@example.com", "nobody@example.com"):
         client.post(
             f"/api/v1/families/{fam}/contacts",
-            json={"email": email, "name": "Asha", "relation": "family"},
+            # A trusted contact: a guest of the family (ADR-003, ADR-011).
+            json={"email": email, "name": "Asha", "relation": "trusted"},
             headers=owner["headers"],
         )
     return owner, friend, rec

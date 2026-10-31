@@ -22,13 +22,13 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     Activity,
-    FamilyMember,
     NotificationPreference,
     Record,
     ReminderDispatch,
     User,
 )
 from app.services.audit import record_event
+from app.services.authz import member_family_ids
 from app.services.notifications import DeliveryError, send_email
 from app.services.push import notify_user
 
@@ -38,7 +38,7 @@ KIND = "daily_summary"
 
 def counts_for(db: Session, user: User, today: date) -> dict[str, int]:
     """Open activities on the user's own records, by urgency."""
-    family_ids = select(FamilyMember.family_id).where(FamilyMember.user_id == user.id)
+    family_ids = member_family_ids(user)
     soon = (today + timedelta(days=SOON_DAYS)).isoformat()
     dues = db.scalars(
         select(Activity.due)

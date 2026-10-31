@@ -89,6 +89,7 @@ class AppState extends ChangeNotifier {
   }) {
     api.onDeviceRemoved = () => unawaited(_onDeviceRemoved());
     api.onWebSessionEnded = () => unawaited(_endWebSession());
+    api.onPasswordChanged = () => unawaited(_onPasswordChanged());
   }
 
 
@@ -3387,6 +3388,53 @@ SecretKey? _userRootKey;// ignore: unused_field
     await logout();
     webSessionEnded = true;
     notifyListeners();
+  }
+
+  /// The password was reset elsewhere: sign out here. The keys on this
+  /// device stay, so signing in with the new password opens everything.
+  bool passwordChangedElsewhere = false;
+
+  Future<void> _onPasswordChanged() async {
+    if (!authenticated) return;
+    await logout();
+    passwordChangedElsewhere = true;
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Forgot password: a code by email (and SMS while it's on)
+  // ---------------------------------------------------------------------------
+
+  /// Sends the reset code(s). The answer is the same whether or not the
+  /// email has an account.
+  Future<PasswordResetStart> startPasswordReset(String email) async {
+    final res = await api.post('/auth/password-reset/start', {
+      'email': email.trim(),
+    }) as Map<String, dynamic>;
+    return PasswordResetStart(
+      resetId: res['reset_id'] as String,
+      needsSms: res['needs_sms'] as bool? ?? false,
+      resendAfterSeconds: res['resend_after_seconds'] as int? ?? 30,
+    );
+  }
+
+  /// Sets the new password, then signs in with it on this device.
+  Future<void> completePasswordReset({
+    required String email,
+    required PasswordResetStart started,
+    required String emailCode,
+    String? mobileCode,
+    required String newPassword,
+  }) async {
+    await api.post('/auth/password-reset/complete', {
+      'reset_id': started.resetId,
+      'email_code': emailCode.trim(),
+      if (mobileCode != null && mobileCode.trim().isNotEmpty)
+        'mobile_code': mobileCode.trim(),
+      'new_password': newPassword,
+    });
+    passwordChangedElsewhere = false;
+    await login(email: email.trim(), password: newPassword);
   }
 
   Future<void> deleteActivity(ActivityItem item) async {

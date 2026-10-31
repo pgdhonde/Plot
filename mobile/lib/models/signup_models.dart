@@ -1,5 +1,19 @@
 /// A signup waiting for its email and mobile codes. No account exists on
 /// the server until both are verified and the signup is completed.
+/// A password reset in progress: the server's reset ticket, and whether
+/// an SMS code is needed too.
+class PasswordResetStart {
+  const PasswordResetStart({
+    required this.resetId,
+    required this.needsSms,
+    required this.resendAfterSeconds,
+  });
+
+  final String resetId;
+  final bool needsSms;
+  final int resendAfterSeconds;
+}
+
 class SignupSession {
   const SignupSession({
     required this.id,

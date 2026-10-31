@@ -88,6 +88,12 @@ class User(Base):
 
     password_hash: Mapped[str] = mapped_column(String)
 
+    # Tokens issued before this are refused: a password reset signs out every
+    # other device.
+    password_changed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     display_name: Mapped[str] = mapped_column(String, default="")
 
     status: Mapped[str] = mapped_column(String, default="active")

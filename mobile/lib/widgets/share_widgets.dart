@@ -36,15 +36,19 @@ const _avatarColors = [
   Color(0xFFC5221F),
 ];
 
-Color _colorFor(String email) => _avatarColors[
+/// A person's avatar colour, the same wherever they appear.
+Color avatarColorFor(String email) => _avatarColors[
     email.codeUnits.fold<int>(0, (a, b) => a + b) % _avatarColors.length];
 
 /// "Shared with" row on a record: one initials circle per person, plus a
 /// Share button. Hidden for people who can't manage sharing.
 class SharedWithBar extends StatefulWidget {
-  const SharedWithBar({super.key, required this.record});
+  const SharedWithBar({super.key, required this.record, this.onAddDetails});
 
   final Record record;
+
+  /// Opens the record's edit screen, offered when it has nothing to share.
+  final VoidCallback? onAddDetails;
 
   @override
   State<SharedWithBar> createState() => _SharedWithBarState();
@@ -70,7 +74,7 @@ class _SharedWithBarState extends State<SharedWithBar> {
   }
 
   Future<void> _share() async {
-    final shared = await showModalBottomSheet<bool>(
+    final shared = await showModalBottomSheet<Object>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -85,7 +89,11 @@ class _SharedWithBarState extends State<SharedWithBar> {
         ),
       ),
     );
-    if (shared == true) await _load();
+    if (shared == _addDetails) {
+      widget.onAddDetails?.call();
+    } else if (shared == true) {
+      await _load();
+    }
   }
 
   Future<void> _open(ShareGrantItem grant) async {
@@ -124,7 +132,7 @@ class _SharedWithBarState extends State<SharedWithBar> {
                               onTap: () => _open(g),
                               child: CircleAvatar(
                                 radius: 17,
-                                backgroundColor: _colorFor(g.email),
+                                backgroundColor: avatarColorFor(g.email),
                                 child: Text(
                                   g.initials,
                                   style: const TextStyle(
@@ -170,8 +178,12 @@ class _ShareSheet extends StatefulWidget {
   State<_ShareSheet> createState() => _ShareSheetState();
 }
 
+/// The share sheet's answer when the user wants to add details first.
+const _addDetails = 'add-details';
+
 class _ShareSheetState extends State<_ShareSheet> {
-  ContactItem? _person;
+  /// The people ticked to share with (contact ids).
+  final Set<String> _personIds = {};
   late final List<ShareGrantItem> _granted = [...widget.existing];
   String? _removingId;
 
@@ -264,65 +276,96 @@ class _ShareSheetState extends State<_ShareSheet> {
   bool _saving = false;
   String? _error;
 
+  /// Why Share can't be pressed yet, or null when it can.
+  String? get _blocked => _fields.isEmpty
+      ? null // the hint above explains it
+      : _personIds.isEmpty
+          ? 'Choose who to share with'
+          : _chosen.isEmpty
+              ? 'Choose at least one detail to share'
+              : null;
+
   Future<void> _submit() async {
-    final person = _person;
-    if (person == null) {
-      setState(() => _error = 'Choose who to share with');
+    if (_blocked case final reason?) {
+      setState(() => _error = reason);
       return;
     }
-    final email = person.email;
-    if (_chosen.isEmpty) {
-      setState(() => _error = 'Choose at least one detail to share');
-      return;
-    }
-    // First share with someone not confirmed yet: offer to confirm (ADR-007).
+    final state = context.read<AppState>();
+    final people = [
+      for (final c in state.contacts)
+        if (_personIds.contains(c.id)) c,
+    ];
+    // First share with someone not confirmed yet: offer to confirm (ADR-007),
+    // person by person; anyone not confirmed or cancelled is left out.
     final title = widget.record.title.isEmpty ? 'this' : widget.record.title;
-    if (!await confirmBeforeSharing(context, email, what: title) ||
-        !mounted) {
-      return;
+    final go = <ContactItem>[];
+    for (final c in people) {
+      if (await confirmBeforeSharing(context, c.email, what: title)) go.add(c);
+      if (!mounted) return;
     }
+    if (go.isEmpty) return;
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      final state = context.read<AppState>();
-      await state.shareRecord(
-        record: widget.record,
-        email: email,
-        fieldKeys: _fields.where(_chosen.contains).toList(),
-        expiresAt: _expires,
-        purpose: _purpose,
-      );
-      final failed = await state.shareConnectedRecords(
-        connected: [
-          for (final r in _connected)
-            if (_chosenConnected.contains(r.id) &&
-                _connectedFields[r.id]!.isNotEmpty)
-              r,
-        ],
-        email: email,
-        expiresAt: _expires,
-        fieldKeys: {
-          for (final r in _connected)
-            r.id: [
-              for (final f in r.fields)
-                if (_connectedFields[r.id]!.contains(f.fieldKey)) f.fieldKey,
-            ],
-        },
-      );
+      final done = <ContactItem>[];
+      final notDone = <ContactItem>[];
+      var connectedFailed = 0;
+      for (final c in go) {
+        try {
+          await state.shareRecord(
+            record: widget.record,
+            email: c.email,
+            fieldKeys: _fields.where(_chosen.contains).toList(),
+            expiresAt: _expires,
+            purpose: _purpose,
+          );
+        } on ApiException {
+          notDone.add(c);
+          continue;
+        }
+        done.add(c);
+        final failed = await state.shareConnectedRecords(
+          connected: [
+            for (final r in _connected)
+              if (_chosenConnected.contains(r.id) &&
+                  _connectedFields[r.id]!.isNotEmpty)
+                r,
+          ],
+          email: c.email,
+          expiresAt: _expires,
+          fieldKeys: {
+            for (final r in _connected)
+              r.id: [
+                for (final f in r.fields)
+                  if (_connectedFields[r.id]!.contains(f.fieldKey)) f.fieldKey,
+              ],
+          },
+        );
+        connectedFailed += failed.length;
+      }
       if (!mounted) return;
+      if (done.isEmpty) {
+        setState(() {
+          _saving = false;
+          _error = 'Could not share. Try again.';
+        });
+        return;
+      }
       final messenger = ScaffoldMessenger.of(context);
       Navigator.pop(context, true);
-      if (failed.isNotEmpty) {
-        final what = failed.length == 1 ? 'entry' : 'entries';
-        messenger.showSnackBar(SnackBar(
-          content: Text(
-            "Shared, but ${failed.length} connected $what couldn't be "
-            'shared. Open them to share again.',
-          ),
-        ));
-      }
+      String names(List<ContactItem> cs) =>
+          cs.map((c) => c.displayName.split(' ').first).join(', ');
+      messenger.showSnackBar(SnackBar(
+        content: Text([
+          'Shared with ${names(done)}.',
+          if (notDone.isNotEmpty) "Couldn't share with ${names(notDone)}.",
+          if (connectedFailed > 0)
+            "$connectedFailed connected ${connectedFailed == 1 ? 'entry' : 'entries'} "
+                "couldn't be shared — open them to share again.",
+        ].join(' ')),
+      ));
     } on ApiException catch (e) {
       setState(() {
         _saving = false;
@@ -348,38 +391,47 @@ class _ShareSheetState extends State<_ShareSheet> {
     }
   }
 
-  /// Family members and trusted contacts; only they can be chosen.
+  /// Adds someone to People from here; they come back already ticked.
+  Future<void> _addPerson() async {
+    final c = await showAddPersonSheet(context);
+    if (c == null || !mounted) return;
+    setState(() {
+      if (c.canShare) _personIds.add(c.id);
+      _error = null;
+    });
+  }
+
+  /// Family members and trusted contacts; only they can be chosen. Several
+  /// can be ticked, and someone new can be added without leaving.
   List<Widget> _peopleChoices(BuildContext context) {
-    final people = context.watch<AppState>().contacts;
+    final state = context.watch<AppState>();
+    final people = state.contacts;
+    // Only the family's owner adds people (ADR-011).
+    final canAdd = state.activeFamily?.isOwner ?? true;
+    final add = !canAdd
+        ? const SizedBox.shrink()
+        : Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        onPressed: _addPerson,
+        icon: const Icon(Icons.person_add_alt_1_outlined),
+        label: const Text('Add a person'),
+      ),
+    );
     if (people.isEmpty) {
       return [
         const Padding(
           padding: EdgeInsets.symmetric(vertical: 8),
           child: Text(
-            'Add family members or trusted contacts first — you can only '
-            'share with people you have added.',
+            'You can only share with people you have added. Add a family '
+            'member or trusted contact to share with them.',
           ),
         ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: OutlinedButton.icon(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const PeopleScreen()),
-            ),
-            icon: const Icon(Icons.group_add_outlined),
-            label: const Text('Add people'),
-          ),
-        ),
+        add,
       ];
     }
     return [
-      RadioGroup<String>(
-        groupValue: _person?.id,
-        onChanged: (id) => setState(() {
-          _person = people.firstWhere((c) => c.id == id);
-          _error = null;
-        }),
-        child: Column(children: [
+      Column(children: [
           for (final c in people)
             if (_grantFor(c) case final grant?)
               ListTile(
@@ -406,13 +458,21 @@ class _ShareSheetState extends State<_ShareSheet> {
                       ),
               )
             else
-              RadioListTile<String>(
+              CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
-                value: c.id,
-                enabled: c.canShare,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _personIds.contains(c.id),
+                onChanged: c.canShare
+                    ? (on) => setState(() {
+                          on == true
+                              ? _personIds.add(c.id)
+                              : _personIds.remove(c.id);
+                          _error = null;
+                        })
+                    : null,
                 secondary: CircleAvatar(
                   radius: 18,
-                  backgroundColor: _colorFor(c.email),
+                  backgroundColor: avatarColorFor(c.email),
                   child: Text(
                     c.initials,
                     style: const TextStyle(color: Colors.white, fontSize: 13),
@@ -428,7 +488,7 @@ class _ShareSheetState extends State<_ShareSheet> {
                 ),
               ),
         ]),
-      ),
+      add,
     ];
   }
 
@@ -477,9 +537,28 @@ class _ShareSheetState extends State<_ShareSheet> {
             const Text('Details they can see',
                 style: TextStyle(fontWeight: FontWeight.w600)),
             if (_fields.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8),
-                child: Text('This record has no details to share yet.'),
+              Container(
+                margin: const EdgeInsets.symmetric(vertical: 8),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF8E7),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Add details to this record first — only details '
+                      'can be shared, not the title alone.',
+                    ),
+                    const SizedBox(height: 6),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.pop(context, _addDetails),
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      label: const Text('Add details'),
+                    ),
+                  ],
+                ),
               ),
             for (final f in _fields)
               CheckboxListTile(
@@ -578,9 +657,25 @@ class _ShareSheetState extends State<_ShareSheet> {
             ),
             const SizedBox(height: 14),
             FilledButton(
-              onPressed: _saving || _fields.isEmpty ? null : _submit,
-              child: Text(_saving ? 'Sharing…' : 'Share'),
+              onPressed: _saving || _fields.isEmpty || _blocked != null
+                  ? null
+                  : _submit,
+              child: Text(_saving
+                  ? 'Sharing…'
+                  : _personIds.length > 1
+                      ? 'Share with ${_personIds.length} people'
+                      : 'Share'),
             ),
+            if (!_saving && _blocked != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  _blocked!,
+                  textAlign: TextAlign.center,
+                  style:
+                      const TextStyle(color: TijoriTheme.muted, fontSize: 12),
+                ),
+              ),
           ],
         ),
       ),
@@ -640,7 +735,7 @@ class _GrantSheetState extends State<_GrantSheet> {
             Row(
               children: [
                 CircleAvatar(
-                  backgroundColor: _colorFor(g.email),
+                  backgroundColor: avatarColorFor(g.email),
                   child: Text(g.initials,
                       style: const TextStyle(color: Colors.white)),
                 ),
@@ -762,7 +857,7 @@ class _SharedRecordScreenState extends State<SharedRecordScreen> {
             margin: const EdgeInsets.only(bottom: 14),
             child: ListTile(
               leading: CircleAvatar(
-                backgroundColor: _colorFor(item.sharedBy),
+                backgroundColor: avatarColorFor(item.sharedBy),
                 child: Text(
                   emailInitials(item.sharedBy),
                   style: const TextStyle(color: Colors.white),
@@ -911,7 +1006,7 @@ class SharedInFamilyList extends StatelessWidget {
           Card(
             child: ListTile(
               leading: CircleAvatar(
-                backgroundColor: _colorFor(r.ownerName),
+                backgroundColor: avatarColorFor(r.ownerName),
                 child: Text(
                   emailInitials(r.ownerName),
                   style: const TextStyle(color: Colors.white, fontSize: 13),

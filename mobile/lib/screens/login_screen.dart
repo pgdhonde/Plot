@@ -6,6 +6,7 @@ import '../core/api_client.dart';
 import '../core/platform.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import 'forgot_password_screen.dart';
 import 'verify_signup_screen.dart';
 
 /// Signup verifies the email and the mobile number with one-time codes
@@ -143,6 +144,14 @@ class _LoginScreenState extends State<LoginScreen> {
                       style: TextStyle(color: TijoriTheme.muted, height: 1.5),
                     ),
                     const SizedBox(height: 32),
+                    if (state.passwordChangedElsewhere && !_register) ...[
+                      const Text(
+                        'Your password was changed, so you were signed out '
+                        'here. Sign in with the new password.',
+                        style: TextStyle(color: TijoriTheme.muted),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     if (state.webSessionEnded) ...[
                       const Text(
                         'Your web sign-in ended after 12 hours. Please sign '
@@ -240,6 +249,21 @@ class _LoginScreenState extends State<LoginScreen> {
                               ? 'Enter your password'
                               : null,
                     ),
+                    if (!_register)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          onPressed: busy
+                              ? null
+                              : () => Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => ForgotPasswordScreen(
+                                          email: _email.text.trim()),
+                                    ),
+                                  ),
+                          child: const Text('Forgot password?'),
+                        ),
+                      ),
                     const SizedBox(height: 20),
                     if (error != null)
                       Padding(

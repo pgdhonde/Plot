@@ -39,6 +39,7 @@ MESSAGES = {
     "recovered": ("Tijori", "A backup code was used to open your account on a new device"),
     "device_removed": ("Tijori", "A device was removed from your account"),
     "device_linked": ("Tijori", "A new device was linked to your account"),
+    "password_changed": ("Tijori", "Your Tijori password was changed"),
     "confirm_request": ("Tijori", "A family member wants to confirm it's really you. Open Tijori to check together."),
 }
 

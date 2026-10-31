@@ -112,5 +112,5 @@ def test_sharing_requires_people_and_removal_revokes(client):
     removed = client.delete(
         f"/api/v1/families/{fam}/contacts/{cid}", headers=owner["headers"]
     ).json()
-    assert removed == {"removed": True, "shares_revoked": 1}
+    assert removed == {"removed": True, "shares_revoked": 1, "records_deleted": 0}
     assert client.get(f"/api/v1/records/{rec}", headers=friend["headers"]).status_code == 404

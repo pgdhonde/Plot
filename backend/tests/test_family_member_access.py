@@ -125,7 +125,7 @@ def test_shared_with_you_names_the_source_family(client):
     ).json()["id"]
     client.post(
         f"/api/v1/families/{fam}/contacts",
-        json={"email": "asha.kulkarni@example.com", "name": "Asha", "relation": "family"},
+        json={"email": "asha.kulkarni@example.com", "name": "Asha", "relation": "trusted"},
         headers=owner["headers"],
     )
     rec = client.post(

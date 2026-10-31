@@ -16,6 +16,7 @@ from app.api import (
     flows,
     instructions,
     linking,
+    password_reset,
     privacy,
     records,
     recovery,
@@ -80,6 +81,11 @@ def create_app() -> FastAPI:
     # Authentication
     app.include_router(
         auth.router,
+        prefix=prefix,
+        tags=["auth"],
+    )
+    app.include_router(
+        password_reset.router,
         prefix=prefix,
         tags=["auth"],
     )

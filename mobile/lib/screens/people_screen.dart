@@ -5,7 +5,7 @@ import '../core/api_client.dart';
 import '../models/contact_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
-import 'confirm_person_screen.dart';
+import 'person_screen.dart';
 
 /// Family members and trusted contacts. Records can only be shared with
 /// people on this list; adding someone gives them no access by itself.
@@ -28,57 +28,17 @@ class _PeopleScreenState extends State<PeopleScreen> {
     context.read<AppState>().loadContacts();
   }
 
-  Future<void> _add(String relation) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => Padding(
-        padding:
-            EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-        child: _AddPersonSheet(relation: relation),
-      ),
-    );
-  }
-
-  Future<void> _remove(ContactItem c) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Remove ${c.displayName}?'),
-        content: const Text(
-          'Anything you shared with them from this family stops being '
-          'visible to them.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Remove'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    try {
-      await context.read<AppState>().removeContact(c);
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not remove. Try again.')),
-        );
-      }
-    }
-  }
+  Future<void> _add(String relation) =>
+      showAddPersonSheet(context, relation: relation);
 
   @override
   Widget build(BuildContext context) {
-    final contacts = context.watch<AppState>().contacts;
+    final state = context.watch<AppState>();
+    final contacts = state.contacts;
     final family = contacts.where((c) => c.isFamily).toList();
     final trusted = contacts.where((c) => !c.isFamily).toList();
+    // Only the family's owner manages its people (ADR-011).
+    final owner = state.activeFamily?.isOwner ?? true;
 
     return Scaffold(
       appBar: AppBar(
@@ -103,7 +63,11 @@ class _PeopleScreenState extends State<PeopleScreen> {
             widget.onboarding
                 ? 'Who might need your family information one day? Add them '
                     'now so you can share records with them in one tap.'
-                : 'You can share records only with the people here.',
+                : owner
+                    ? 'You can share records only with the people here.'
+                    : "The members of ${state.activeFamily?.name ?? 'this family'}. "
+                        'You can share your records here with them. The '
+                        "family's owner manages this list.",
             style: const TextStyle(color: TijoriTheme.muted, height: 1.4),
           ),
           const SizedBox(height: 4),
@@ -117,17 +81,17 @@ class _PeopleScreenState extends State<PeopleScreen> {
             title: 'Family members',
             empty: 'Spouse, parents, children…',
             people: family,
-            onAdd: () => _add('family'),
-            onRemove: _remove,
+            onAdd: owner ? () => _add('family') : null,
           ),
-          const SizedBox(height: 16),
-          _Section(
-            title: 'Trusted contacts',
-            empty: 'Lawyer, CA, financial adviser, a close friend…',
-            people: trusted,
-            onAdd: () => _add('trusted'),
-            onRemove: _remove,
-          ),
+          if (owner) ...[
+            const SizedBox(height: 16),
+            _Section(
+              title: 'Trusted contacts',
+              empty: 'Lawyer, CA, financial adviser, a close friend…',
+              people: trusted,
+              onAdd: () => _add('trusted'),
+            ),
+          ],
         ],
       ),
     );
@@ -140,14 +104,14 @@ class _Section extends StatelessWidget {
     required this.empty,
     required this.people,
     required this.onAdd,
-    required this.onRemove,
   });
 
   final String title;
   final String empty;
   final List<ContactItem> people;
-  final VoidCallback onAdd;
-  final void Function(ContactItem) onRemove;
+
+  /// Null when this person can't add people here (not the owner).
+  final VoidCallback? onAdd;
 
   @override
   Widget build(BuildContext context) {
@@ -163,11 +127,12 @@ class _Section extends StatelessWidget {
                     const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
               ),
             ),
-            TextButton.icon(
-              onPressed: onAdd,
-              icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
-              label: const Text('Add'),
-            ),
+            if (onAdd != null)
+              TextButton.icon(
+                onPressed: onAdd,
+                icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
+                label: const Text('Add'),
+              ),
           ],
         ),
         Card(
@@ -181,36 +146,10 @@ class _Section extends StatelessWidget {
                 )
               : Column(
                   children: [
-                    for (final c in people)
-                      ListTile(
-                        onTap: () => showContactDetailsSheet(context, c),
-                        leading: CircleAvatar(child: Text(c.initials)),
-                        title: Text(c.displayName),
-                        subtitle: Text(
-                          [
-                            if (c.relationship.isNotEmpty) c.relationship,
-                            c.email,
-                            if (!c.canShare) 'Not on Tijori yet',
-                            if (context
-                                    .watch<AppState>()
-                                    .contactDetails[c.id]
-                                    ?.phone
-                                case final phone? when phone.isNotEmpty)
-                              phone,
-                          ].join(' · '),
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _ConfirmChip(contact: c),
-                            IconButton(
-                              tooltip: 'Remove',
-                              icon: const Icon(Icons.close),
-                              onPressed: () => onRemove(c),
-                            ),
-                          ],
-                        ),
-                      ),
+                    for (final (i, c) in people.indexed) ...[
+                      if (i > 0) const Divider(height: 1, indent: 72),
+                      _PersonRow(contact: c),
+                    ],
                   ],
                 ),
         ),
@@ -219,37 +158,60 @@ class _Section extends StatelessWidget {
   }
 }
 
-/// "Confirmed in person · 28 Oct" / "Confirm (30 sec)" (ADR-007).
-class _ConfirmChip extends StatelessWidget {
-  const _ConfirmChip({required this.contact});
+/// One person: name on its own line, relationship and email under it, and
+/// where things stand. Tapping opens their page (confirm, notes, what's
+/// shared with them, remove).
+class _PersonRow extends StatelessWidget {
+  const _PersonRow({required this.contact});
 
   final ContactItem contact;
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
-    final s = state.confirmStateOf(contact);
-    if (s == ConfirmState.notOnTijori) return const SizedBox.shrink();
-    void open() => Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => ConfirmPersonScreen(contact: contact)));
-    return switch (s) {
-      ConfirmState.confirmed => Tooltip(
-          message: confirmBadge(state, contact)!,
-          child: TextButton.icon(
-            onPressed: () => showConfirmedInfo(context, contact),
-            icon: const Icon(Icons.verified_outlined, size: 18),
-            label: const Text('Confirmed'),
+    final c = contact;
+    return ListTile(
+      contentPadding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => PersonScreen(contactId: c.id)),
+      ),
+      leading: PersonAvatar(contact: c),
+      title: Text(
+        c.displayName,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w600),
+      ),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            [if (c.relationship.isNotEmpty) c.relationship, c.email]
+                .join(' · '),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
-        ),
-      ConfirmState.paused => TextButton.icon(
-          onPressed: open,
-          icon: const Icon(Icons.gpp_maybe_outlined,
-              size: 18, color: Color(0xFFC5221F)),
-          label: const Text('Confirm again'),
-        ),
-      _ => TextButton(onPressed: open, child: const Text('Confirm (30 sec)')),
-    };
+          const SizedBox(height: 4),
+          PersonStatus(contact: c),
+        ],
+      ),
+      trailing: const Icon(Icons.chevron_right),
+    );
   }
+}
+
+/// Adds a family member or trusted contact; returns them, or null if
+/// cancelled. Used from People and from a record's share sheet.
+Future<ContactItem?> showAddPersonSheet(BuildContext context,
+    {String relation = 'family'}) {
+  return showModalBottomSheet<ContactItem>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (ctx) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+      child: _AddPersonSheet(relation: relation),
+    ),
+  );
 }
 
 class _AddPersonSheet extends StatefulWidget {
@@ -291,7 +253,7 @@ class _AddPersonSheetState extends State<_AddPersonSheet> {
             relationship: _relationship ?? '',
           );
       if (!mounted) return;
-      Navigator.pop(context);
+      Navigator.pop(context, c);
       if (!c.canShare) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

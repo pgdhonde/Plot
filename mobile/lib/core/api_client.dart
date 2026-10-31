@@ -20,6 +20,10 @@ class ApiClient {
   /// Called when a web sign-in has reached its 12 hours (ADR-008).
   void Function()? onWebSessionEnded;
 
+  /// Called when the password was reset on another device: this one is
+  /// signed out (its keys stay).
+  void Function()? onPasswordChanged;
+
   void setToken(String? token) => _accessToken = token;
 
   Map<String, String> get _headers => {
@@ -68,6 +72,10 @@ class ApiClient {
       if (res.statusCode == 401 &&
           '$detail'.contains('web sign-in has ended')) {
         onWebSessionEnded?.call();
+      }
+      if (res.statusCode == 401 &&
+          '$detail'.contains('password was changed')) {
+        onPasswordChanged?.call();
       }
       throw ApiException(res.statusCode, detail?.toString() ?? 'error');
     }

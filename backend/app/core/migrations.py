@@ -40,6 +40,9 @@ ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
     "device_keys": [
         ("kind", "VARCHAR(24) NOT NULL DEFAULT 'app'"),
     ],
+    "users": [
+        ("password_changed_at", "DATETIME"),
+    ],
     "account_crypto_profiles": [
         ("signing_public_key", "BLOB"),
         ("encrypted_signing_private_key", "BLOB"),

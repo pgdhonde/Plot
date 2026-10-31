@@ -13,6 +13,7 @@ class ContactItem {
     required this.status,
     this.userId = '',
     this.accountPublicKey = '',
+    this.recordsAdded = 0,
   });
 
   final String id;
@@ -25,6 +26,14 @@ class ContactItem {
   /// Their Tijori account and its key, if they have one (ADR-007).
   final String userId;
   final String accountPublicKey;
+
+  /// Shown to the family's owner: records this Family member added to the
+  /// family, which removing them deletes (ADR-011).
+  final int recordsAdded;
+
+  /// Another member of the family, shown to members so they can share with
+  /// them (e.g. the family's owner); not on the owner's people list.
+  bool get isMemberEntry => id.startsWith('member:');
 
   bool get isFamily => relation == 'family';
 
@@ -43,6 +52,7 @@ class ContactItem {
         status: j['status'] as String,
         userId: (j['user_id'] ?? '') as String,
         accountPublicKey: (j['account_public_key'] ?? '') as String,
+        recordsAdded: (j['records_added'] ?? 0) as int,
       );
 }
 
