@@ -36,12 +36,13 @@ const _lawyer = ContactItem(
   relationship: 'Lawyer',
   status: 'pending',
 );
+const _people = [_lawyer, _asha, _rohan];
 
 Future<TextEditingController> _pump(
   WidgetTester tester, {
   String field = 'Nominee',
   String text = '',
-  List<ContactItem> contacts = const [_asha, _rohan, _lawyer],
+  List<ContactItem> contacts = _people,
 }) async {
   tester.view.physicalSize = const Size(1080, 2400);
   tester.view.devicePixelRatio = 2.5;
@@ -61,10 +62,13 @@ Future<TextEditingController> _pump(
     child: MaterialApp(
       theme: TijoriTheme.build(),
       home: Scaffold(
-        body: RecordFieldInput(
-          field: field,
-          controller: controller,
-          onFill: (_) {},
+        body: Padding(
+          padding: const EdgeInsets.all(16),
+          child: RecordFieldInput(
+            field: field,
+            controller: controller,
+            onFill: (_) {},
+          ),
         ),
       ),
     ),
@@ -72,13 +76,15 @@ Future<TextEditingController> _pump(
   return controller;
 }
 
-Future<void> _openPicker(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('Choose from your family'));
+Future<void> _tapField(WidgetTester tester) async {
+  await tester.tap(find.byType(TextFormField));
   await tester.pumpAndSettle();
 }
 
+Finder _option(String text) => find.widgetWithText(ListTile, text);
+
 void main() {
-  test('person fields get the picker; notes and actions do not', () {
+  test('person fields get the dropdown; notes and actions do not', () {
     for (final f in [
       'Nominee',
       'Insured person',
@@ -99,117 +105,100 @@ void main() {
     }
   });
 
-  test('choosing keeps typed names and the order', () {
-    const known = {'Asha Kulkarni', 'Rohan Kulkarni'};
-    expect(mergePeople('', {'Asha Kulkarni'}, known), 'Asha Kulkarni');
-    // A typed name stays; an unticked family member goes; a new one is added.
-    expect(
-      mergePeople('Asha Kulkarni, Meera Joshi', {'Rohan Kulkarni'}, known),
-      'Meera Joshi, Rohan Kulkarni',
-    );
-    expect(splitPeople(' A , ,B '), ['A', 'B']);
+  test('options: everyone at first, then what matches, then the typed name',
+      () {
+    List<String> names(String text) => [
+          for (final o in peopleOptions(text, const [_asha, _rohan]))
+            o.typed ? "Use '${o.name}'" : o.name,
+        ];
+    expect(names(''), ['Asha Kulkarni', 'Rohan Kulkarni']);
+    expect(names('as'), ['Asha Kulkarni', "Use 'as'"]);
+    expect(names('Meera'), ["Use 'Meera'"]);
+    // After a complete name: the people not chosen yet.
+    expect(names('Asha Kulkarni'), ['Rohan Kulkarni']);
+    expect(names('Asha Kulkarni, '), ['Rohan Kulkarni']);
+    expect(names('Asha Kulkarni, ro'), ['Rohan Kulkarni', "Use 'ro'"]);
   });
 
-  testWidgets('family first, then trusted contacts; several can be chosen',
+  test('choosing replaces the name being typed or adds after the others', () {
+    const asha = PersonOption('Asha Kulkarni');
+    const rohan = PersonOption('Rohan Kulkarni');
+    expect(applyPersonOption('', asha), 'Asha Kulkarni');
+    expect(applyPersonOption('as', asha), 'Asha Kulkarni');
+    expect(applyPersonOption('Asha Kulkarni', rohan),
+        'Asha Kulkarni, Rohan Kulkarni');
+    expect(applyPersonOption('Asha Kulkarni, ro', rohan),
+        'Asha Kulkarni, Rohan Kulkarni');
+    expect(applyPersonOption('Meera', const PersonOption('Meera', typed: true)),
+        'Meera');
+  });
+
+  testWidgets('tapping the field opens the dropdown: family first',
       (tester) async {
-    final controller = await _pump(tester);
-    await _openPicker(tester);
+    await _pump(tester);
+    expect(find.text('Pick from your family, or type any name'),
+        findsOneWidget);
+    await _tapField(tester);
 
-    expect(find.text('Family members'), findsOneWidget);
-    expect(find.text('Trusted contacts'), findsOneWidget);
-    expect(
-      tester.getTopLeft(find.text('Asha Kulkarni')).dy,
-      lessThan(tester.getTopLeft(find.text('Adv. Mehta')).dy),
-    );
+    expect(_option('Asha Kulkarni'), findsOneWidget);
+    expect(_option('Rohan Kulkarni'), findsOneWidget);
+    expect(_option('Adv. Mehta'), findsOneWidget);
     expect(find.text('Spouse'), findsOneWidget);
+    // Family members before trusted contacts.
+    expect(
+      tester.getTopLeft(_option('Rohan Kulkarni')).dy,
+      lessThan(tester.getTopLeft(_option('Adv. Mehta')).dy),
+    );
+  });
 
-    await tester.tap(find.text('Asha Kulkarni'));
-    await tester.tap(find.text('Rohan Kulkarni'));
-    await tester.pump();
-    await tester.tap(find.text('Done'));
+  testWidgets('pick one, then another', (tester) async {
+    final controller = await _pump(tester);
+    await _tapField(tester);
+    await tester.tap(_option('Asha Kulkarni'));
     await tester.pumpAndSettle();
+    expect(controller.text, 'Asha Kulkarni');
 
-    // Names only, separated by commas.
+    // The dropdown now offers the rest.
+    await tester.enterText(find.byType(TextFormField), 'Asha Kulkarni, ');
+    await tester.pumpAndSettle();
+    expect(_option('Asha Kulkarni'), findsNothing);
+    await tester.tap(_option('Rohan Kulkarni'));
+    await tester.pumpAndSettle();
     expect(controller.text, 'Asha Kulkarni, Rohan Kulkarni');
   });
 
-  testWidgets('the current names are ticked and can be unticked',
+  testWidgets('typing narrows the list and any other name can be used',
       (tester) async {
-    final controller =
-        await _pump(tester, text: 'Asha Kulkarni, Meera Joshi');
-    await _openPicker(tester);
-    final asha = tester.widget<CheckboxListTile>(
-        find.widgetWithText(CheckboxListTile, 'Asha Kulkarni'));
-    expect(asha.value, isTrue);
+    final controller = await _pump(tester);
+    await _tapField(tester);
+    await tester.enterText(find.byType(TextFormField), 'ro');
+    await tester.pumpAndSettle();
+    expect(_option('Rohan Kulkarni'), findsOneWidget);
+    expect(_option('Asha Kulkarni'), findsNothing);
 
-    await tester.tap(find.text('Asha Kulkarni'));
-    await tester.pump();
-    await tester.tap(find.text('Done'));
+    await tester.enterText(find.byType(TextFormField), 'Meera Joshi');
+    await tester.pumpAndSettle();
+    expect(find.text("Use 'Meera Joshi'"), findsOneWidget);
+    expect(find.text('Someone not in your People list'), findsOneWidget);
+    await tester.tap(_option("Use 'Meera Joshi'"));
     await tester.pumpAndSettle();
     expect(controller.text, 'Meera Joshi');
   });
 
-  testWidgets('someone else: type any name', (tester) async {
-    final controller = await _pump(tester, text: 'Asha Kulkarni');
-    await _openPicker(tester);
-    await tester.tap(find.text('Someone else…'));
+  testWidgets('with nobody in People, typing still works', (tester) async {
+    final controller = await _pump(tester, contacts: const []);
+    await _tapField(tester);
+    expect(find.byType(ListTile), findsNothing);
+    await tester.enterText(find.byType(TextFormField), 'Meera');
     await tester.pumpAndSettle();
-
-    expect(controller.text, 'Asha Kulkarni, ');
-    final editable = tester.widget<EditableText>(find.byType(EditableText));
-    expect(editable.focusNode.hasFocus, isTrue);
-    await tester.enterText(find.byType(TextFormField), 'Asha Kulkarni, Meera');
-    expect(controller.text, 'Asha Kulkarni, Meera');
+    expect(find.text("Use 'Meera'"), findsOneWidget);
+    expect(controller.text, 'Meera');
   });
 
-  testWidgets('nobody added yet: says how, and typing still works',
-      (tester) async {
-    await _pump(tester, contacts: const []);
-    await _openPicker(tester);
-    expect(find.textContaining('Add family members in People'), findsOneWidget);
-    expect(find.text('Someone else…'), findsOneWidget);
-    expect(find.text('Done'), findsNothing);
-  });
-
-  testWidgets('other fields have no picker', (tester) async {
+  testWidgets('other fields have no dropdown', (tester) async {
     await _pump(tester, field: 'Policy number');
-    expect(find.byTooltip('Choose from your family'), findsNothing);
-  });
-
-  testWidgets('every record form gets it (shared field sections)',
-      (tester) async {
-    final controllers = {
-      'Policy number': TextEditingController(),
-      'Nominee': TextEditingController(),
-    };
-    addTearDown(() {
-      for (final c in controllers.values) {
-        c.dispose();
-      }
-    });
-    final state = AppState(
-      api: ApiClient(
-        baseUrl: 'http://test',
-        client: MockClient((_) async => http.Response('[]', 200)),
-      ),
-      crypto: CryptoService(),
-      store: SecureStore(),
-    )..contacts = const [_asha];
-    await tester.pumpWidget(ChangeNotifierProvider.value(
-      value: state,
-      child: MaterialApp(
-        theme: TijoriTheme.build(),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: RecordFieldSections(
-              fields: controllers.keys.toList(),
-              controllers: controllers,
-              onFill: (_, __) {},
-            ),
-          ),
-        ),
-      ),
-    ));
-    expect(find.byTooltip('Choose from your family'), findsOneWidget);
+    await _tapField(tester);
+    expect(find.byType(ListTile), findsNothing);
+    expect(find.byIcon(Icons.arrow_drop_down), findsNothing);
   });
 }

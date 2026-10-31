@@ -6,10 +6,11 @@ import '../state/app_state.dart';
 import '../theme.dart';
 
 // =============================================================================
-// Choosing people for a record field (Nominee, Insured person, Executor…)
-// from the family members and trusted contacts in People. The field stays
-// free text: anyone can still be typed in, family or not. Names only are
-// written; several people are separated by ", ".
+// Choosing people for a record field (Nominee, Insured person, Executor…):
+// tapping the field opens a dropdown of the family members (then trusted
+// contacts) in People, narrowed as you type. Anyone else can be typed in and
+// used as written. Names only are saved; several people are separated by
+// ", ".
 // =============================================================================
 
 /// Fields that name a person who can be chosen from People. Notes and
@@ -32,164 +33,144 @@ List<String> splitPeople(String value) => [
         if (n.trim().isNotEmpty) n.trim(),
     ];
 
-/// The field's new value after choosing [chosen] from [known] (every name
-/// the picker offered). Names typed by hand stay where they were; known names
-/// that were unticked go; newly ticked ones are added at the end.
-String mergePeople(String current, Set<String> chosen, Set<String> known) {
-  final kept = [
-    for (final n in splitPeople(current))
-      if (!known.contains(n) || chosen.contains(n)) n,
+/// One line of the dropdown: a person from People, or the typed name.
+class PersonOption {
+  const PersonOption(this.name, {this.relationship = '', this.typed = false});
+
+  final String name;
+  final String relationship;
+
+  /// "Use 'Meera Joshi'": a name that isn't in People.
+  final bool typed;
+}
+
+/// What is being typed: the text after the last comma (empty right after a
+/// comma or in an empty field).
+String typingPart(String text) {
+  final i = text.lastIndexOf(',');
+  return (i < 0 ? text : text.substring(i + 1)).trim();
+}
+
+/// The dropdown's lines for [text], given everyone in People (family first).
+/// While a name is being typed: the people it matches, then "Use '…'" unless
+/// it's already exactly someone's name. Otherwise (empty, or right after a
+/// comma or a complete name): everyone not yet in the field.
+List<PersonOption> peopleOptions(String text, List<ContactItem> people) {
+  final chosen = splitPeople(text).map((n) => n.toLowerCase()).toSet();
+  final part = typingPart(text);
+  final known = {for (final c in people) c.displayName.toLowerCase()};
+  final completing = part.isNotEmpty &&
+      !text.trimRight().endsWith(',') &&
+      !known.contains(part.toLowerCase());
+  final wanted = part.toLowerCase();
+  return [
+    for (final c in people)
+      if (!chosen.contains(c.displayName.toLowerCase()) ||
+          (completing && c.displayName.toLowerCase() == wanted))
+        if (!completing || c.displayName.toLowerCase().contains(wanted))
+          PersonOption(c.displayName, relationship: c.relationship),
+    if (completing) PersonOption(part, typed: true),
   ];
-  final added = [
-    for (final n in chosen)
-      if (!kept.contains(n)) n,
-  ];
-  return [...kept, ...added].join(', ');
 }
 
-/// What the picker returns: the new value, or "type someone else".
-sealed class PeoplePickResult {
-  const PeoplePickResult();
+/// The field's value after choosing [option] while [text] was typed: it
+/// replaces the name being typed, or is added after the names already there.
+String applyPersonOption(String text, PersonOption option) {
+  final part = typingPart(text);
+  final names = splitPeople(text);
+  // The chosen person finishes what is being typed ("ro" → Rohan); after a
+  // complete name, they are added next to it.
+  final completing = part.isNotEmpty &&
+      !text.trimRight().endsWith(',') &&
+      option.name.toLowerCase().contains(part.toLowerCase());
+  if (completing && names.isNotEmpty) names.removeLast();
+  if (!names.contains(option.name)) names.add(option.name);
+  return names.join(', ');
 }
 
-class PeoplePicked extends PeoplePickResult {
-  const PeoplePicked(this.value);
-  final String value;
-}
-
-class TypeSomeoneElse extends PeoplePickResult {
-  const TypeSomeoneElse();
-}
-
-/// Opens the list of family members and trusted contacts for [field].
-Future<PeoplePickResult?> showPeoplePicker(
-  BuildContext context, {
-  required String field,
-  required String current,
-}) async {
-  final state = context.read<AppState>();
-  if (state.contacts.isEmpty) await state.loadContacts();
-  if (!context.mounted) return null;
-  return showModalBottomSheet<PeoplePickResult>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    builder: (_) => _PeopleSheet(
-      field: field,
-      current: current,
-      contacts: state.contacts,
-    ),
-  );
-}
-
-class _PeopleSheet extends StatefulWidget {
-  const _PeopleSheet({
-    required this.field,
-    required this.current,
-    required this.contacts,
+/// A record field with the people dropdown. [fieldBuilder] draws the text
+/// field itself, using the given controller and focus node.
+class PeopleDropdown extends StatefulWidget {
+  const PeopleDropdown({
+    super.key,
+    required this.controller,
+    required this.focusNode,
+    required this.fieldBuilder,
   });
 
-  final String field;
-  final String current;
-  final List<ContactItem> contacts;
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final Widget Function(BuildContext context) fieldBuilder;
 
   @override
-  State<_PeopleSheet> createState() => _PeopleSheetState();
+  State<PeopleDropdown> createState() => _PeopleDropdownState();
 }
 
-class _PeopleSheetState extends State<_PeopleSheet> {
-  late final List<ContactItem> _family;
-  late final List<ContactItem> _trusted;
-  late final Set<String> _known;
-  late final Set<String> _chosen;
+class _PeopleDropdownState extends State<PeopleDropdown> {
+  /// The text when the options were last worked out: choosing applies to it
+  /// (the dropdown itself would overwrite the whole field).
+  String _before = '';
 
-  @override
-  void initState() {
-    super.initState();
-    _family = [for (final c in widget.contacts) if (c.isFamily) c];
-    _trusted = [for (final c in widget.contacts) if (!c.isFamily) c];
-    _known = {for (final c in widget.contacts) c.displayName};
-    final current = splitPeople(widget.current).toSet();
-    _chosen = {for (final n in _known) if (current.contains(n)) n};
+  List<ContactItem> _people(BuildContext context) {
+    final contacts = context.read<AppState>().contacts;
+    return [
+      for (final c in contacts)
+        if (c.isFamily) c,
+      for (final c in contacts)
+        if (!c.isFamily) c,
+    ];
   }
-
-  Widget _person(ContactItem c) => CheckboxListTile(
-        value: _chosen.contains(c.displayName),
-        onChanged: (on) => setState(() => on == true
-            ? _chosen.add(c.displayName)
-            : _chosen.remove(c.displayName)),
-        secondary: CircleAvatar(child: Text(c.initials)),
-        title: Text(c.displayName),
-        subtitle: c.relationship.isEmpty ? null : Text(c.relationship),
-        controlAffinity: ListTileControlAffinity.trailing,
-      );
-
-  Widget _heading(String text) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-        child: Text(text,
-            style: const TextStyle(
-                fontWeight: FontWeight.w700, color: ClassicTheme.muted)),
-      );
 
   @override
   Widget build(BuildContext context) {
-    final nobody = widget.contacts.isEmpty;
-    return SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(context).size.height * 0.8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(widget.field,
-                  style: const TextStyle(
-                      fontSize: 18, fontWeight: FontWeight.w700)),
+    return RawAutocomplete<PersonOption>(
+      textEditingController: widget.controller,
+      focusNode: widget.focusNode,
+      displayStringForOption: (o) => applyPersonOption(_before, o),
+      optionsBuilder: (value) {
+        _before = value.text;
+        return peopleOptions(value.text, _people(context));
+      },
+      onSelected: (o) {
+        final text = applyPersonOption(_before, o);
+        widget.controller.value = TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
+        );
+        _before = text;
+      },
+      fieldViewBuilder: (context, controller, focusNode, onSubmit) =>
+          widget.fieldBuilder(context),
+      optionsViewBuilder: (context, onSelected, options) => Align(
+        alignment: Alignment.topLeft,
+        child: Material(
+          elevation: 4,
+          borderRadius: BorderRadius.circular(10),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 280, maxWidth: 420),
+            child: ListView(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              shrinkWrap: true,
+              children: [
+                for (final o in options)
+                  ListTile(
+                    dense: true,
+                    leading: Icon(
+                      o.typed ? Icons.edit_outlined : Icons.person_outline,
+                      size: 20,
+                    ),
+                    title: Text(o.typed ? "Use '${o.name}'" : o.name),
+                    subtitle: o.typed
+                        ? const Text('Someone not in your People list',
+                            style: TextStyle(color: TijoriTheme.muted))
+                        : o.relationship.isEmpty
+                            ? null
+                            : Text(o.relationship),
+                    onTap: () => onSelected(o),
+                  ),
+              ],
             ),
-            if (nobody)
-              const Padding(
-                padding: EdgeInsets.all(16),
-                child: Text(
-                  'Add family members in People to pick them here. You can '
-                  'still type any name.',
-                  style: TextStyle(color: ClassicTheme.muted),
-                ),
-              )
-            else
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    if (_family.isNotEmpty) ...[
-                      _heading('Family members'),
-                      for (final c in _family) _person(c),
-                    ],
-                    if (_trusted.isNotEmpty) ...[
-                      _heading('Trusted contacts'),
-                      for (final c in _trusted) _person(c),
-                    ],
-                  ],
-                ),
-              ),
-            ListTile(
-              leading: const Icon(Icons.edit_outlined),
-              title: const Text('Someone else…'),
-              subtitle: const Text('Type a name, even if not in your family'),
-              onTap: () =>
-                  Navigator.of(context).pop(const TypeSomeoneElse()),
-            ),
-            if (!nobody)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                child: FilledButton(
-                  onPressed: () => Navigator.of(context).pop(PeoplePicked(
-                      mergePeople(widget.current, _chosen, _known))),
-                  child: const Text('Done'),
-                ),
-              ),
-          ],
+          ),
         ),
       ),
     );

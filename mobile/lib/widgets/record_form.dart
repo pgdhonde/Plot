@@ -323,51 +323,35 @@ class _RecordFieldInputState extends State<RecordFieldInput> {
     super.dispose();
   }
 
-  Future<void> _pickPeople() async {
-    final c = widget.controller;
-    final result =
-        await showPeoplePicker(context, field: widget.field, current: c.text);
-    if (!mounted) return;
-    switch (result) {
-      case PeoplePicked(:final value):
-        c.text = value;
-      case TypeSomeoneElse():
-        if (c.text.trim().isNotEmpty && !c.text.trimRight().endsWith(',')) {
-          c.text = '${c.text.trimRight()}, ';
-        }
-        c.selection = TextSelection.collapsed(offset: c.text.length);
-        _focus.requestFocus();
-      case null:
-        break;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final field = widget.field;
     final long = _isLong(field);
+    final people = widget.enabled && isPeopleField(field);
+    Widget input(BuildContext context) => LookupTextField(
+          field: field,
+          controller: widget.controller,
+          focusNode: _focus,
+          keyboardType: fieldKeyboard(field),
+          // The ₹ icon already marks amounts.
+          prefixIcon: fieldIcon(field),
+          minLines: 1,
+          maxLines: long ? 4 : 1,
+          enabled: widget.enabled,
+          note: widget.note ??
+              (people ? 'Pick from your family, or type any name' : null),
+          onFill: widget.onFill,
+          suffixIcon: people ? const Icon(Icons.arrow_drop_down) : null,
+        );
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
-      child: LookupTextField(
-        field: field,
-        controller: widget.controller,
-        focusNode: _focus,
-        keyboardType: fieldKeyboard(field),
-        // The ₹ icon already marks amounts.
-        prefixIcon: fieldIcon(field),
-        minLines: 1,
-        maxLines: long ? 4 : 1,
-        enabled: widget.enabled,
-        note: widget.note,
-        onFill: widget.onFill,
-        suffixIcon: widget.enabled && isPeopleField(field)
-            ? IconButton(
-                tooltip: 'Choose from your family',
-                icon: const Icon(Icons.people_alt_outlined),
-                onPressed: _pickPeople,
-              )
-            : null,
-      ),
+      child: people
+          ? PeopleDropdown(
+              controller: widget.controller,
+              focusNode: _focus,
+              fieldBuilder: input,
+            )
+          : input(context),
     );
   }
 }
