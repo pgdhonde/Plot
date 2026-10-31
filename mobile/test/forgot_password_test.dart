@@ -159,4 +159,22 @@ void main() {
         requests.where((r) => r.$1 == '/auth/password-reset/complete').single;
     expect(complete.$2['mobile_code'], '654321');
   });
+
+  testWidgets('the eye button shows and hides the password', (tester) async {
+    await _pump(tester, _state([]), const LoginScreen());
+    final field = find.widgetWithText(TextFormField, 'Password');
+    await tester.enterText(field, 'secret-pass-1');
+    bool hidden() => tester
+        .widget<EditableText>(
+            find.descendant(of: field, matching: find.byType(EditableText)))
+        .obscureText;
+    expect(hidden(), isTrue);
+    await tester.tap(find.byTooltip('Show password'));
+    await tester.pump();
+    expect(hidden(), isFalse);
+    expect(find.text('secret-pass-1'), findsOneWidget);
+    await tester.tap(find.byTooltip('Hide password'));
+    await tester.pump();
+    expect(hidden(), isTrue);
+  });
 }

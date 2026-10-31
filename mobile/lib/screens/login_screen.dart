@@ -36,6 +36,8 @@ class _LoginScreenState extends State<LoginScreen> {
   // On the web, accounts are created in the app (ADR-008).
   bool _register = !AppPlatform.isWeb;
   bool _starting = false;
+  // The eye button: show what was typed, to check it.
+  bool _showPassword = false;
   String? _signupError;
 
   @override
@@ -233,7 +235,9 @@ class _LoginScreenState extends State<LoginScreen> {
                     const SizedBox(height: 14),
                     TextFormField(
                       controller: _password,
-                      obscureText: true,
+                      obscureText: !_showPassword,
+                      autocorrect: false,
+                      enableSuggestions: false,
                       autofillHints: [
                         _register
                             ? AutofillHints.newPassword
@@ -242,6 +246,15 @@ class _LoginScreenState extends State<LoginScreen> {
                       decoration: InputDecoration(
                         labelText: 'Password',
                         helperText: _register ? 'At least 8 characters' : null,
+                        suffixIcon: IconButton(
+                          tooltip:
+                              _showPassword ? 'Hide password' : 'Show password',
+                          icon: Icon(_showPassword
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined),
+                          onPressed: () =>
+                              setState(() => _showPassword = !_showPassword),
+                        ),
                       ),
                       validator: (v) => _register && (v ?? '').length < 8
                           ? 'Use at least 8 characters'

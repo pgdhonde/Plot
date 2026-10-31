@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../widgets/password_field.dart';
 import '../core/api_client.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
@@ -106,14 +107,11 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
             ),
           ),
           const SizedBox(height: 18),
-          TextField(
+          PasswordField(
             controller: _password,
-            obscureText: true,
+            label: 'Your password',
             enabled: !_deleting,
-            decoration: const InputDecoration(
-              labelText: 'Your password',
-              border: OutlineInputBorder(),
-            ),
+            border: const OutlineInputBorder(),
           ),
           const SizedBox(height: 14),
           TextField(

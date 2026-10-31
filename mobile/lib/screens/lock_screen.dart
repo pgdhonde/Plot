@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../widgets/password_field.dart';
 import '../core/api_client.dart';
 import '../core/app_lock.dart';
 import '../core/platform.dart';
@@ -50,11 +51,9 @@ class _PasswordDialogState extends State<_PasswordDialog> {
         children: [
           Text(widget.reason, style: const TextStyle(color: TijoriTheme.muted)),
           const SizedBox(height: 12),
-          TextField(
+          PasswordField(
             controller: _controller,
-            obscureText: true,
             autofocus: true,
-            decoration: const InputDecoration(labelText: 'Password'),
             onSubmitted: (v) => Navigator.pop(context, v),
           ),
         ],
@@ -172,12 +171,10 @@ class _LockScreenState extends State<LockScreen> {
                     style: const TextStyle(color: TijoriTheme.muted),
                   ),
                   const SizedBox(height: 22),
-                  TextField(
+                  PasswordField(
                     controller: _password,
-                    obscureText: true,
                     autofocus: true,
                     enabled: !_busy,
-                    decoration: const InputDecoration(labelText: 'Password'),
                     onSubmitted: (_) => _unlock(),
                   ),
                   if (_error != null) ...[
