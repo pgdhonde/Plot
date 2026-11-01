@@ -87,11 +87,13 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
 
+      # GHCR_TOKEN: a token with only write:packages. The workflow's own token
+      # can't create a package under a personal account.
       - name: Push to GitHub's registry (private)
         env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TOKEN: ${{ secrets.GHCR_TOKEN }}
         run: |
-          echo "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          echo "$TOKEN" | docker login ghcr.io -u "${GITHUB_REPOSITORY_OWNER}" --password-stdin
           docker tag "$IMAGE:${{ github.sha }}" "$IMAGE:latest"
           docker push "$IMAGE:${{ github.sha }}"
           docker push "$IMAGE:latest"
