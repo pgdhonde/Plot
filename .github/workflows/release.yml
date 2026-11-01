@@ -1,0 +1,111 @@
+name: Release
+
+# ADR-010 Phase 2: one image with the backend and the website (ADR-008),
+# built only from what passed every check, then deployed to Render.
+#
+#   backend CI ─┐
+#               ├─> image: the exact checked website build + backend
+#   mobile CI ──┘     → scanned → ghcr.io (private) → Render deploy hook
+#
+# Render runs the image as is ("Existing image" service); it builds nothing.
+
+on:
+  push:
+    branches: [feat/tijori-full-app]
+    paths-ignore: ["tijori-engineering-governance/**", "**/*.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    uses: ./.github/workflows/backend-ci.yml
+    with:
+      release: true
+
+  # Includes web-build: built, nothing loaded from outside, sealed, check
+  # codes listed, reproducible, real-browser checks; uploaded as an artifact.
+  mobile:
+    uses: ./.github/workflows/mobile-ci.yml
+
+  image:
+    needs: [backend, mobile]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # The very website build that passed the checks, nothing rebuilt.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: tijori-web-${{ github.sha }}
+          path: website
+
+      - name: The website is the checked release
+        run: |
+          python3 -I - <<'PY'
+          import hashlib, json, pathlib, sys
+          root = pathlib.Path("website")
+          manifest = json.loads((root / ".well-known" / "tijori-release.json").read_text())
+          bad = [p for p, code in manifest["files"].items()
+                 if hashlib.sha256((root / p).read_bytes()).hexdigest() != code]
+          listed = set(manifest["files"]) | {".well-known/tijori-release.json"}
+          extra = [p.relative_to(root).as_posix() for p in root.rglob("*")
+                   if p.is_file() and p.relative_to(root).as_posix() not in listed]
+          if bad or extra:
+              sys.exit(f"website differs from its check codes: changed={bad} extra={extra}")
+          print(f"OK: {len(manifest['files'])} files match release {manifest['overall']}")
+          PY
+          grep -q '"commit": "${{ github.sha }}"' website/.well-known/tijori-release.json \
+            || { echo "manifest is not for this commit"; exit 1; }
+
+      - name: Build the image with the website
+        run: |
+          rm -rf backend/web_dist
+          mv website backend/web_dist
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tijori-backend"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          # The label links the (private) package to this repository.
+          docker build -t "$IMAGE:${{ github.sha }}" \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --label "org.opencontainers.image.revision=${{ github.sha }}" \
+            backend
+
+      - name: Scan the image (fail on HIGH/CRITICAL fixable CVEs)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Push to GitHub's registry (private)
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag "$IMAGE:${{ github.sha }}" "$IMAGE:latest"
+          docker push "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:latest"
+
+      # Set RENDER_DEPLOY_HOOK (repository secret) to the service's Deploy Hook
+      # URL to deploy automatically; without it the image is only published.
+      - name: Deploy to Render
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "RENDER_DEPLOY_HOOK not set: image published, not deployed."
+            exit 0
+          fi
+          IMG=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$IMAGE:${{ github.sha }}")
+          curl -fsS -X POST "$HOOK&imgURL=$IMG" -o /dev/null
+          echo "Deploy started for $IMAGE:${{ github.sha }}"

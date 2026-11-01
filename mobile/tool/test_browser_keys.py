@@ -50,7 +50,9 @@ def main() -> None:
         ("127.0.0.1", 0), functools.partial(Handler, directory=str(ROOT)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}/test/web/tijori_keys_test.html"
-    with tempfile.TemporaryDirectory() as profile:  # a fresh, empty browser
+    # A fresh, empty browser. Chrome may still be writing its profile as
+    # the folder is removed, so leftovers are not an error.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
         browser = subprocess.Popen(
             [chrome, "--headless=new", "--disable-gpu", "--no-first-run",
              "--no-default-browser-check", f"--user-data-dir={profile}", url],

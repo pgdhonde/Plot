@@ -4,8 +4,15 @@ on:
   pull_request:
     paths: ["backend/**", ".github/workflows/backend-ci.yml"]
   push:
-    branches: [main, feat/tijori-full-app, feat/family-os-frontend-mockup]
+    # feat/tijori-full-app runs this through release.yml instead.
+    branches: [main, feat/family-os-frontend-mockup]
     paths: ["backend/**", ".github/workflows/backend-ci.yml"]
+  workflow_call:
+    inputs:
+      release:
+        description: "Called by release.yml, which builds and scans the image itself"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -76,6 +83,8 @@ jobs:
           fi
 
   image:
+    # The release builds (with the website) and scans the image itself.
+    if: ${{ !inputs.release }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: test

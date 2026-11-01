@@ -4,8 +4,10 @@ on:
   pull_request:
     paths: ["mobile/**", "backend/app/**", "backend/pyproject.toml", ".github/workflows/mobile-ci.yml"]
   push:
-    branches: [main, feat/tijori-full-app, feat/family-os-frontend-mockup]
+    # feat/tijori-full-app runs this through release.yml instead.
+    branches: [main, feat/family-os-frontend-mockup]
     paths: ["mobile/**", "backend/app/**", "backend/pyproject.toml", ".github/workflows/mobile-ci.yml"]
+  workflow_call:
 
 permissions:
   contents: read
