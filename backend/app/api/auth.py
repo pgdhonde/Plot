@@ -25,6 +25,7 @@ from app.core.security import (
     verify_password,
 )
 from app.models import (
+    DeviceKey,
     NotificationPreference,
     PushToken,
     SignupVerification,
@@ -977,6 +978,15 @@ def login(
     )
     # Tied to this device only if it is one of the user's active devices.
     device = active_device(db, user.id, body.device_id)
+    if body.device_id and device is None:
+        known = db.get(DeviceKey, body.device_id)
+        if known is not None and known.user_id == user.id:
+            # A device this account removed may not sign in again: it is told
+            # so and deletes its keys (ADR-007). Signing in untied would have
+            # let it open its old keys again.
+            record_event(db, user.id, "auth.login.removed_device",
+                         {"device_id": body.device_id})
+            raise HTTPException(status_code=401, detail=DEVICE_REMOVED)
     return tokens_for(user.id, device.id if device else None,
                       web_session_end() if body.client == "web" else None)
 

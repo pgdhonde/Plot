@@ -376,6 +376,7 @@ SecretKey? _userRootKey;// ignore: unused_field
 
   }) async {
 
+    _signingInEmail = email.trim();
     await _guard(() async {
 
       final res =
@@ -456,7 +457,7 @@ SecretKey? _userRootKey;// ignore: unused_field
       unawaited(push.register(api));
 
     });
-
+    _signingInEmail = null;
   }
 
 
@@ -1145,6 +1146,14 @@ SecretKey? _userRootKey;// ignore: unused_field
         me['id'] as String;
 
 
+
+    _signingInEmail = null;
+    // Without this device's keys nothing of the family is loaded or shown:
+    // only the unlock screen (link with the phone, or a backup code).
+    if (cryptoRecoveryRequired) {
+      await loadBackupCodeStatus(notify: false);
+      return;
+    }
 
     await loadCategories();
 
@@ -2803,17 +2812,61 @@ SecretKey? _userRootKey;// ignore: unused_field
   }
 
   /// The server says this device was removed: delete its keys and sign out.
+  /// Whose sign-in is under way, so a "this device was removed" answer to
+  /// it deletes that account's keys on this device.
+  String? _signingInEmail;
+
+  /// The server says this device was removed: delete its keys and sign out.
+  /// Also while signing in (the server refuses a removed device), so its old
+  /// keys can never be opened again.
   Future<void> _onDeviceRemoved() async {
-    if (_handlingRemoval || !authenticated) return;
+    if (_handlingRemoval) return;
     _handlingRemoval = true;
     try {
       api.setToken(null); // nothing more is sent as this device
-      await store.wipeCryptoIdentity();
-      await logout();
+      var uid = userId;
+      final email = _signingInEmail;
+      if (uid == null && email != null) {
+        try {
+          uid = AppPlatform.isWeb
+              ? await browserKeys.account(email)
+              : await store.readUserIdForEmail(email);
+        } catch (_) {}
+      }
+      if (uid != null) {
+        if (AppPlatform.isWeb) {
+          try {
+            await browserKeys.forget(uid); // the trusted browser's keys
+          } catch (_) {}
+        }
+        store.scopeToUser(uid);
+        await store.wipeCryptoIdentity();
+      }
+      if (authenticated) await logout();
       deviceWasRemoved = true;
       notifyListeners();
     } finally {
       _handlingRemoval = false;
+    }
+  }
+
+  DateTime? _lastStillActiveCheck;
+
+  /// Asks the server whether this device may still be used; a removed
+  /// device is told so (and deletes its keys) without waiting for a click.
+  /// Every 30 seconds on the web, and when the app comes back to the screen.
+  Future<void> checkStillActive() async {
+    if (!authenticated) return;
+    final now = DateTime.now();
+    final last = _lastStillActiveCheck;
+    if (last != null && now.difference(last) < const Duration(seconds: 25)) {
+      return;
+    }
+    _lastStillActiveCheck = now;
+    try {
+      await api.get('/auth/me');
+    } catch (_) {
+      // The API client acts on "device removed" / "password changed".
     }
   }
 
@@ -3375,6 +3428,7 @@ SecretKey? _userRootKey;// ignore: unused_field
   /// hours.
   void webTick(DateTime now) {
     if (!AppPlatform.isWeb || !authenticated) return;
+    unawaited(checkStillActive());
     final since = webSignedInAt;
     if (since != null && now.difference(since) >= webSessionLength) {
       unawaited(_endWebSession());

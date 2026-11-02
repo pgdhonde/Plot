@@ -99,10 +99,12 @@ class _HomeShellState extends State<HomeShell> {
       const ReadinessScreen(),
       const MoreScreen(),
     ];
+    // No keys on this device yet: only the unlock screen, nothing of the
+    // family behind it (it isn't even loaded).
+    if (state.cryptoRecoveryRequired) return const UnlockThisDeviceScreen();
     final wide = MediaQuery.sizeOf(context).width >= 1060;
     final body = Column(
       children: [
-        if (state.cryptoRecoveryRequired) const _KeysMissingBanner(),
         if (state.changedKeys.isNotEmpty) const _KeyChangedBanner(),
         if (state.needsEmergencyKit) const EmergencyKitBanner(),
         if (state.needsPasswordChecksOffer) const PasswordChecksOffer(),
@@ -667,47 +669,77 @@ class _KeyChangedBanner extends StatelessWidget {
 /// Shown when this device doesn't hold the signed-in account's encryption
 /// keys (e.g. the account was created on another device). A backup code
 /// sets this device up (ADR-006).
-class _KeysMissingBanner extends StatelessWidget {
-  const _KeysMissingBanner();
+/// Signed in on a device or browser that has no keys yet: nothing of the
+/// family is shown until it is unlocked with the phone or a backup code.
+class UnlockThisDeviceScreen extends StatelessWidget {
+  const UnlockThisDeviceScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
     // Known to have no codes: they must be made on the device with the keys.
     final noCodes =
         context.select<AppState, bool>((s) => s.backupCodes?.none ?? false);
-    return Container(
-      width: double.infinity,
-      color: const Color(0xFFFFF4E5),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-      child: Row(
-        children: [
-          const Icon(Icons.key_off_outlined, color: Color(0xFFB26A00)),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(AppPlatform.isWeb
-                ? "This browser can't open your details yet."
-                : "This device can't open your encrypted details yet."),
-          ),
-          const SizedBox(width: 8),
-          Wrap(
-            direction: Axis.vertical,
-            crossAxisAlignment: WrapCrossAlignment.end,
-            children: [
-              TextButton(
-                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                    builder: (_) => const LinkThisDeviceScreen())),
-                child: const Text('Link with my phone'),
+    final web = AppPlatform.isWeb;
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Icon(Icons.key_outlined,
+                      size: 44, color: Color(0xFFB26A00)),
+                  const SizedBox(height: 14),
+                  Text(
+                    web ? 'Unlock this browser' : 'Unlock this device',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        fontSize: 22, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    web
+                        ? "This browser can't open your details yet. Your "
+                            'family information stays hidden until you '
+                            'unlock it with your phone or a backup code.'
+                        : "This device can't open your encrypted details "
+                            'yet. Your family information stays hidden until '
+                            'you unlock it with another device or a backup '
+                            'code.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(height: 1.4),
+                  ),
+                  const SizedBox(height: 22),
+                  FilledButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                            builder: (_) => const LinkThisDeviceScreen())),
+                    icon: const Icon(Icons.qr_code_2),
+                    label: const Text('Link with my phone'),
+                  ),
+                  if (!noCodes) ...[
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                              builder: (_) => const RecoverDeviceScreen())),
+                      icon: const Icon(Icons.password),
+                      label: const Text('Use a backup code'),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  TextButton(
+                    onPressed: () => context.read<AppState>().logout(),
+                    child: const Text('Sign out'),
+                  ),
+                ],
               ),
-              if (!noCodes)
-                TextButton(
-                  onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                          builder: (_) => const RecoverDeviceScreen())),
-                  child: const Text('Use a backup code'),
-                ),
-            ],
+            ),
           ),
-        ],
+        ),
       ),
     );
   }

@@ -430,6 +430,7 @@ class _AppLockLayerState extends State<AppLockLayer>
       case AppLifecycleState.resumed:
         if (_covered) setState(() => _covered = false);
         _state.appResumed(DateTime.now());
+        unawaited(_state.checkStillActive());
       case AppLifecycleState.detached:
         break;
     }

@@ -114,8 +114,10 @@ def test_removing_a_device_signs_it_out_and_deletes_its_copy(client, outbox):
     refresh = client.post("/api/v1/auth/token/refresh",
                           json={"refresh_token": b_tokens["refresh_token"]})
     assert refresh.status_code == 401
-    # A logging in "as B" doesn't get B's tokens back.
-    assert "did" not in decode_token(_login(client, "two@example.com", b)["access_token"])
+    # Signing in "as B" is refused, so B deletes its keys (not signed in untied).
+    as_b = client.post("/api/v1/auth/login", json={
+        "email": "two@example.com", "password": "password123", "device_id": b})
+    assert as_b.status_code == 401 and "removed" in as_b.json()["detail"]
 
     row = _db(client).get(DeviceKey, b)
     assert row.status == "revoked" and row.wrapped_urk == b"" and row.revoked_at
@@ -177,3 +179,21 @@ def test_the_old_revoke_route_is_gone(client):
     u = _verified_user(client, "revoke@example.com")
     r = client.post(f"/api/v1/devices/{_first_device(client, u)}/revoke", headers=u["headers"])
     assert r.status_code == 410
+
+
+def test_a_removed_device_cannot_sign_in_again(client, outbox):
+    """Signing in with a removed device's ID is refused, so the app deletes its
+    keys, instead of being signed in untied and opening its old keys again."""
+    u, a, b, a_tokens, _ = _two_devices(client, outbox, "gone@example.com")
+    client.post(f"/api/v1/devices/{b}/remove", json={"password": "password123"},
+                headers=_auth(a_tokens["access_token"]))
+
+    r = client.post("/api/v1/auth/login", json={
+        "email": "gone@example.com", "password": "password123", "device_id": b})
+    assert r.status_code == 401
+    assert r.json()["detail"] == "This device was removed from your account."
+    # Without a device (keys deleted) it may sign in, untied, to link again.
+    assert _login(client, "gone@example.com")["access_token"]
+    # A device ID of someone else's device is ignored, not an error.
+    other = _verified_user(client, "other@example.com")
+    assert _login(client, "gone@example.com", _first_device(client, other))
