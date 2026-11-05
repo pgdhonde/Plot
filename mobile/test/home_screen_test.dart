@@ -79,7 +79,7 @@ void main() {
     ];
     expect(order, orderedEquals([...order]..sort()));
     expect(find.textContaining('2 days overdue'), findsOneWidget);
-    expect(find.text('Your worlds'), findsOneWidget);
+    expect(find.text('Your worlds'), findsNothing); // the map replaces it
   });
 
   testWidgets('empty family: nothing due, setup invitation', (tester) async {

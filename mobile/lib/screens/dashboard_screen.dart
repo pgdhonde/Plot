@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
-import '../core/family_worlds.dart';
 import '../core/readiness.dart';
 import '../core/readiness_pillars.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/home_widgets.dart';
+import '../widgets/life_pillars_section.dart';
 import '../widgets/readiness_widgets.dart';
 import '../widgets/share_widgets.dart';
 import '../widgets/tijori_ui.dart';
@@ -55,19 +55,14 @@ class DashboardScreen extends StatelessWidget {
     final readiness = state.readiness;
     final all = readiness.all;
     final scores = {for (final r in all) r.record.id: r.score};
-    final everything = [...records, ...state.sharedInFamily];
-    final worldsCovered = familyWorlds
-        .where((w) =>
-            everything.any((r) => w.categoryIds.contains(r.category)))
-        .length;
     final open = state.activities.where((a) => !a.isDone).toList();
     final nextDue = [
       for (final a in open)
         if (a.due != null) a,
     ]..sort((a, b) => a.due!.compareTo(b.due!));
 
-    void push(Widget screen) => Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => screen));
+    void push(Widget screen) =>
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
 
     return RefreshIndicator(
       onRefresh: () => state.loadFamilies(),
@@ -83,16 +78,9 @@ class DashboardScreen extends StatelessWidget {
                   '${state.activeFamily?.name ?? ''} family',
                 ),
                 const SizedBox(height: 14),
-                _HouseholdHero(
+                FamilyMapCard(
                   greeting: _greetingLine(state.displayName, now),
-                  score: readiness.overallScore,
-                  records: records.length,
-                  worlds: worldsCovered,
-                  open: open.length,
-                  helpers: state.contacts.length,
-                  onNext: onOpenActivity,
                   onSearch: () => push(const SearchScreen()),
-                  onExplain: () => showReadinessExplainer(context),
                 ),
                 const _Kicker(
                   'Four questions. One connected life.',
@@ -134,6 +122,8 @@ class DashboardScreen extends StatelessWidget {
                     ),
                   ],
                 ),
+                const SizedBox(height: 30),
+                LifePillarsSection(onExploreAll: onOpenRecords),
                 const _Kicker(
                   'Less to remember. More peace of mind.',
                   "Let's make progress today.",
@@ -160,12 +150,6 @@ class DashboardScreen extends StatelessWidget {
                     onOpen: onOpenReadiness,
                   ),
                 ),
-                HomeSection(
-                  title: 'Your worlds',
-                  action: 'Explore',
-                  onAction: () => push(const FamilyUniverseScreen()),
-                ),
-                const WorldsStrip(),
                 if (records.isNotEmpty) ...[
                   HomeSection(
                     title: 'Recently added',
@@ -186,7 +170,9 @@ class DashboardScreen extends StatelessWidget {
                         'Scan a document',
                         'Sorted on this device',
                         () => push(const SmartImportScreen())),
-                    _StudioTile(Icons.add_circle_outline, 'Add a record',
+                    _StudioTile(
+                        Icons.add_circle_outline,
+                        'Add a record',
                         'A name and a number is enough',
                         () => showAddRecordPicker(context)),
                     _StudioTile(
@@ -196,9 +182,6 @@ class DashboardScreen extends StatelessWidget {
                         () => push(state.plan.answered
                             ? const FamilyPlanScreen()
                             : const OnboardingScreen())),
-                    _StudioTile(Icons.blur_circular, 'Family universe',
-                        'Six worlds, one family',
-                        () => push(const FamilyUniverseScreen())),
                   ],
                 ),
                 const SizedBox(height: 22),
@@ -220,15 +203,14 @@ class DashboardScreen extends StatelessWidget {
       showDragHandle: true,
       builder: (ctx) => SafeArea(
         child: ConstrainedBox(
-          constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(ctx).size.height * 0.8),
+          constraints:
+              BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.8),
           child: ListView(
             shrinkWrap: true,
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             children: [
               const Text('Readiness by category',
-                  style:
-                      TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
               const SizedBox(height: 10),
               CategoryReadinessList(
                 onOpen: (categoryId) {
@@ -252,240 +234,7 @@ class DashboardScreen extends StatelessWidget {
 
 String _greetingLine(String name, DateTime now) {
   final first = name.trim().split(RegExp(r'\s+')).first;
-  return first.isEmpty
-      ? '${greetingFor(now)}!'
-      : '${greetingFor(now)}, $first';
-}
-
-/// The navy household hero: what you have, how ready it is and the next
-/// best move — with a readiness orbit on wide screens.
-class _HouseholdHero extends StatelessWidget {
-  const _HouseholdHero({
-    required this.greeting,
-    required this.score,
-    required this.records,
-    required this.worlds,
-    required this.open,
-    required this.helpers,
-    required this.onNext,
-    required this.onSearch,
-    required this.onExplain,
-  });
-
-  final String greeting;
-  final int score;
-  final int records;
-  final int worlds;
-  final int open;
-  final int helpers;
-  final VoidCallback? onNext;
-  final VoidCallback onSearch;
-  final VoidCallback onExplain;
-
-  String get _mood => records == 0
-      ? "Let's add your family's first record."
-      : score >= 80
-          ? 'Your family is well prepared. 🌟'
-          : score >= 50
-              ? 'Good progress — a few gaps to fill.'
-              : 'A good start. Each detail you add helps.';
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(greeting,
-            style: const TextStyle(
-                color: Color(0xFFFFD0B3),
-                fontSize: 13,
-                letterSpacing: 0.4,
-                fontWeight: FontWeight.w800)),
-        const SizedBox(height: 12),
-        const AccentHeadline(
-          "Everything you've built.",
-          'Beautifully taken care of.',
-          size: 32,
-          color: Colors.white,
-          accentColor: Color(0xFFFFD0B3),
-        ),
-        const SizedBox(height: 12),
-        Text(_mood,
-            style: const TextStyle(
-                color: Colors.white,
-                fontSize: 15,
-                fontWeight: FontWeight.w700)),
-        const SizedBox(height: 6),
-        const Text(
-          'See what your family has, discover what needs attention, choose '
-          "the next step and know who's taking care of it.",
-          style: TextStyle(color: Color(0xFFD2DBF5), height: 1.55),
-        ),
-        const SizedBox(height: 20),
-        Wrap(
-          spacing: 9,
-          runSpacing: 9,
-          children: [
-            SpotlightButton('Show my next best move',
-                primary: true, onTap: onNext),
-            SpotlightButton('Find anything',
-                icon: Icons.search, onTap: onSearch),
-          ],
-        ),
-      ],
-    );
-    return Spotlight(
-      child: LayoutBuilder(builder: (context, c) {
-        if (c.maxWidth < 640) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              text,
-              const SizedBox(height: 18),
-              Row(
-                children: [
-                  GestureDetector(
-                    onTap: onExplain,
-                    child: ProgressRing(
-                      value: score / 100,
-                      label: '$score',
-                      caption: 'ready',
-                      size: 84,
-                      stroke: 8,
-                      color: TijoriTheme.peach,
-                      track: Colors.white.withValues(alpha: 0.12),
-                      textColor: Colors.white,
-                      captionColor: const Color(0xFFB8C7F2),
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        GlassPill('$records records'),
-                        GlassPill('$open open'),
-                        GlassPill('$worlds worlds'),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          );
-        }
-        return Row(
-          children: [
-            Expanded(flex: 126, child: text),
-            Expanded(
-              flex: 74,
-              child: Center(
-                child: _Orbit(
-                  score: score,
-                  tags: [
-                    '$worlds / ${familyWorlds.length} worlds',
-                    '$records records',
-                    '$open open actions',
-                    '$helpers trusted people',
-                  ],
-                  onTap: onExplain,
-                ),
-              ),
-            ),
-          ],
-        );
-      }),
-    );
-  }
-}
-
-class _Orbit extends StatelessWidget {
-  const _Orbit({required this.score, required this.tags, required this.onTap});
-
-  final int score;
-  final List<String> tags;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    Widget tag(String t) => Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: const Color(0xFFFFF9F4),
-            borderRadius: BorderRadius.circular(10),
-            boxShadow: const [
-              BoxShadow(
-                  color: Color(0x6E1F1027),
-                  blurRadius: 25,
-                  offset: Offset(0, 10)),
-            ],
-          ),
-          child: Text('✧ $t',
-              style: const TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w800,
-                  color: Color(0xFF493359))),
-        );
-    Widget ring(double size, {bool filled = false}) => Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: filled ? Colors.white.withValues(alpha: 0.04) : null,
-            border: Border.all(color: Colors.white.withValues(alpha: 0.17)),
-          ),
-        );
-    return GestureDetector(
-      onTap: onTap,
-      child: SizedBox(
-        width: 300,
-        height: 270,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            ring(250, filled: true),
-            ring(200),
-            Container(
-              width: 112,
-              height: 112,
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                color: Color(0xFFFFCA9E),
-                boxShadow: [
-                  BoxShadow(
-                      color: Color(0x77180D23),
-                      blurRadius: 30,
-                      offset: Offset(0, 16)),
-                ],
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text('$score%',
-                      style: const TextStyle(
-                          fontSize: 34,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -1.4,
-                          color: Color(0xFF56324B))),
-                  const Text('READY TODAY',
-                      style: TextStyle(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF56324B))),
-                ],
-              ),
-            ),
-            Positioned(left: 0, top: 34, child: tag(tags[0])),
-            Positioned(right: 0, top: 70, child: tag(tags[1])),
-            Positioned(left: 14, bottom: 14, child: tag(tags[2])),
-            Positioned(right: 0, bottom: 40, child: tag(tags[3])),
-          ],
-        ),
-      ),
-    );
-  }
+  return first.isEmpty ? '${greetingFor(now)}!' : '${greetingFor(now)}, $first';
 }
 
 class _Kicker extends StatelessWidget {
@@ -548,8 +297,7 @@ class _PillarTile extends StatelessWidget {
                   bg: Colors.white.withValues(alpha: 0.62),
                   fg: TijoriTheme.accentInk),
               const Spacer(),
-              const Icon(Icons.north_east,
-                  size: 17, color: Color(0xFFCBB6CF)),
+              const Icon(Icons.north_east, size: 17, color: Color(0xFFCBB6CF)),
             ],
           ),
           const SizedBox(height: 14),
@@ -561,8 +309,7 @@ class _PillarTile extends StatelessWidget {
                   color: Color(0xFF30233B))),
           const SizedBox(height: 3),
           Text(line,
-              style:
-                  const TextStyle(fontSize: 11.5, color: Color(0xFF85758D))),
+              style: const TextStyle(fontSize: 11.5, color: Color(0xFF85758D))),
         ],
       ),
     );
@@ -824,8 +571,8 @@ class _CreateFamilyPromptState extends State<_CreateFamilyPrompt> {
               children: [
                 const Overline('Welcome to Tijori'),
                 const SizedBox(height: 8),
-                const AccentHeadline(
-                    'Create your family', 'workspace.', size: 24),
+                const AccentHeadline('Create your family', 'workspace.',
+                    size: 24),
                 const SizedBox(height: 8),
                 const Text('Your records and permissions follow the family.',
                     style: TextStyle(color: TijoriTheme.muted)),
@@ -892,8 +639,7 @@ class _PlanCard extends StatelessWidget {
                 alignment: Alignment.centerLeft,
                 child: FilledButton.icon(
                   onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                        builder: (_) => const OnboardingScreen()),
+                    MaterialPageRoute(builder: (_) => const OnboardingScreen()),
                   ),
                   icon: const Icon(Icons.play_arrow_rounded),
                   label: const Text('Set up in 1 minute'),

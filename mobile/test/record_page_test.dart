@@ -102,12 +102,13 @@ void main() {
     expect(shown('Flat 1203, Worli'), findsOneWidget);
   });
 
-  testWidgets('tabs switch between Kya Hai, Kaun Karega and Readiness',
+  testWidgets('tabs switch between Kya Hai, Share and Readiness',
       (tester) async {
     await _pump(tester, {'Address / location': 'Flat 1203, Worli'});
+    expect(find.text('Kaun Karega'), findsNothing); // renamed to Share
     expect(find.text('Who can see this'), findsNothing);
-    await tester.ensureVisible(find.text('Kaun Karega').last);
-    await tester.tap(find.text('Kaun Karega').last);
+    await tester.ensureVisible(find.text('Share').last);
+    await tester.tap(find.text('Share').last);
     await tester.pumpAndSettle();
     expect(find.text('Who can see this'), findsOneWidget);
     await tester.ensureVisible(find.text('★ Readiness'));

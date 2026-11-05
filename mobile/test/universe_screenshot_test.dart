@@ -122,7 +122,11 @@ void main() {
     ));
 
     Future<void> capture(String name) async {
-      await tester.pumpAndSettle();
+      // The map keeps moving, so step through frames instead of waiting
+      // for it to stop.
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
       await tester.runAsync(() async {
         final boundary =
             key.currentContext!.findRenderObject()! as RenderRepaintBoundary;

@@ -5,6 +5,7 @@ import '../core/api_client.dart';
 import '../models/contact_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/share_widgets.dart' show avatarColorFor;
 import 'person_screen.dart';
 
 /// Family members and trusted contacts. Records can only be shared with
@@ -42,8 +43,28 @@ class _PeopleScreenState extends State<PeopleScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.onboarding ? 'Add your people' : 'People'),
+        title: Text(widget.onboarding ? 'Add your people' : 'People',
+            style: const TextStyle(fontWeight: FontWeight.w800)),
         automaticallyImplyLeading: !widget.onboarding,
+        leading: widget.onboarding || !Navigator.of(context).canPop()
+            ? null
+            : Padding(
+                padding: const EdgeInsets.only(left: 12),
+                child: Center(
+                  child: IconButton(
+                    tooltip: 'Back',
+                    style: IconButton.styleFrom(
+                      backgroundColor:
+                          TijoriTheme.accent.withValues(alpha: 0.1),
+                      foregroundColor: TijoriTheme.accent,
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    icon: const Icon(Icons.arrow_back, size: 20),
+                  ),
+                ),
+              ),
       ),
       bottomNavigationBar: widget.onboarding
           ? SafeArea(
@@ -57,41 +78,72 @@ class _PeopleScreenState extends State<PeopleScreen> {
             )
           : null,
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
         children: [
+          const Text('YOUR CIRCLE',
+              style: TextStyle(
+                  fontSize: 11,
+                  letterSpacing: 1.4,
+                  fontWeight: FontWeight.w800,
+                  color: TijoriTheme.accent)),
+          const SizedBox(height: 8),
+          const Text('People who matter,\nall in one place.',
+              style: TextStyle(
+                  fontSize: 27,
+                  height: 1.15,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.9,
+                  color: TijoriTheme.ink)),
+          const SizedBox(height: 10),
           Text(
             widget.onboarding
                 ? 'Who might need your family information one day? Add them '
                     'now so you can share records with them in one tap.'
                 : owner
-                    ? 'You can share records only with the people here.'
+                    ? 'Add family and trusted contacts to your Tijori circle. '
+                        'You stay in control of what each person can access.'
                     : "The members of ${state.activeFamily?.name ?? 'this family'}. "
                         'You can share your records here with them. The '
                         "family's owner manages this list.",
-            style: const TextStyle(color: TijoriTheme.muted, height: 1.4),
+            style: const TextStyle(
+                color: TijoriTheme.muted, fontSize: 13.5, height: 1.45),
           ),
-          const SizedBox(height: 4),
-          const Text(
-            'Adding someone shares nothing by itself — you choose what to '
-            'share, record by record.',
-            style: TextStyle(color: TijoriTheme.muted, fontSize: 12),
-          ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 24),
           _Section(
             title: 'Family members',
+            color: const Color(0xFF3B5BDB),
             empty: 'Spouse, parents, children…',
             people: family,
             onAdd: owner ? () => _add('family') : null,
           ),
           if (owner) ...[
-            const SizedBox(height: 16),
+            const SizedBox(height: 24),
             _Section(
               title: 'Trusted contacts',
+              color: const Color(0xFF0C8F84),
               empty: 'Lawyer, CA, financial adviser, a close friend…',
               people: trusted,
               onAdd: () => _add('trusted'),
             ),
           ],
+          const SizedBox(height: 24),
+          const Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.verified_user_outlined,
+                  size: 18, color: TijoriTheme.muted),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Your records stay private. Adding someone shares nothing '
+                  'by itself — you choose what to share, record by record, '
+                  'and can change it at any time.',
+                  style: TextStyle(
+                      color: TijoriTheme.muted, fontSize: 12.5, height: 1.45),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -101,12 +153,16 @@ class _PeopleScreenState extends State<PeopleScreen> {
 class _Section extends StatelessWidget {
   const _Section({
     required this.title,
+    required this.color,
     required this.empty,
     required this.people,
     required this.onAdd,
   });
 
   final String title;
+
+  /// The section's accent: the bar beside the title and the Add button.
+  final Color color;
   final String empty;
   final List<ContactItem> people;
 
@@ -116,29 +172,76 @@ class _Section extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           children: [
+            Container(
+              width: 4,
+              height: 22,
+              decoration: BoxDecoration(
+                  color: color, borderRadius: BorderRadius.circular(2)),
+            ),
+            const SizedBox(width: 10),
             Expanded(
-              child: Text(
-                title,
-                style:
-                    const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(title,
+                        style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: TijoriTheme.ink)),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(people.length.toString().padLeft(2, '0'),
+                        style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: color)),
+                  ),
+                ],
               ),
             ),
             if (onAdd != null)
               TextButton.icon(
                 onPressed: onAdd,
+                style: TextButton.styleFrom(
+                  foregroundColor: color,
+                  backgroundColor: color.withValues(alpha: 0.08),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                ),
                 icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
-                label: const Text('Add'),
+                label: const Text('Add',
+                    style: TextStyle(fontWeight: FontWeight.w800)),
               ),
           ],
         ),
-        Card(
+        const SizedBox(height: 12),
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: TijoriTheme.line),
+            boxShadow: const [
+              BoxShadow(
+                  color: Color(0x0F1F2A44),
+                  blurRadius: 18,
+                  offset: Offset(0, 6)),
+            ],
+          ),
+          clipBehavior: Clip.antiAlias,
           child: people.isEmpty
               ? Padding(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(18),
                   child: Text(
                     empty,
                     style: const TextStyle(color: TijoriTheme.muted),
@@ -147,7 +250,9 @@ class _Section extends StatelessWidget {
               : Column(
                   children: [
                     for (final (i, c) in people.indexed) ...[
-                      if (i > 0) const Divider(height: 1, indent: 72),
+                      if (i > 0)
+                        const Divider(
+                            height: 1, indent: 88, color: TijoriTheme.line),
                       _PersonRow(contact: c),
                     ],
                   ],
@@ -158,7 +263,7 @@ class _Section extends StatelessWidget {
   }
 }
 
-/// One person: name on its own line, relationship and email under it, and
+/// One person: a soft initials tile, name, relationship and email, and
 /// where things stand. Tapping opens their page (confirm, notes, what's
 /// shared with them, remove).
 class _PersonRow extends StatelessWidget {
@@ -169,32 +274,59 @@ class _PersonRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = contact;
-    return ListTile(
-      contentPadding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+    final tone = avatarColorFor(c.email);
+    return InkWell(
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => PersonScreen(contactId: c.id)),
       ),
-      leading: PersonAvatar(contact: c),
-      title: Text(
-        c.displayName,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontWeight: FontWeight.w600),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 10, 16),
+        child: Row(
+          children: [
+            Container(
+              width: 56,
+              height: 56,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: tone.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Text(c.initials,
+                  style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: Color.lerp(tone, Colors.black, 0.2))),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(c.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                          color: TijoriTheme.ink)),
+                  const SizedBox(height: 3),
+                  Text(
+                    [if (c.relationship.isNotEmpty) c.relationship, c.email]
+                        .join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 12.5, color: TijoriTheme.muted),
+                  ),
+                  const SizedBox(height: 6),
+                  PersonStatus(contact: c),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: TijoriTheme.muted),
+          ],
+        ),
       ),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            [if (c.relationship.isNotEmpty) c.relationship, c.email]
-                .join(' · '),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          const SizedBox(height: 4),
-          PersonStatus(contact: c),
-        ],
-      ),
-      trailing: const Icon(Icons.chevron_right),
     );
   }
 }
@@ -418,7 +550,8 @@ class _ContactDetailsSheetState extends State<_ContactDetailsSheet> {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(e is ApiException ? e.message : 'Could not save. Try again.'),
+        content:
+            Text(e is ApiException ? e.message : 'Could not save. Try again.'),
       ));
     }
   }
@@ -467,8 +600,7 @@ class _ContactDetailsSheetState extends State<_ContactDetailsSheet> {
                   child: TextField(
                     controller: _days,
                     keyboardType: TextInputType.number,
-                    decoration:
-                        const InputDecoration(labelText: 'Usual days'),
+                    decoration: const InputDecoration(labelText: 'Usual days'),
                   ),
                 ),
               ],

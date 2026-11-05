@@ -92,16 +92,22 @@ class _HomeShellState extends State<HomeShell> {
       DashboardScreen(
         onOpenActivity: () => _go(_todo),
         onOpenRecords: () => _go(_records),
-        onOpenReadiness: () => _go(_readinessTab),
+        // Readiness is no longer a tab: it opens as its own page.
+        onOpenReadiness: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => Scaffold(
+                  appBar: AppBar(title: const Text('Family Readiness')),
+                  body: const ReadinessScreen(),
+                ))),
       ),
       CategoriesScreen(onOpenTodo: () => _go(_todo)),
       TodoScreen(onOpenRecords: () => _go(_records)),
-      const ReadinessScreen(),
       const MoreScreen(),
     ];
     // No keys on this device yet: only the unlock screen, nothing of the
     // family behind it (it isn't even loaded).
     if (state.cryptoRecoveryRequired) return const UnlockThisDeviceScreen();
+    // A remembered tab that no longer exists (tabs changed): back to the last.
+    if (_index >= pages.length) _index = pages.length - 1;
     final wide = MediaQuery.sizeOf(context).width >= 1060;
     final body = Column(
       children: [
@@ -194,7 +200,6 @@ class _HomeShellState extends State<HomeShell> {
 
 const _todo = 2;
 const _records = 1;
-const _readinessTab = 3;
 
 class _Dest {
   const _Dest(this.icon, this.selectedIcon, this.short, this.title,
@@ -214,10 +219,8 @@ const _destinations = [
       'Records · instructions · people', 'Everything we have'),
   _Dest(Icons.task_alt_outlined, Icons.task_alt, 'To-Do', 'Family To-Do',
       'All tasks · live progress', 'One step at a time'),
-  _Dest(Icons.verified_outlined, Icons.verified, 'Readiness',
-      'Family Readiness', 'Gaps & protection', 'Risk & missing safeguards'),
-  _Dest(Icons.apps_outlined, Icons.apps, 'More', 'Family Studio',
-      'Plans, people & sharing', 'Documents, plans & sharing'),
+  _Dest(Icons.person_outline, Icons.person, 'Account', 'Account',
+      'Profile, security & privacy', 'You and your devices'),
 ];
 
 class _Logo extends StatelessWidget {
@@ -249,33 +252,43 @@ class _Logo extends StatelessWidget {
                   TextStyle(color: Colors.white, fontSize: compact ? 18 : 22)),
         ),
         const SizedBox(width: 10),
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text.rich(
-              const TextSpan(children: [
-                TextSpan(text: 'tijori'),
-                TextSpan(text: '.', style: TextStyle(color: Color(0xFF6276F5))),
-              ]),
-              style: TextStyle(
-                fontSize: compact ? 21 : 27,
-                height: 1,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -1.6,
-                color: const Color(0xFF20293D),
+        // Shrinks rather than overflowing a narrow space.
+        Flexible(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text.rich(
+                const TextSpan(children: [
+                  TextSpan(text: 'tijori'),
+                  TextSpan(
+                      text: '.', style: TextStyle(color: Color(0xFF6276F5))),
+                ]),
+                maxLines: 1,
+                overflow: TextOverflow.fade,
+                softWrap: false,
+                style: TextStyle(
+                  fontSize: compact ? 21 : 27,
+                  height: 1,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -1.6,
+                  color: const Color(0xFF20293D),
+                ),
               ),
-            ),
-            if (!compact) ...[
-              const SizedBox(height: 5),
-              const Text('THE FAMILY EXPERIENCE',
-                  style: TextStyle(
-                      fontSize: 8,
-                      letterSpacing: 1.5,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF9BA4B6))),
+              if (!compact) ...[
+                const SizedBox(height: 5),
+                const Text('THE FAMILY EXPERIENCE',
+                    maxLines: 1,
+                    overflow: TextOverflow.fade,
+                    softWrap: false,
+                    style: TextStyle(
+                        fontSize: 8,
+                        letterSpacing: 1.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF9BA4B6))),
+              ],
             ],
-          ],
+          ),
         ),
       ],
     );
@@ -458,9 +471,9 @@ class _Rail extends StatelessWidget {
                 item(0),
                 item(1),
                 item(2),
-                divider('FAMILY INTELLIGENCE'),
-                item(3),
-                item(4),
+                divider('YOU'),
+                // Every tab after the first three (today: Account).
+                for (var i = 3; i < _destinations.length; i++) item(i),
               ],
             ),
           ),

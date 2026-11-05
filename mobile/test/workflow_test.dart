@@ -252,13 +252,9 @@ void main() {
       ..activities = [_step(stage: 'review')]
       ..assignedToMe = [_step(id: 'b1', stage: 'doing', mine: false)];
     await _pump(tester, state, const Scaffold(body: TodoScreen()));
-    expect(find.text('1 family approvals'), findsOneWidget);
-    await tester.tap(find.text('My family'));
-    await tester.pumpAndSettle();
-    await tester.dragUntilVisible(find.text('Assigned to me'),
-        find.byType(ListView).first, const Offset(0, -200));
-    await tester.pump();
-    expect(find.text('Assigned to me'), findsOneWidget);
+    // The board: my step awaits my approval; the other is assigned to me.
+    expect(find.text('Needs approval'), findsOneWidget);
+    expect(find.text('Assigned to you'), findsOneWidget);
     expect(find.textContaining('Pune flat'), findsWidgets);
     expect(tester.takeException(), isNull);
   });

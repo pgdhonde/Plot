@@ -98,6 +98,8 @@ void main() {
     expect(find.text('Password checks'), findsNothing);
     expect(find.text('Link a device'), findsNothing);
     expect(find.text('Your devices'), findsOneWidget);
+    // Privacy policy is on the web too, where Link a device isn't.
+    expect(find.text('Privacy policy'), findsOneWidget);
     expect(find.text(webHelpMessage), findsOneWidget);
   });
 

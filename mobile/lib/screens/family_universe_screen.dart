@@ -8,6 +8,7 @@ import '../core/family_worlds.dart';
 import '../models/models.dart';
 import '../models/share_models.dart';
 import '../state/app_state.dart';
+import '../widgets/family_network_map.dart';
 import '../widgets/record_form.dart';
 import '../widgets/share_widgets.dart';
 import 'add_record_screen.dart';
@@ -15,18 +16,11 @@ import 'category_detail_screen.dart';
 import 'home_shell.dart';
 import 'record_detail_screen.dart';
 
-// Palette taken from the constellation design.
-const _sky = Color(0xFFDCE8FB);
-const _skyDeep = Color(0xFFCFDFF8);
-const _ink = Color(0xFF1B2B4B);
-const _subInk = Color(0xFF2E4A78);
-const _gold = Color(0xFF8A5A12);
-const _goldSoft = Color(0xFFB08A4A);
-const _blue = Color(0xFF2F5E9E);
-const _recordBlue = Color(0xFF1F6FD1);
-const _tile = Color(0xFFE6EEFA);
-const _lineSolid = Color(0xFFCFC2A3);
-const _lineDotted = Color(0xFFA9B9D6);
+// Light "network" palette (see family_network_map.dart).
+const _sky = Color(0xFFF2F8FF);
+const _ink = networkInk;
+const _subInk = Color(0xFF2B6A9D);
+const _openTask = Color(0xFFC18A4E);
 
 const _recordsPerPage = 8;
 
@@ -111,8 +105,8 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
     int countIn(String id) => records.where((r) => r.category == id).length;
 
     late final String eyebrow;
-    late final _Centre centre;
-    late final List<_Node> nodes;
+    late final NetworkCentre centre;
+    late final List<NetworkNode> nodes;
     List<Widget> actions = const [];
     Widget? pager;
 
@@ -120,28 +114,10 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
     final categoryId = _categoryId;
     if (world == null) {
       // Level 1: the family and its worlds.
-      final family = state.activeFamily?.name ?? 'Your';
       eyebrow = 'FAMILY CONSTELLATION';
-      centre = _Centre(
-        letter: family.isEmpty ? '?' : family[0].toUpperCase(),
-        tag: 'FAMILY',
-        title: '$family family',
-        subtitle: '${records.length} records · one shared story',
-        onTap: () => showFamilySwitcher(context),
-      );
-      nodes = [
-        for (final w in familyWorlds)
-          _Node(
-            key: w.id,
-            icon: w.icon,
-            iconColor: _gold,
-            title: w.name,
-            serif: true,
-            subtitle: '${_count(w.categoryIds.map(countIn).fold(0, (a, b) => a + b))}'
-                ' · ${w.categories.length} categories',
-            onTap: () => _showWorld(w),
-          ),
-      ];
+      centre = familyCentre(state, records,
+          onTap: () => showFamilySwitcher(context));
+      nodes = worldNodes(records, _showWorld);
     } else if (categoryId == null) {
       // Level 2: a world's categories.
       eyebrow = 'CATEGORY CONSTELLATION';
@@ -150,7 +126,7 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
         for (final id in world.alsoIncludes)
           if (countIn(id) > 0) id,
       ];
-      centre = _Centre(
+      centre = NetworkCentre(
         icon: world.icon,
         tag: 'WORLD',
         title: world.name,
@@ -158,12 +134,13 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
       );
       nodes = [
         for (final id in ids)
-          _Node(
+          NetworkNode(
             key: id,
             icon: _categoryIcon(id, state),
-            iconColor: _blue,
+            color: world.color,
             title: _categoryLabel(id, state),
             subtitle: _count(countIn(id)),
+            code: 'MAPPED',
             onTap: () => _showCategory(id),
           ),
       ];
@@ -188,7 +165,7 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
       };
       final category =
           state.categories.where((c) => c.id == categoryId).firstOrNull;
-      centre = _Centre(
+      centre = NetworkCentre(
         icon: _categoryIcon(categoryId, state),
         tag: 'CATEGORY',
         title: label,
@@ -196,10 +173,11 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
       );
       nodes = [
         for (final r in shown)
-          _Node(
+          NetworkNode(
             key: r.id,
             icon: Icons.description_outlined,
-            iconColor: _recordBlue,
+            color: open.contains(r.id) ? _openTask : world.color,
+            code: 'RECORD',
             title: r.title.isEmpty ? label : r.title,
             subtitle: [
               // The category is already in the centre: show the kind.
@@ -245,8 +223,8 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
 
     return PopScope(
       // Back steps up a level, except where the screen was opened.
-      canPop: world == null ||
-          (world == widget.initialWorld && categoryId == null),
+      canPop:
+          world == null || (world == widget.initialWorld && categoryId == null),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _back();
       },
@@ -262,13 +240,7 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
                   : _categoryLabel(categoryId, state)),
         ),
         body: Container(
-          decoration: const BoxDecoration(
-            gradient: RadialGradient(
-              center: Alignment(0, -0.05),
-              radius: 1.0,
-              colors: [_sky, _skyDeep],
-            ),
-          ),
+          decoration: networkStageDecoration(border: false),
           child: SafeArea(
             top: false,
             child: Column(
@@ -285,9 +257,10 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              fontSize: 11,
+                              fontSize: 10.5,
                               letterSpacing: 2,
-                              color: _subInk,
+                              fontWeight: FontWeight.w800,
+                              color: networkAccent,
                             ),
                           ),
                         ),
@@ -307,7 +280,7 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
                         child: child,
                       ),
                     ),
-                    child: _Constellation(
+                    child: FamilyNetworkMap(
                       key: ValueKey('${world?.id}/$categoryId/$_page'),
                       centre: centre,
                       nodes: nodes,
@@ -417,394 +390,37 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
 
 String _count(int n) => '$n ${n == 1 ? 'record' : 'records'}';
 
-// =============================================================================
-// Constellation layout
-// =============================================================================
-
-class _Centre {
-  const _Centre({
-    required this.tag,
-    required this.title,
-    required this.subtitle,
-    this.letter,
-    this.icon,
-    this.onTap,
-  });
-
-  final String? letter;
-  final IconData? icon;
-  final String tag;
-  final String title;
-  final String subtitle;
-  final VoidCallback? onTap;
+/// The family in the centre (the hub of the top level).
+NetworkCentre familyCentre(AppState state, List<Record> records,
+    {VoidCallback? onTap}) {
+  final family = state.activeFamily?.name ?? 'Your';
+  return NetworkCentre(
+    letter: family.isEmpty ? '?' : family[0].toUpperCase(),
+    tag: 'FAMILY CORE',
+    title: '$family family',
+    subtitle: '${records.length} records · one shared story',
+    onTap: onTap,
+  );
 }
 
-class _Node {
-  const _Node({
-    required this.key,
-    required this.icon,
-    required this.iconColor,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-    this.serif = false,
-    this.dot = false,
-  });
-
-  final String key;
-  final IconData icon;
-  final Color iconColor;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-  final bool serif;
-  final bool dot;
-}
-
-/// The orb in the middle and nodes placed around it on an oval, each joined
-/// to the orb by a thin line (solid on the right, dotted on the left).
-class _Constellation extends StatelessWidget {
-  const _Constellation({super.key, required this.centre, required this.nodes});
-
-  final _Centre centre;
-  final List<_Node> nodes;
-
-  static const _tileSize = 54.0;
-  static const _orbSize = 128.0;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, box) {
-      final size = box.biggest;
-      final wide = size.width >= 640;
-      final mid = Offset(size.width / 2, size.height / 2 - 14);
-      final rx = wide ? size.width * 0.34 : math.max(90.0, size.width / 2 - 62);
-      final ry = wide
-          ? size.height * 0.36
-          : math.max(110.0, math.min(size.height / 2 - 92, rx * 1.75));
-      final n = nodes.length;
-      final points = [
-        for (var i = 0; i < n; i++)
-          mid +
-              Offset.fromDirection(
-                -math.pi / 2 + math.pi / n + i * 2 * math.pi / n,
-                1,
-              ).scale(rx, ry),
-      ];
-
-      return Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned.fill(
-            child: CustomPaint(
-              painter: _ConstellationPainter(
-                centre: mid,
-                rx: rx,
-                ry: ry,
-                points: points,
-              ),
-            ),
-          ),
-          Positioned(
-            left: mid.dx - _orbSize / 2,
-            top: mid.dy - _orbSize / 2,
-            child: _OrbView(centre: centre, size: _orbSize),
-          ),
-          for (var i = 0; i < n; i++)
-            _NodeView(
-              node: nodes[i],
-              at: points[i],
-              // Wide screens follow the design (label beside the tile);
-              // phones put it underneath so neighbours never overlap.
-              wide: wide,
-              tile: _tileSize,
-            ),
-        ],
-      );
-    });
-  }
-}
-
-class _ConstellationPainter extends CustomPainter {
-  _ConstellationPainter({
-    required this.centre,
-    required this.rx,
-    required this.ry,
-    required this.points,
-  });
-
-  final Offset centre;
-  final double rx;
-  final double ry;
-  final List<Offset> points;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    // Faint, tilted orbits.
-    final orbit = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1
-      ..color = const Color(0xFFB8C9E6).withValues(alpha: 0.55);
-    void tiltedOval(double w, double h, double tilt) {
-      canvas.save();
-      canvas.translate(centre.dx, centre.dy);
-      canvas.rotate(tilt);
-      canvas.drawOval(
-          Rect.fromCenter(center: Offset.zero, width: w, height: h), orbit);
-      canvas.restore();
-    }
-
-    tiltedOval(rx * 2.35, ry * 1.55, -0.32);
-    tiltedOval(rx * 1.95, ry * 1.9, 0.18);
-    tiltedOval(rx * 0.95, ry * 0.62, -0.28);
-
-    // Soft halo behind the orb.
-    canvas.drawCircle(
-      centre,
-      100,
-      Paint()
-        ..shader = RadialGradient(colors: [
-          const Color(0xFFB9CDF2).withValues(alpha: 0.7),
-          const Color(0xFFB9CDF2).withValues(alpha: 0),
-        ]).createShader(Rect.fromCircle(center: centre, radius: 100)),
-    );
-
-    // Lines from the centre: solid to the right, dotted to the left.
-    final solid = Paint()
-      ..color = _lineSolid
-      ..strokeWidth = 1.3;
-    final dotted = Paint()
-      ..color = _lineDotted
-      ..strokeWidth = 1.3
-      ..strokeCap = StrokeCap.round;
-    for (final p in points) {
-      if (p.dx >= centre.dx) {
-        canvas.drawLine(centre, p, solid);
-      } else {
-        final length = (p - centre).distance;
-        final step = (p - centre) / length;
-        for (var d = 0.0; d < length; d += 7) {
-          canvas.drawLine(centre + step * d,
-              centre + step * math.min(d + 2.5, length), dotted);
-        }
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_ConstellationPainter old) =>
-      old.centre != centre || old.points != points;
-}
-
-class _OrbView extends StatelessWidget {
-  const _OrbView({required this.centre, required this.size});
-
-  final _Centre centre;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          GestureDetector(
-            onTap: centre.onTap,
-            child: Container(
-              width: size,
-              height: size,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: const Color(0xFFE2CC93), width: 1.5),
-                gradient: const RadialGradient(
-                  center: Alignment(-0.35, -0.45),
-                  radius: 1.05,
-                  colors: [
-                    Color(0xFFFFF8E2),
-                    Color(0xFFF3E6BD),
-                    Color(0xFFD9D3C0),
-                    Color(0xFF9FB0C8),
-                  ],
-                  stops: [0.0, 0.45, 0.78, 1.0],
-                ),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x553D63A8),
-                    blurRadius: 30,
-                    offset: Offset(0, 10),
-                  ),
-                ],
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (centre.letter != null)
-                    Text(
-                      centre.letter!,
-                      style: const TextStyle(
-                        fontFamily: 'serif',
-                        fontSize: 44,
-                        height: 1,
-                        color: _gold,
-                      ),
-                    )
-                  else
-                    Icon(centre.icon, size: 40, color: _gold),
-                  const SizedBox(height: 8),
-                  Text(
-                    centre.tag,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      letterSpacing: 1.6,
-                      fontWeight: FontWeight.w700,
-                      color: _goldSoft,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            centre.title,
-            textAlign: TextAlign.center,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 14, color: Color(0xFF51637F)),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            centre.subtitle,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: _subInk,
-            ),
-          ),
-        ],
+/// The six worlds around the family, with how much each holds.
+List<NetworkNode> worldNodes(
+    List<Record> records, void Function(FamilyWorld) onTap) {
+  int countIn(String id) => records.where((r) => r.category == id).length;
+  return [
+    for (final w in familyWorlds)
+      NetworkNode(
+        key: w.id,
+        icon: w.icon,
+        color: w.color,
+        title: w.name,
+        subtitle:
+            '${_count(w.categoryIds.map(countIn).fold(0, (a, b) => a + b))}'
+            ' · ${w.categories.length} categories',
+        code: 'WORLD',
+        onTap: () => onTap(w),
       ),
-    );
-  }
-}
-
-class _NodeView extends StatelessWidget {
-  const _NodeView({
-    required this.node,
-    required this.at,
-    required this.wide,
-    required this.tile,
-  });
-
-  final _Node node;
-  final Offset at;
-  final bool wide;
-  final double tile;
-
-  @override
-  Widget build(BuildContext context) {
-    final titleStyle = TextStyle(
-      fontFamily: node.serif ? 'serif' : null,
-      fontSize: node.serif ? (wide ? 21 : 15) : (wide ? 15 : 12.5),
-      height: 1.2,
-      color: _ink,
-    );
-    const subStyle = TextStyle(
-      fontSize: 10.5,
-      fontWeight: FontWeight.w600,
-      color: _subInk,
-    );
-    final tileView = Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Container(
-          width: tile,
-          height: tile,
-          decoration: BoxDecoration(
-            color: _tile,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.8)),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x332F5E9E),
-                blurRadius: 18,
-                offset: Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Icon(node.icon, color: node.iconColor, size: 26),
-        ),
-        if (node.dot) const Positioned(left: -3, top: -3, child: _Dot()),
-      ],
-    );
-    final align = wide ? TextAlign.left : TextAlign.center;
-    final label = Column(
-      crossAxisAlignment:
-          wide ? CrossAxisAlignment.start : CrossAxisAlignment.center,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          node.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          textAlign: align,
-          style: titleStyle,
-        ),
-        const SizedBox(height: 3),
-        Text(
-          node.subtitle,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          textAlign: align,
-          style: subStyle,
-        ),
-      ],
-    );
-
-    final Widget body;
-    final double left;
-    final double width;
-    if (wide) {
-      const labelWidth = 190.0;
-      width = tile + 12 + labelWidth;
-      left = at.dx - tile / 2;
-      body = Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          tileView,
-          const SizedBox(width: 12),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: label,
-            ),
-          ),
-        ],
-      );
-    } else {
-      width = 112;
-      left = at.dx - width / 2;
-      body = Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [tileView, const SizedBox(height: 6), label],
-      );
-    }
-    return Positioned(
-      left: left,
-      top: at.dy - tile / 2,
-      width: width,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: node.onTap,
-        child: Semantics(
-          button: true,
-          label: '${node.title}, ${node.subtitle}',
-          child: body,
-        ),
-      ),
-    );
-  }
+  ];
 }
 
 class _Dot extends StatelessWidget {
@@ -815,7 +431,7 @@ class _Dot extends StatelessWidget {
         width: 8,
         height: 8,
         decoration: const BoxDecoration(
-          color: Color(0xFFC07A12),
+          color: _openTask,
           shape: BoxShape.circle,
         ),
       );
@@ -855,8 +471,7 @@ class _Pill extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(label,
-                  style: const TextStyle(fontSize: 13, color: _subInk)),
+              Text(label, style: const TextStyle(fontSize: 13, color: _subInk)),
               if (external) ...[
                 const SizedBox(width: 4),
                 const Icon(Icons.north_east, size: 13, color: _subInk),
@@ -911,71 +526,145 @@ class _Pager extends StatelessWidget {
   }
 }
 
-/// Card that opens the family universe.
-class UniverseEntryCard extends StatelessWidget {
-  const UniverseEntryCard({super.key});
+/// Home's live family map: the family and its six worlds. A world opens the
+/// full map at that world; the family in the centre opens the whole map.
+class FamilyMapCard extends StatelessWidget {
+  const FamilyMapCard({
+    super.key,
+    required this.greeting,
+    required this.onSearch,
+  });
+
+  final String greeting;
+  final VoidCallback onSearch;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      borderRadius: BorderRadius.circular(20),
+    final state = context.watch<AppState>();
+    final records = [...state.records, ...state.sharedInFamily];
+    final wide = MediaQuery.sizeOf(context).width >= 700;
+    void open([FamilyWorld? world]) => Navigator.of(context).push(
+          MaterialPageRoute(
+              builder: (_) => FamilyUniverseScreen(initialWorld: world)),
+        );
+
+    return Container(
       clipBehavior: Clip.antiAlias,
-      child: Ink(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            colors: [_sky, _skyDeep],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-        ),
-        child: InkWell(
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const FamilyUniverseScreen()),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
+      decoration: networkStageDecoration(radius: 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 10, 0),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFFE2CC93)),
-                    gradient: const RadialGradient(
-                      center: Alignment(-0.35, -0.45),
-                      colors: [Color(0xFFFFF8E2), Color(0xFFE9DBB0)],
-                    ),
-                  ),
-                  child: const Icon(Icons.blur_circular, color: _gold),
-                ),
-                const SizedBox(width: 14),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: const BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Color(0xFF00BCA6),
+                              boxShadow: [
+                                BoxShadow(
+                                    color: Color(0xFFC7FFF1), spreadRadius: 3),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 9),
+                          const Flexible(
+                            child: Text(
+                              'FAMILY KNOWLEDGE NETWORK',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                letterSpacing: 1.6,
+                                fontWeight: FontWeight.w800,
+                                color: networkAccent,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
                       Text(
-                        'Explore your family universe',
-                        style: TextStyle(
-                          fontFamily: 'serif',
-                          color: _ink,
-                          fontSize: 16.5,
+                        greeting,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF956C41),
                         ),
                       ),
-                      SizedBox(height: 3),
+                      const SizedBox(height: 2),
+                      Text.rich(
+                        const TextSpan(
+                          text: "Your family's ",
+                          children: [
+                            TextSpan(
+                              text: 'network.',
+                              style: TextStyle(color: networkAccent),
+                            ),
+                          ],
+                        ),
+                        style: TextStyle(
+                          fontSize: wide ? 30 : 25,
+                          height: 1.15,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -1.2,
+                          color: const Color(0xFF213B61),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
                       Text(
-                        'Six worlds around your family — tap through to '
-                        'every record.',
-                        style: TextStyle(color: _subInk, fontSize: 12.5),
+                        records.isEmpty
+                            ? "Let's add your family's first record."
+                            : 'Tap a world to see what it holds.',
+                        style: const TextStyle(
+                            fontSize: 12, color: Color(0xFF6885A2)),
                       ),
                     ],
                   ),
                 ),
-                const Icon(Icons.chevron_right, color: _subInk),
+                IconButton(
+                  tooltip: 'Find anything',
+                  onPressed: onSearch,
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: const Color(0xFF2B6A9D),
+                    side: const BorderSide(color: Color(0xFFBFDAEE)),
+                  ),
+                  icon: const Icon(Icons.search),
+                ),
               ],
             ),
           ),
-        ),
+          SizedBox(
+            height: wide ? 520 : 440,
+            child: FamilyNetworkMap(
+              centre: familyCentre(state, records, onTap: open),
+              nodes: worldNodes(records, open),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Center(
+              child: TextButton.icon(
+                onPressed: open,
+                style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFF2B6A9D)),
+                icon: const Icon(Icons.open_in_full, size: 16),
+                label: const Text('Open the full map'),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -47,7 +47,7 @@ enum _Tab { overview, todo, people, documents, readiness }
 const _tabLabels = {
   _Tab.overview: 'Kya Hai',
   _Tab.todo: 'Kya Karna Hai',
-  _Tab.people: 'Kaun Karega',
+  _Tab.people: 'Share',
   _Tab.documents: 'Documents',
   _Tab.readiness: '★ Readiness',
 };
@@ -311,7 +311,7 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
                         _Tab.overview
                       ),
                       ('Kya Karna Hai', '$open open', _Tab.todo),
-                      ('Kaun Karega', 'Who can see', _Tab.people),
+                      ('Share', 'Who can see', _Tab.people),
                       (
                         'Readiness',
                         readiness.results.isEmpty
@@ -642,7 +642,7 @@ class _RecordPeople extends StatelessWidget {
   }
 }
 
-/// Underlined tabs: Kya Hai · Kya Karna Hai · Kaun Karega · Documents ·
+/// Underlined tabs: Kya Hai · Kya Karna Hai · Share · Documents ·
 /// Readiness.
 class _Tabs extends StatelessWidget {
   const _Tabs({required this.selected, required this.onSelect});

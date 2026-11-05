@@ -93,8 +93,7 @@ void main() {
   test('readiness checks fall into the four pillars', () {
     expect(pillarOf(const ReadinessCheck.field('Nominee', 30, fields: [])),
         ReadinessPillar.protected);
-    expect(
-        pillarOf(const ReadinessCheck.field('Renewal date', 15, fields: [])),
+    expect(pillarOf(const ReadinessCheck.field('Renewal date', 15, fields: [])),
         ReadinessPillar.actionable);
     expect(
         pillarOf(
@@ -108,32 +107,34 @@ void main() {
     ('phone', const Size(1080, 2400), 2.5),
     ('wide', const Size(1500, 1000), 1.0),
   ]) {
-    testWidgets('To-Do: next best move, attention and library ($name)',
-        (tester) async {
+    testWidgets('To-Do: the Kya Karna Hai board ($name)', (tester) async {
       await _pump(tester, const TodoScreen(), size: size, ratio: ratio);
-      expect(find.text('Make room for life.', findRichText: true),
-          findsNothing); // part of a rich headline
-      expect(find.textContaining('Make room for life.', findRichText: true),
-          findsOneWidget);
-      // The overdue, high-priority task is the next best move.
-      expect(find.text('Renew health cover'), findsWidgets);
-      expect(find.text('0 linked checks'), findsOneWidget);
-      expect(find.text('0 family approvals'), findsOneWidget);
-      expect(find.text('0 waiting on help'), findsOneWidget);
-
-      await tester.tap(find.text('All tasks').first);
-      await tester.pumpAndSettle();
-      expect(find.text('Family task library'), findsOneWidget);
+      // Opens on the Kya Karna Hai board.
+      expect(find.text('Family tasks'), findsOneWidget);
+      expect(find.text('Total tasks'), findsOneWidget);
       expect(find.text('Collect Form 16'), findsOneWidget);
-      expect(find.text('Add nominee'), findsNothing); // done is hidden
-
-      await tester.tap(find.text('My family'));
+      expect(find.text('Renew health cover'), findsOneWidget);
+      // Completed work is listed last; the Completed tab shows only it.
+      expect(find.text('Add nominee'), findsOneWidget);
+      final pending = find.textContaining('Pending ', findRichText: true).first;
+      await tester.ensureVisible(pending);
       await tester.pumpAndSettle();
-      expect(find.text('Pournima Dhonde'), findsOneWidget);
-
-      await tester.tap(find.text('Updates'));
+      await tester.tap(pending);
+      await tester.pumpAndSettle();
+      expect(find.text('Add nominee'), findsNothing);
+      final completed =
+          find.textContaining('Completed ', findRichText: true).first;
+      await tester.ensureVisible(completed);
+      await tester.pumpAndSettle();
+      await tester.tap(completed);
       await tester.pumpAndSettle();
       expect(find.text('Add nominee'), findsOneWidget);
+      expect(find.text('Collect Form 16'), findsNothing);
+
+      // Only the board: no journey bar or section tabs.
+      expect(find.text('Today'), findsNothing);
+      expect(find.text('My family'), findsNothing);
+      expect(find.text('Family To-Do'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -151,11 +152,20 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Kya Hai and More render ($name)', (tester) async {
+    testWidgets('Kya Hai and Account render ($name)', (tester) async {
       await _pump(tester, const CategoriesScreen(), size: size, ratio: ratio);
       expect(find.text('Insurance'), findsOneWidget);
       await _pump(tester, const MoreScreen(), size: size, ratio: ratio);
-      expect(find.text('Guided plans'), findsOneWidget);
+      // The studio banner and tool grid are gone.
+      expect(find.text('Guided plans'), findsNothing);
+      expect(find.text('Family universe'), findsNothing);
+      double y(String t) => tester.getTopLeft(find.text(t)).dy;
+      // People & helpers sits just above Recovery.
+      expect(y('People & helpers'), lessThan(y('Recovery')));
+      // Privacy policy comes after Link a device.
+      await tester.ensureVisible(find.text('Privacy policy'));
+      await tester.pumpAndSettle();
+      expect(y('Privacy policy'), greaterThan(y('Link a device')));
       expect(tester.takeException(), isNull);
     });
   }

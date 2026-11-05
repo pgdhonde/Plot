@@ -12,18 +12,14 @@ import 'delete_account_screen.dart';
 import 'devices_screen.dart';
 import 'link_device_screen.dart';
 import 'emergency_kit_screen.dart';
-import 'family_plan_screen.dart';
-import 'family_universe_screen.dart';
 import 'guided_help_screen.dart';
-import 'inbox_screen.dart';
 import 'lock_screen.dart';
-import 'notification_settings_screen.dart';
-import 'onboarding_screen.dart';
 import 'people_screen.dart';
+import 'privacy_policy_screen.dart';
 import 'smart_import_screen.dart';
 
-/// "More" — the Family Studio: guided plans, people, sharing, the family
-/// plan and settings, as one grid of tools.
+/// Account: who you are, the people you share with, recovery, devices,
+/// privacy and signing out.
 class MoreScreen extends StatelessWidget {
   const MoreScreen({super.key});
 
@@ -33,32 +29,6 @@ class MoreScreen extends StatelessWidget {
     void push(Widget w) =>
         Navigator.of(context).push(MaterialPageRoute(builder: (_) => w));
 
-    final tools = [
-      _Tool(Icons.route_outlined, 'Guided plans',
-          'Step-by-step help to sell, rent, renew or claim.',
-          () => push(const GuidedPlansPage())),
-      _Tool(Icons.document_scanner_outlined, 'File a document',
-          'Scan it; Tijori sorts and fills it in on this device.',
-          () => push(const SmartImportScreen())),
-      _Tool(Icons.groups_outlined, 'People & helpers',
-          'Family members and trusted contacts you share with.',
-          () => push(const PeopleScreen())),
-      _Tool(Icons.folder_shared_outlined, 'Shared with you',
-          "Records from families you aren't part of.",
-          () => push(const InboxScreen())),
-      _Tool(Icons.checklist, 'Family plan',
-          'Your checklist of what to add, for everyone.',
-          () => push(state.plan.answered
-              ? const FamilyPlanScreen()
-              : const OnboardingScreen())),
-      _Tool(Icons.blur_circular, 'Family universe',
-          'Your six worlds and everything in them.',
-          () => push(const FamilyUniverseScreen())),
-      _Tool(Icons.notifications_outlined, 'Reminders',
-          'When and how Tijori reminds you.',
-          () => push(const NotificationSettingsScreen())),
-    ];
-
     return ListView(
       padding: const EdgeInsets.fromLTRB(18, 20, 18, 110),
       children: [
@@ -66,61 +36,14 @@ class MoreScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Overline('Tijori family studio'),
-              const SizedBox(height: 8),
-              const AccentHeadline('Family Studio.', 'More than a vault.'),
+              const AccentHeadline('Account.', ''),
               const SizedBox(height: 6),
               const Text(
-                'A few thoughtful tools to understand your family, protect '
-                'information and get important work done.',
+                'Your profile, the people you share with, recovery, devices '
+                'and privacy.',
                 style: TextStyle(color: TijoriTheme.muted, fontSize: 13.5),
               ),
               const SizedBox(height: 18),
-              Spotlight(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const GlassPill('ONE HOUSEHOLD. ONE CONNECTED STORY.'),
-                    const SizedBox(height: 18),
-                    const Text(
-                      'Your family information should lead to confident '
-                      'action.',
-                      style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 23,
-                          height: 1.2,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.8),
-                    ),
-                    const SizedBox(height: 10),
-                    const Text(
-                      'Every tool here works on the same records, tasks and '
-                      'people as Kya Hai and Family To-Do.',
-                      style: TextStyle(color: Color(0xFFD2DBF5)),
-                    ),
-                    const SizedBox(height: 18),
-                    Wrap(
-                      spacing: 9,
-                      runSpacing: 9,
-                      children: [
-                        SpotlightButton('Add something important',
-                            primary: true, onTap: () => showQuickAdd(context)),
-                        SpotlightButton('Start a guided plan',
-                            onTap: state.records.isEmpty
-                                ? null
-                                : () => startGuidedPlan(context)),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 18),
-              ResponsiveGrid(
-                minItemWidth: 250,
-                children: [for (final t in tools) _ToolCard(tool: t)],
-              ),
-              const SizedBox(height: 26),
-              const SectionHead(overline: 'Account', title: 'You'),
               Surface(
                 padding: EdgeInsets.zero,
                 child: Column(
@@ -133,6 +56,14 @@ class MoreScreen extends StatelessWidget {
                       subtitle: Text(state.activeFamily == null
                           ? ''
                           : '${state.activeFamily!.name} family'),
+                    ),
+                    const Divider(),
+                    ListTile(
+                      leading: const Icon(Icons.groups_outlined),
+                      title: const Text('People & helpers'),
+                      subtitle: const Text(
+                          'Family members and trusted contacts you share with'),
+                      onTap: () => push(const PeopleScreen()),
                     ),
                     const Divider(),
                     ListTile(
@@ -172,6 +103,13 @@ class MoreScreen extends StatelessWidget {
                     ],
                     const Divider(),
                     ListTile(
+                      leading: const Icon(Icons.privacy_tip_outlined),
+                      title: const Text('Privacy policy'),
+                      subtitle: const Text('How Tijori handles your information'),
+                      onTap: () => push(const PrivacyPolicyScreen()),
+                    ),
+                    const Divider(),
+                    ListTile(
                       leading: const Icon(Icons.logout),
                       title: const Text('Sign out'),
                       onTap: () => context.read<AppState>().logout(),
@@ -202,49 +140,6 @@ class MoreScreen extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _Tool {
-  const _Tool(this.icon, this.title, this.text, this.onTap);
-  final IconData icon;
-  final String title;
-  final String text;
-  final VoidCallback onTap;
-}
-
-class _ToolCard extends StatelessWidget {
-  const _ToolCard({required this.tool});
-
-  final _Tool tool;
-
-  @override
-  Widget build(BuildContext context) {
-    return Surface(
-      radius: 18,
-      onTap: tool.onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          IconTile(tool.icon,
-              bg: TijoriTheme.softAccent, fg: TijoriTheme.accentInk),
-          const SizedBox(height: 14),
-          Text(tool.title,
-              style:
-                  const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 4),
-          Text(tool.text,
-              style: const TextStyle(
-                  fontSize: 12.5, color: TijoriTheme.muted, height: 1.4)),
-          const SizedBox(height: 12),
-          const Text('Explore →',
-              style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  color: TijoriTheme.accentInk)),
-        ],
-      ),
     );
   }
 }
