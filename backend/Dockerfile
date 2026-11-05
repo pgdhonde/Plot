@@ -10,6 +10,9 @@ RUN pip install --no-cache-dir --prefix=/install --require-hashes -r requirement
 FROM python:3.12-slim@sha256:a0f57064cbdcd6285fa45f51237ab0b35ea8ebaed06a1f5973e89e19dfb86704
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TIJORI_ENVIRONMENT=production
 RUN useradd --create-home --uid 10001 tijori
+# Take Debian's latest security fixes for the base packages (e.g. apt 3.0.4
+# for CVE-2026-109518), so the image scan isn't blocked by fixed CVEs.
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /install /usr/local
 COPY app ./app
