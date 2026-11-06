@@ -26,3 +26,13 @@ const familySetupQuestionsEnabled = false;
 /// record page and the category pages. Off for now; the scoring logic stays
 /// in the code (core/readiness.dart).
 const readinessEnabled = false;
+
+/// The "Shared with you" row in the family switcher (opens the one-list
+/// inbox). Off for now; the inbox screen stays and notifications about a
+/// shared record still open it.
+const sharedInboxEntryEnabled = false;
+
+/// "Scan a document" and "Start a guided plan" in the "+" sheet. Off for
+/// now; the scanner (smart_import_screen.dart) and guided plans stay in the
+/// code, and plans already started still show on a record's page.
+const scanAndPlansEnabled = false;

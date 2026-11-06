@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../core/features.dart';
 import '../core/platform.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
@@ -824,12 +825,14 @@ Future<void> showFamilySwitcher(BuildContext context) async {
                   if (f.isGuest) _familyTile(ctx, state, f),
               ],
               const Divider(),
-              ListTile(
-                leading: const Icon(Icons.folder_shared_outlined),
-                title: const Text('Shared with you'),
-                subtitle: const Text('Everything shared with you, in one list'),
-                onTap: () => Navigator.pop(ctx, 'shared'),
-              ),
+              if (sharedInboxEntryEnabled)
+                ListTile(
+                  leading: const Icon(Icons.folder_shared_outlined),
+                  title: const Text('Shared with you'),
+                  subtitle:
+                      const Text('Everything shared with you, in one list'),
+                  onTap: () => Navigator.pop(ctx, 'shared'),
+                ),
               ListTile(
                 leading: const Icon(Icons.add),
                 title: const Text('Start a new family'),

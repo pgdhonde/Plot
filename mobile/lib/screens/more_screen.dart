@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/features.dart';
 import '../core/platform.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
@@ -246,12 +247,14 @@ Future<void> showQuickAdd(BuildContext context) async {
                   tile(Icons.add_task, 'Add a task',
                       noRecords ? 'Add a record first' : 'With a date',
                       noRecords ? null : () => showActivityEditor(context)),
-                  tile(Icons.document_scanner_outlined, 'Scan a document',
-                      'Sorted on this device',
-                      () => push(const SmartImportScreen())),
-                  tile(Icons.route_outlined, 'Start a guided plan',
-                      noRecords ? 'Add a record first' : 'Turn it into steps',
-                      noRecords ? null : () => startGuidedPlan(context)),
+                  if (scanAndPlansEnabled) ...[
+                    tile(Icons.document_scanner_outlined, 'Scan a document',
+                        'Sorted on this device',
+                        () => push(const SmartImportScreen())),
+                    tile(Icons.route_outlined, 'Start a guided plan',
+                        noRecords ? 'Add a record first' : 'Turn it into steps',
+                        noRecords ? null : () => startGuidedPlan(context)),
+                  ],
                 ],
               ),
             ],

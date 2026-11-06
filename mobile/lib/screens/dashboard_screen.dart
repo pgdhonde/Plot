@@ -8,6 +8,7 @@ import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/home_widgets.dart';
 import '../widgets/life_pillars_section.dart';
+import '../widgets/member_home.dart';
 import '../widgets/readiness_widgets.dart';
 import '../widgets/share_widgets.dart';
 import '../widgets/tijori_ui.dart';
@@ -46,6 +47,11 @@ class DashboardScreen extends StatelessWidget {
     }
     if (state.activeFamily?.isGuest ?? false) {
       return const _GuestFamilyHome();
+    }
+    // A member of someone else's family: their records and what was
+    // shared with them, by category (no family map or pillars).
+    if (state.activeFamily?.isMember ?? false) {
+      return MemberHome(onOpenActivity: onOpenActivity);
     }
 
     final now = DateTime.now();
