@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../core/features.dart';
 import '../core/date_fields.dart';
 import '../core/money.dart';
 import '../core/nomination.dart';
@@ -870,8 +871,9 @@ class _PropertyExperienceState extends State<PropertyExperience> {
                   : 'From linked loan'),
           _Metric('Monthly rent potential',
               rent == null ? '—' : formatRupeesShort(rent), 'Gross estimate'),
-          _Metric('Readiness', '${widget.readiness.score}%',
-              'Complete the gaps below'),
+          if (readinessEnabled)
+            _Metric('Readiness', '${widget.readiness.score}%',
+                'Complete the gaps below'),
         ])),
         _gap(_pair(
           _NoticedCard(notices),
@@ -1375,7 +1377,8 @@ class PetExperience extends StatelessWidget {
               backup == null ? 'Most important gap' : 'Ready to step in',
               warn: backup == null),
           _Metric('Care tasks left', '$openTasks', 'On the to-do list'),
-          _Metric('Readiness', '${readiness.score}%', 'Of what matters'),
+          if (readinessEnabled)
+            _Metric('Readiness', '${readiness.score}%', 'Of what matters'),
         ])),
         _gap(_pair(_NoticedCard(notices), memoryLane)),
         // Three across on desktop, one under the other on phones.
@@ -1666,7 +1669,9 @@ class _InvestmentExperienceState extends State<InvestmentExperience> {
           _Metric('Nominee', nominee ?? 'Missing',
               nominee == null ? 'Most important gap' : 'Recorded',
               warn: nominee == null),
-          _Metric('Readiness', '${widget.readiness.score}%', 'Of what matters'),
+          if (readinessEnabled)
+            _Metric(
+                'Readiness', '${widget.readiness.score}%', 'Of what matters'),
         ])),
         _gap(_pair(
             _NoticedCard(notices),
@@ -1707,7 +1712,7 @@ class _InvestmentExperienceState extends State<InvestmentExperience> {
             ))),
         _gap(_pair(
             _Checklist(
-              overline: 'Family readiness',
+              overline: readinessEnabled ? 'Family readiness' : 'Nominations',
               title: 'Nomination checks',
               subtitle: 'Tijori checks what it can from your will and '
                   'sharing; tick the rest yourself.',

@@ -367,6 +367,18 @@ class SecureStore {
 
   /// Which account an email signed in as on this device (not secret): lets
   /// sign-in find this device's ID before it knows the account (ADR-007).
+  /// Whether the vault doors play sounds on this device (not per account:
+  /// they play before anyone is signed in). Null until the user chooses.
+  Future<void> saveDoorSounds(bool on) =>
+      _storage.write(key: 'tijori.settings.doorSounds', value: on ? '1' : '0');
+
+  Future<bool?> readDoorSounds() async =>
+      switch (await _storage.read(key: 'tijori.settings.doorSounds')) {
+        '1' => true,
+        '0' => false,
+        _ => null,
+      };
+
   Future<void> saveUserIdForEmail(String email, String userId) => _storage
       .write(key: 'tijori.account.${email.toLowerCase()}', value: userId);
 

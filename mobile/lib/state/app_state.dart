@@ -12,6 +12,8 @@ import 'package:flutter/foundation.dart'
 
 
 
+import '../core/door_sounds.dart';
+import '../core/vault_doors.dart';
 import '../core/api_client.dart';
 
 import '../core/app_lock.dart';
@@ -86,10 +88,13 @@ class AppState extends ChangeNotifier {
 
     required this.store,
 
-  }) {
+    DoorSounds? doorSounds,
+  }) : doorSounds = doorSounds ?? DoorSounds() {
     api.onDeviceRemoved = () => unawaited(_onDeviceRemoved());
     api.onWebSessionEnded = () => unawaited(_endWebSession());
     api.onPasswordChanged = () => unawaited(_onPasswordChanged());
+    // The door sounds choice is per device and needed before sign-in.
+    unawaited(this.doorSounds.load(store));
   }
 
 
@@ -115,6 +120,13 @@ class AppState extends ChangeNotifier {
 
 
   bool authenticated = false;
+
+  /// The vault doors that open after a sign-in or sign-up and close on
+  /// the user's own sign-out (drawn by VaultDoorsLayer).
+  final doors = VaultDoorsController();
+
+  /// The doors' sounds; on unless turned off in Account.
+  final DoorSounds doorSounds;
 
   String? userId;
 
@@ -296,6 +308,7 @@ SecretKey? _userRootKey;// ignore: unused_field
         'signup_id': session.id,
       });
       await _onTokens(res as Map<String, dynamic>);
+      doors.hold();
       await _bindDeviceStorageToUser();
       await _setupCryptoIdentity();
       await _afterAuth();
@@ -303,6 +316,12 @@ SecretKey? _userRootKey;// ignore: unused_field
       pendingEmergencyKit = authenticated;
       unawaited(push.register(api));
     });
+    // Signed in: the doors open on the app. Failed: no doors.
+    if (authenticated && error == null) {
+      doors.open();
+    } else {
+      doors.cancel();
+    }
   }
 
   Future<void> registerAndSetup({
@@ -342,6 +361,7 @@ SecretKey? _userRootKey;// ignore: unused_field
         res as Map<String, dynamic>,
 
       );
+      doors.hold();
 
 
 
@@ -361,6 +381,12 @@ SecretKey? _userRootKey;// ignore: unused_field
       unawaited(push.register(api));
 
     });
+    // Signed in: the doors open on the app. Failed: no doors.
+    if (authenticated && error == null) {
+      doors.open();
+    } else {
+      doors.cancel();
+    }
 
   }
 
@@ -424,6 +450,7 @@ SecretKey? _userRootKey;// ignore: unused_field
 
 
       await _onTokens(map);
+      doors.hold();
 
 
 
@@ -457,6 +484,12 @@ SecretKey? _userRootKey;// ignore: unused_field
       unawaited(push.register(api));
 
     });
+    // Signed in: the doors open on the app. Failed: no doors.
+    if (authenticated && error == null) {
+      doors.open();
+    } else {
+      doors.cancel();
+    }
     _signingInEmail = null;
   }
 
@@ -1175,6 +1208,7 @@ SecretKey? _userRootKey;// ignore: unused_field
 
 
   Future<void> logout() async {
+    doors.cancel();
     if (AppPlatform.isWeb) {
       await store.wipeCryptoIdentity();
       webTrusted = false;

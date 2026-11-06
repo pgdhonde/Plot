@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:tijori/core/api_client.dart';
 import 'package:tijori/core/crypto_service.dart';
+import 'package:tijori/core/features.dart';
 import 'package:tijori/core/secure_store.dart';
 import 'package:tijori/models/contact_models.dart';
 import 'package:tijori/screens/confirm_person_screen.dart';
@@ -46,7 +47,8 @@ Future<void> _pump(WidgetTester tester, AppState app, Widget home) async {
     value: app,
     child: MaterialApp(theme: TijoriTheme.build(), home: home),
   ));
-  await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+  await tester
+      .runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
   await tester.pump();
 }
 
@@ -63,9 +65,11 @@ void main() {
     expect(find.byType(QrCodeView), findsOneWidget);
 
     await tester.tap(find.text('On a call'));
-    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+    await tester
+        .runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
     await tester.pumpAndSettle();
-    final pictures = (await tester.runAsync(() => app.confirmPicturesWith(asha)))!;
+    final pictures =
+        (await tester.runAsync(() => app.confirmPicturesWith(asha)))!;
     for (final p in pictures) {
       expect(find.text(p.english), findsWidgets);
     }
@@ -74,7 +78,8 @@ void main() {
     expect(find.text(pictures.first.marathi), findsWidgets);
 
     await tester.tap(find.text('Yes, they match'));
-    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+    await tester
+        .runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
     await tester.pumpAndSettle();
     expect(find.text("Confirmed — it's really Asha"), findsOneWidget);
     expect(app.confirmStateOf(asha), ConfirmState.confirmed);
@@ -85,17 +90,20 @@ void main() {
     final asha = app.contacts.single;
     await _pump(tester, app, ConfirmPersonScreen(contact: asha));
     await tester.tap(find.text('On a call'));
-    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+    await tester
+        .runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
     await tester.pumpAndSettle();
     await tester.tap(find.text("No, they're different"));
-    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+    await tester
+        .runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
     await tester.pumpAndSettle();
     expect(find.text("Don't share yet"), findsOneWidget);
     expect(app.confirmStateOf(asha), ConfirmState.paused);
   });
 
+  // Runs again when confirming is switched back on (features.dart).
   testWidgets('the first share asks once; "Share anyway" goes ahead',
-      (tester) async {
+      skip: !confirmPeopleEnabled, (tester) async {
     final app = (await tester.runAsync(_app))!;
     final results = <bool>[];
     await _pump(
@@ -113,7 +121,8 @@ void main() {
       ),
     );
     await tester.tap(find.text('share'));
-    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+    await tester
+        .runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
     await tester.pumpAndSettle();
     expect(find.textContaining('Before you share Home cover with Asha'),
         findsOneWidget);
@@ -123,9 +132,36 @@ void main() {
 
     // Asked once only.
     await tester.tap(find.text('share'));
-    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+    await tester
+        .runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
     await tester.pumpAndSettle();
     expect(find.textContaining('Before you share'), findsNothing);
     expect(results, [true, true]);
+  });
+
+  testWidgets('confirming switched off: sharing goes ahead without asking',
+      skip: confirmPeopleEnabled, (tester) async {
+    final app = (await tester.runAsync(_app))!;
+    final results = <bool>[];
+    await _pump(
+      tester,
+      app,
+      Builder(
+        builder: (context) => Scaffold(
+          body: TextButton(
+            onPressed: () async => results.add(await confirmBeforeSharing(
+                context, FakeTijoriServer.friendEmail,
+                what: 'Home cover')),
+            child: const Text('share'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('share'));
+    await tester
+        .runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Before you share'), findsNothing);
+    expect(results, [true]);
   });
 }

@@ -8,6 +8,7 @@ import '../core/platform.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/vault_doors_layer.dart';
 import 'categories_screen.dart';
 import 'confirm_person_screen.dart';
 import 'dashboard_screen.dart';
@@ -42,13 +43,26 @@ class _HomeShellState extends State<HomeShell> {
     final state = context.read<AppState>();
     // Right after signup: offer the Emergency Kit once (ADR-006).
     if (state.pendingEmergencyKit) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      void offer() {
         if (!mounted || !state.pendingEmergencyKit) return;
+        // Wait for the vault doors to finish opening first.
+        if (state.doors.busy) {
+          void whenOpen() {
+            if (state.doors.busy) return;
+            state.doors.removeListener(whenOpen);
+            offer();
+          }
+
+          state.doors.addListener(whenOpen);
+          return;
+        }
         final pw = state.signupPassword;
         // Shown once, saved or not; afterwards the banner reminds them.
         state.finishSignupKit();
         openEmergencyKit(context, password: pw, atSignup: true);
-      });
+      }
+
+      WidgetsBinding.instance.addPostFrameCallback((_) => offer());
     }
     // Push arrived while the app is open: show it like a normal notification.
     _subs.add(state.push.foreground.listen(
@@ -745,7 +759,7 @@ class UnlockThisDeviceScreen extends StatelessWidget {
                   ],
                   const SizedBox(height: 10),
                   TextButton(
-                    onPressed: () => context.read<AppState>().logout(),
+                    onPressed: () => signOutWithDoors(context),
                     child: const Text('Sign out'),
                   ),
                 ],

@@ -85,7 +85,11 @@ void main() {
   testWidgets('empty family: nothing due, setup invitation', (tester) async {
     await _pump(tester, _state());
     expect(find.text("Let's add your family's first record."), findsOneWidget);
-    expect(find.text('Set up in 1 minute'), findsOneWidget);
+    // The family plan card, tiles and readiness box are no longer on Home.
+    expect(find.text('Set up in 1 minute'), findsNothing);
+    expect(find.text("Let's make progress today."), findsNothing);
+    expect(find.text('Pick up any thread of family life.'), findsNothing);
+    expect(find.text('Explore my readiness ↗'), findsNothing);
     await tester.dragUntilVisible(find.text('Nothing due right now'),
         find.byType(ListView).first, const Offset(0, -200));
     await tester.pump();

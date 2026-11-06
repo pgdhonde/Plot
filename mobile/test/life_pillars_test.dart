@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
+import 'package:tijori/core/features.dart';
 import 'package:tijori/core/api_client.dart';
 import 'package:tijori/core/crypto_service.dart';
 import 'package:tijori/core/life_pillars.dart';
@@ -184,6 +185,12 @@ void main() {
     expect(find.textContaining('Update nominee'), findsOneWidget);
     expect(find.textContaining('Parth'), findsOneWidget);
     expect(find.text('1 open task'), findsOneWidget);
+    if (!readinessEnabled) {
+      // No score, Ready or Gaps boxes; a Tasks count instead.
+      expect(find.text('Ready'), findsNothing);
+      expect(find.text('Gaps'), findsNothing);
+      expect(find.text('Tasks'), findsNWidgets(2));
+    }
     expect(find.text('View details ↗'), findsNWidgets(2));
 
     await tester.enterText(find.byType(TextField), 'sbi');

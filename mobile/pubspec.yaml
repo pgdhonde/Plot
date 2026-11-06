@@ -42,6 +42,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  # Vault-door sounds, made by scratch synthesis (no third-party audio).
+  assets:
+    - assets/sounds/
   # Bundled for the website only (ADR-008): without them Flutter web fetches
   # fonts from Google. Web-only family names keep the apps' look unchanged.
   # Files from github.com/google/fonts (OFL), checked against GitHub's blob

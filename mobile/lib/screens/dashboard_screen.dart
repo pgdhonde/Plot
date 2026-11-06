@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
-import '../core/readiness.dart';
-import '../core/readiness_pillars.dart';
+import '../core/features.dart';
+
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/home_widgets.dart';
@@ -12,13 +12,11 @@ import '../widgets/readiness_widgets.dart';
 import '../widgets/share_widgets.dart';
 import '../widgets/tijori_ui.dart';
 import 'category_detail_screen.dart';
-import 'family_plan_screen.dart';
 import 'family_universe_screen.dart';
 import 'home_shell.dart' show showFamilySwitcher;
 import 'onboarding_screen.dart';
 import 'people_screen.dart';
 import 'search_screen.dart';
-import 'smart_import_screen.dart';
 
 /// Today: the household at a glance, the four questions, what's coming up
 /// and how ready the family is.
@@ -124,68 +122,32 @@ class DashboardScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 30),
                 LifePillarsSection(onExploreAll: onOpenRecords),
-                const _Kicker(
-                  'Less to remember. More peace of mind.',
-                  "Let's make progress today.",
-                ),
-                const _PlanCard(),
-                _TwoUp(
-                  left: Surface(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SectionHead(
-                          overline: 'Who & when',
-                          title: 'Coming up',
-                          action: onOpenActivity == null ? null : 'See all',
-                          onAction: onOpenActivity,
-                        ),
-                        ComingUpCard(onSeeAll: onOpenActivity),
-                      ],
-                    ),
-                  ),
-                  right: _ReadinessBox(
-                    score: readiness.overallScore,
-                    records: all,
-                    onOpen: onOpenReadiness,
+                const SizedBox(height: 30),
+                Surface(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SectionHead(
+                        overline: 'Who & when',
+                        title: 'Coming up',
+                        action: onOpenActivity == null ? null : 'See all',
+                        onAction: onOpenActivity,
+                      ),
+                      ComingUpCard(onSeeAll: onOpenActivity),
+                    ],
                   ),
                 ),
                 if (records.isNotEmpty) ...[
                   HomeSection(
                     title: 'Recently added',
-                    action: 'By category',
-                    onAction: () => _showCategoryReadiness(context),
+                    action: readinessEnabled ? 'By category' : null,
+                    onAction: readinessEnabled
+                        ? () => _showCategoryReadiness(context)
+                        : null,
                   ),
                   RecentRecordsStrip(scores: scores),
                 ],
-                const _Kicker(
-                  'More than a digital vault',
-                  'Pick up any thread of family life.',
-                ),
-                ResponsiveGrid(
-                  minItemWidth: 200,
-                  children: [
-                    _StudioTile(
-                        Icons.document_scanner_outlined,
-                        'Scan a document',
-                        'Sorted on this device',
-                        () => push(const SmartImportScreen())),
-                    _StudioTile(
-                        Icons.add_circle_outline,
-                        'Add a record',
-                        'A name and a number is enough',
-                        () => showAddRecordPicker(context)),
-                    _StudioTile(
-                        Icons.checklist,
-                        'Family plan',
-                        'Your checklist for everyone',
-                        () => push(state.plan.answered
-                            ? const FamilyPlanScreen()
-                            : const OnboardingScreen())),
-                  ],
-                ),
                 const SizedBox(height: 22),
-                TipCard(now: now),
                 SharedInFamilyList(records: state.sharedInFamily),
               ],
             ),
@@ -316,151 +278,6 @@ class _PillarTile extends StatelessWidget {
   }
 }
 
-class _ReadinessBox extends StatelessWidget {
-  const _ReadinessBox({
-    required this.score,
-    required this.records,
-    required this.onOpen,
-  });
-
-  final int score;
-  final List<RecordReadiness> records;
-  final VoidCallback? onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
-    final stats = pillarStats(records,
-        appLockOn: state.passwordChecks.lockOnOpen,
-        familyConfirmed: state.familyConfirmed);
-    return Surface(
-      color: const Color(0xFFE9E1F7),
-      borderColor: const Color(0xFFE6DDF4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Overline('Family readiness', color: Color(0xFFA3738C)),
-          const SizedBox(height: 6),
-          Text('$score% of what matters is in place',
-              style: const TextStyle(
-                  fontSize: 21,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.7,
-                  color: Color(0xFF2A2339))),
-          const SizedBox(height: 8),
-          const Text(
-            'Discoverable. Provable. Protected. Actionable. See exactly '
-            'which protections need attention.',
-            style: TextStyle(
-                fontSize: 12.5, color: Color(0xFF786B8A), height: 1.5),
-          ),
-          const SizedBox(height: 14),
-          for (final p in ReadinessPillar.values)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 96,
-                    child: Text(p.title,
-                        style: const TextStyle(
-                            fontSize: 11.5, color: Color(0xFF5E4B6E))),
-                  ),
-                  Expanded(
-                      child: ProgressTrack(
-                          value: stats[p]!.score / 100, height: 7)),
-                  SizedBox(
-                    width: 40,
-                    child: Text('${stats[p]!.score}%',
-                        textAlign: TextAlign.right,
-                        style: const TextStyle(
-                            fontSize: 11, fontWeight: FontWeight.w800)),
-                  ),
-                ],
-              ),
-            ),
-          const SizedBox(height: 8),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFF493377),
-              minimumSize: const Size(64, 42),
-            ),
-            onPressed: onOpen,
-            child: const Text('Explore my readiness ↗'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _StudioTile extends StatelessWidget {
-  const _StudioTile(this.icon, this.title, this.line, this.onTap);
-
-  final IconData icon;
-  final String title;
-  final String line;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Surface(
-      radius: 16,
-      padding: const EdgeInsets.all(16),
-      onTap: onTap,
-      child: Row(
-        children: [
-          IconTile(icon, size: 40, bg: TijoriTheme.softAccent),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w800, fontSize: 13.5)),
-                Text(line,
-                    style: const TextStyle(
-                        fontSize: 11.5, color: TijoriTheme.muted)),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Side by side when wide, stacked when narrow.
-class _TwoUp extends StatelessWidget {
-  const _TwoUp({required this.left, required this.right});
-
-  final Widget left;
-  final Widget right;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, c) {
-      if (c.maxWidth < 760) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [left, const SizedBox(height: 14), right],
-        );
-      }
-      return IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(flex: 14, child: left),
-            const SizedBox(width: 16),
-            Expanded(flex: 9, child: right),
-          ],
-        ),
-      );
-    });
-  }
-}
-
 /// Someone else's family that put this user on its people list: only the
 /// records it shared with them, read-only (ADR-003).
 class _GuestFamilyHome extends StatelessWidget {
@@ -542,7 +359,8 @@ class _CreateFamilyPromptState extends State<_CreateFamilyPrompt> {
     super.dispose();
   }
 
-  /// Create the family, then go straight to the short setup (skippable).
+  /// Create the family. The setup questions that used to follow are
+  /// switched off for now (features.dart): the user lands on Home.
   Future<void> _create() async {
     // This prompt disappears once the family exists; keep the navigator.
     final navigator = Navigator.of(context);
@@ -550,6 +368,7 @@ class _CreateFamilyPromptState extends State<_CreateFamilyPrompt> {
     await state.createFamily(_name.text.trim());
     if (state.families.isEmpty) return;
     await state.loadContacts();
+    if (!familySetupQuestionsEnabled) return;
     navigator.push(MaterialPageRoute(
       builder: (_) => const OnboardingScreen(),
     ));
@@ -594,87 +413,6 @@ class _CreateFamilyPromptState extends State<_CreateFamilyPrompt> {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// Before setup: an invitation to the 1-minute setup. After: progress on
-/// the family plan and the next thing to add.
-class _PlanCard extends StatelessWidget {
-  const _PlanCard();
-
-  @override
-  Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
-    final plan = state.plan;
-    if (!plan.answered) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 14),
-        child: Surface(
-          gradient: const LinearGradient(
-              colors: [Color(0xFFF2F1FF), Color(0xFFFFF9F5)]),
-          borderColor: const Color(0xFFEAE7F5),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Overline('Your most important next step'),
-              const SizedBox(height: 8),
-              const Text(
-                'Not sure where to start?',
-                style: TextStyle(
-                    fontSize: 21,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.7),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                "Answer two quick questions — who's in your family and what "
-                "you have — and we'll make you a checklist. Include your "
-                "parents' and children's things too.",
-                style: TextStyle(color: TijoriTheme.muted, height: 1.5),
-              ),
-              const SizedBox(height: 14),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: FilledButton.icon(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const OnboardingScreen()),
-                  ),
-                  icon: const Icon(Icons.play_arrow_rounded),
-                  label: const Text('Set up in 1 minute'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    final (done, total) = plan.progress(state.records);
-    final remaining = plan.remaining(state.records);
-    final next = remaining.isEmpty ? null : remaining.first;
-    void openPlan() => Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const FamilyPlanScreen()),
-        );
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          PlanProgressCard(
-            done: done,
-            total: total,
-            next: next,
-            onTap: next == null ? openPlan : () => addPlanItem(context, next),
-          ),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              onPressed: openPlan,
-              child: const Text('See full plan'),
-            ),
-          ),
-        ],
       ),
     );
   }

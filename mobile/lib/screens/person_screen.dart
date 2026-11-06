@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/features.dart';
 import '../models/contact_models.dart';
 import '../models/models.dart';
 import '../models/share_models.dart';
@@ -48,7 +49,13 @@ class PersonStatus extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    final (icon, text, color) = switch (state.confirmStateOf(contact)) {
+    final confirm = state.confirmStateOf(contact);
+    final (icon, text, color) = switch (confirm) {
+      // Confirming is switched off for now (features.dart): no "confirmed"
+      // or "not confirmed", only whether they are on Tijori.
+      ConfirmState.confirmed ||
+      ConfirmState.notConfirmed when !confirmPeopleEnabled =>
+        (Icons.check_circle_outline, 'On Tijori', _ok),
       ConfirmState.notOnTijori => (
           Icons.hourglass_empty,
           'Not on Tijori yet',
@@ -90,6 +97,7 @@ class PersonStatus extends StatelessWidget {
 
 /// One person on the People list: confirm them, private notes, what is
 /// shared with them, and removing them, each as a clearly labelled action.
+/// Confirming and private notes are switched off for now (features.dart).
 class PersonScreen extends StatefulWidget {
   const PersonScreen({super.key, required this.contactId});
 
@@ -430,8 +438,15 @@ class _PersonScreenState extends State<PersonScreen> {
               ),
             ),
           ),
-          _section("Confirm it's really ${_first(c)}", _confirm(state, c)),
-          if (owner) _section('Private notes', _notes(state, c)),
+          // The confirm step is switched off for now (features.dart), but
+          // the safeguard still pauses sharing if their key changes, and
+          // this is where that is cleared.
+          if (confirmPeopleEnabled)
+            _section("Confirm it's really ${_first(c)}", _confirm(state, c))
+          else if (state.confirmStateOf(c) == ConfirmState.paused)
+            _section('Sharing paused', _confirm(state, c)),
+          if (owner && privateNotesEnabled)
+            _section('Private notes', _notes(state, c)),
           _section('Shared with ${_first(c)}', _sharedList(c)),
           if (owner) ...[
             OutlinedButton.icon(

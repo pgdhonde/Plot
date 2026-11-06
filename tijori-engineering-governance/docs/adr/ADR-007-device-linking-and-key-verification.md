@@ -100,6 +100,28 @@ sec)". "Family confirmed" counts towards the Protected readiness pillar.
 not required). The only hard stop: when a confirmed person's phone changes,
 sharing with them pauses until confirmed again.
 
+**Update 2026-11-05: switched off for now (product owner).**
+The confirm step is turned off in the app with the `confirmPeopleEnabled`
+switch (`mobile/lib/core/features.dart`). The product owner plans to bring it
+back later. While it is off:
+- The app no longer shows the "Confirm it's really …" section, the "Not
+  confirmed yet" status, the prompt before the first share, or the Readiness
+  "family confirmed" check. People on Tijori show as "On Tijori".
+- **Key pinning stays on.** The phone still remembers each person's key on
+  first sight. If the server later returns a different key, sharing with that
+  person pauses, the warning banner shows, and the confirm screen is the way to
+  clear it.
+- **Accepted risk:** a key substituted **before** the first share is not
+  detected, because there is no earlier key to compare against. This is the
+  case the confirm step exists to cover.
+- Confirmations already made are kept on the device and apply again when the
+  switch is turned back on. The server is unchanged.
+- Private notes on a person's page are hidden too (`privateNotesEnabled`).
+  Saved notes stay stored, encrypted.
+
+To restore: set both switches to `true` and remove the skip on the original
+confirm tests.
+
 ### 5. Server changes
 
 - Link-session endpoints: create, claim (upload the locked copy), complete (new

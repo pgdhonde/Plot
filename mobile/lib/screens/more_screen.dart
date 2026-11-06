@@ -8,6 +8,7 @@ import '../widgets/activity_widgets.dart';
 import '../widgets/flow_widgets.dart';
 import '../widgets/home_widgets.dart';
 import '../widgets/tijori_ui.dart';
+import '../widgets/vault_doors_layer.dart';
 import 'delete_account_screen.dart';
 import 'devices_screen.dart';
 import 'link_device_screen.dart';
@@ -109,10 +110,22 @@ class MoreScreen extends StatelessWidget {
                       onTap: () => push(const PrivacyPolicyScreen()),
                     ),
                     const Divider(),
+                    ListenableBuilder(
+                      listenable: state.doorSounds,
+                      builder: (context, _) => SwitchListTile(
+                        secondary: const Icon(Icons.volume_up_outlined),
+                        title: const Text('Vault door sounds'),
+                        subtitle: const Text(
+                            'Play sounds as your Tijori opens and locks'),
+                        value: state.doorSounds.enabled,
+                        onChanged: state.doorSounds.setEnabled,
+                      ),
+                    ),
+                    const Divider(),
                     ListTile(
                       leading: const Icon(Icons.logout),
                       title: const Text('Sign out'),
-                      onTap: () => context.read<AppState>().logout(),
+                      onTap: () => signOutWithDoors(context),
                     ),
                     const Divider(),
                     ListTile(

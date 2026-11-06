@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../core/features.dart';
 import '../core/confirm_pictures.dart';
 import '../models/contact_models.dart';
 import '../state/app_state.dart';
@@ -109,8 +110,7 @@ class _ConfirmPersonScreenState extends State<ConfirmPersonScreen> {
               const SizedBox(height: 12),
               const Text("Don't share yet",
                   textAlign: TextAlign.center,
-                  style:
-                      TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
               const SizedBox(height: 8),
               Text(
                 'The pictures should be the same. This can happen if one of '
@@ -274,6 +274,9 @@ Future<void> showConfirmedInfo(BuildContext context, ContactItem c) {
 /// confirm. True to go ahead with the share.
 Future<bool> confirmBeforeSharing(BuildContext context, String email,
     {required String what}) async {
+  // Switched off for now (features.dart): share without asking. A person
+  // whose key changed is still blocked by the safeguard.
+  if (!confirmPeopleEnabled) return true;
   final state = context.read<AppState>();
   final c = await state.askBeforeSharingWith(email);
   if (c == null || !context.mounted) return true;
@@ -295,10 +298,9 @@ Future<bool> confirmBeforeSharing(BuildContext context, String email,
     ),
   );
   if (choice == 'confirm' && context.mounted) {
-    await Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => ConfirmPersonScreen(contact: c)));
-    return context.mounted &&
-        state.confirmStateOf(c) == ConfirmState.confirmed;
+    await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => ConfirmPersonScreen(contact: c)));
+    return context.mounted && state.confirmStateOf(c) == ConfirmState.confirmed;
   }
   return choice == 'share';
 }

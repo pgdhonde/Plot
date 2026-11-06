@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:tijori/core/api_client.dart';
 import 'package:tijori/core/crypto_service.dart';
+import 'package:tijori/core/features.dart';
 import 'package:tijori/core/secure_store.dart';
 import 'package:tijori/models/contact_models.dart';
 import 'package:tijori/models/models.dart';
@@ -135,13 +136,16 @@ void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
   group('People list', () {
-    testWidgets('a clean row per person, and no unexplained ✕',
-        (tester) async {
+    testWidgets('a clean row per person, and no unexplained ✕', (tester) async {
       await _pump(tester, _state([]), const PeopleScreen());
 
       expect(find.text('Prashant Dhonde'), findsOneWidget);
       expect(find.text('Sibling · pgdhonde@gmail.com'), findsOneWidget);
-      expect(find.text('Not confirmed yet'), findsNWidgets(2));
+      // Without the confirm step (features.dart) they are simply on
+      // Tijori.
+      expect(
+          find.text(confirmPeopleEnabled ? 'Not confirmed yet' : 'On Tijori'),
+          findsNWidgets(2));
       expect(find.text('Not on Tijori yet'), findsOneWidget);
       expect(find.byIcon(Icons.close), findsNothing);
       // The name has the row's width: one line, not a squeezed column.
@@ -156,16 +160,29 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(PersonScreen), findsOneWidget);
-      expect(find.text("Confirm it's really Prashant"), findsWidgets);
-      expect(find.text('Private notes'), findsOneWidget);
+      expect(find.text("Confirm it's really Prashant"),
+          confirmPeopleEnabled ? findsWidgets : findsNothing);
+      expect(find.text('Private notes'),
+          privateNotesEnabled ? findsOneWidget : findsNothing);
       expect(find.text('Shared with Prashant'), findsOneWidget);
       expect(find.text('Nothing shared with them in this family yet.'),
           findsOneWidget);
       expect(find.text('Remove from People'), findsOneWidget);
     });
 
-    testWidgets('Remove from People asks first, then removes',
+    testWidgets('a changed security key still pauses sharing (safeguard)',
         (tester) async {
+      final state = _state([])..changedKeys = {'user:u2': 'Prashant Dhonde'};
+      await _pump(tester, state, const PeopleScreen());
+      expect(find.text('Sharing paused — confirm again'), findsOneWidget);
+
+      await tester.tap(find.text('Prashant Dhonde'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sharing paused'), findsOneWidget);
+      expect(find.text('Confirm again'), findsOneWidget);
+    });
+
+    testWidgets('Remove from People asks first, then removes', (tester) async {
       final requests = <http.Request>[];
       final state = _state(requests);
       await _pump(tester, state, const PersonScreen(contactId: 'c1'));
@@ -229,8 +246,7 @@ void main() {
         userId: 'u1',
         accountPublicKey: 'key1',
       );
-      final state =
-          _state([], contacts: const [owner, _isha], role: 'member');
+      final state = _state([], contacts: const [owner, _isha], role: 'member');
       await _pump(tester, state, const PeopleScreen());
       expect(find.text('Mahesh'), findsOneWidget);
       expect(find.text('Add'), findsNothing);
@@ -317,10 +333,10 @@ void main() {
       await openShare(tester, _state([]), withDetails: false);
       expect(find.textContaining('Add details to this record first'),
           findsOneWidget);
-      expect(find.widgetWithText(OutlinedButton, 'Add details'),
-          findsOneWidget);
-      final share = tester.widget<FilledButton>(
-          find.widgetWithText(FilledButton, 'Share'));
+      expect(
+          find.widgetWithText(OutlinedButton, 'Add details'), findsOneWidget);
+      final share = tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Share'));
       expect(share.onPressed, isNull);
     });
 

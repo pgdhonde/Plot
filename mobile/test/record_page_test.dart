@@ -102,7 +102,7 @@ void main() {
     expect(shown('Flat 1203, Worli'), findsOneWidget);
   });
 
-  testWidgets('tabs switch between Kya Hai, Share and Readiness',
+  testWidgets('tabs switch between Kya Hai and Share; no Readiness tab',
       (tester) async {
     await _pump(tester, {'Address / location': 'Flat 1203, Worli'});
     expect(find.text('Kaun Karega'), findsNothing); // renamed to Share
@@ -111,10 +111,10 @@ void main() {
     await tester.tap(find.text('Share').last);
     await tester.pumpAndSettle();
     expect(find.text('Who can see this'), findsOneWidget);
-    await tester.ensureVisible(find.text('★ Readiness'));
-    await tester.tap(find.text('★ Readiness'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('% ready'), findsWidgets);
+    // The Readiness tab, its summary box and its ribbon are gone.
+    expect(find.text('★ Readiness'), findsNothing);
+    expect(find.text('Readiness'), findsNothing);
+    expect(find.textContaining('Legacy readiness'), findsNothing);
   });
 
   testWidgets('details show the category and type; unnamed records use '

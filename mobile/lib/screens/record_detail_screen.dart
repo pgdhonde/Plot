@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/features.dart';
 import '../core/connected_information_registry.dart';
 import '../core/family_worlds.dart';
 import '../core/readiness.dart';
-import '../core/readiness_pillars.dart';
 import '../models/models.dart';
 import '../models/record_link_models.dart';
 import '../state/app_state.dart';
@@ -42,14 +42,13 @@ class RecordDetailScreen extends StatefulWidget {
   State<RecordDetailScreen> createState() => _RecordDetailScreenState();
 }
 
-enum _Tab { overview, todo, people, documents, readiness }
+enum _Tab { overview, todo, people, documents }
 
 const _tabLabels = {
   _Tab.overview: 'Kya Hai',
   _Tab.todo: 'Kya Karna Hai',
   _Tab.people: 'Share',
   _Tab.documents: 'Documents',
-  _Tab.readiness: '★ Readiness',
 };
 
 class _RecordDetailScreenState extends State<RecordDetailScreen> {
@@ -187,9 +186,8 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
     final gutter = side > 16 ? side : 16.0;
     final whose = _decrypted?[belongsToField];
 
-    final open = state.activities
-        .where((x) => x.recordId == r.id && !x.isDone)
-        .length;
+    final open =
+        state.activities.where((x) => x.recordId == r.id && !x.isDone).length;
     Widget gap(Widget child) =>
         Padding(padding: const EdgeInsets.only(bottom: 22), child: child);
     final content = switch (_tab) {
@@ -204,7 +202,7 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
               onSave: _saveDetails,
               onGo: _goTo,
             ))
-          else if (readiness.results.isNotEmpty)
+          else if (readiness.results.isNotEmpty && readinessEnabled)
             gap(_CompletenessCard(
               readiness: readiness,
               onAddDetail: _decrypted == null ? null : _edit,
@@ -234,7 +232,6 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
           gap(AttachmentsSection(record: r)),
           gap(ConnectedInformationSection(record: r)),
         ],
-      _Tab.readiness => [gap(_ReadinessTab(readiness: readiness))],
     };
 
     return Scaffold(
@@ -293,7 +290,9 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
                     'For ${whose.trim()}',
                 ],
                 worldName: world?.name,
-                score: readiness.results.isEmpty ? null : readiness.score,
+                score: readiness.results.isEmpty || !readinessEnabled
+                    ? null
+                    : readiness.score,
               ),
             ),
           ),
@@ -312,23 +311,9 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
                       ),
                       ('Kya Karna Hai', '$open open', _Tab.todo),
                       ('Share', 'Who can see', _Tab.people),
-                      (
-                        'Readiness',
-                        readiness.results.isEmpty
-                            ? '—'
-                            : '${readiness.score}%',
-                        _Tab.readiness
-                      ),
                     ],
                     onTap: _show,
                   ),
-                  if (readiness.results.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    _ReadyRibbon(
-                      readiness: readiness,
-                      onImprove: () => _show(_Tab.readiness),
-                    ),
-                  ],
                   const SizedBox(height: 8),
                   _Tabs(selected: _tab, onSelect: _show),
                 ],
@@ -740,117 +725,6 @@ class _StatRow extends StatelessWidget {
             ),
           ),
       ],
-    );
-  }
-}
-
-class _ReadyRibbon extends StatelessWidget {
-  const _ReadyRibbon({required this.readiness, required this.onImprove});
-
-  final RecordReadiness readiness;
-  final VoidCallback onImprove;
-
-  @override
-  Widget build(BuildContext context) {
-    final gaps = readiness.missing.length;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(18, 14, 12, 14),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-            colors: [Color(0xFFF2EAFB), Color(0xFFFFF5ED)]),
-        borderRadius: BorderRadius.circular(17),
-        border: Border.all(color: const Color(0xFFE6D8EB)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('★ Legacy readiness · ${readiness.score}%',
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFF59347E))),
-                const SizedBox(height: 2),
-                Text(
-                  gaps == 0
-                      ? 'Every key safeguard is in place'
-                      : '$gaps key safeguards still need attention',
-                  style:
-                      const TextStyle(fontSize: 12, color: Color(0xFF6B5E7B)),
-                ),
-              ],
-            ),
-          ),
-          if (gaps > 0)
-            FilledButton(
-              style: FilledButton.styleFrom(minimumSize: const Size(64, 40)),
-              onPressed: onImprove,
-              child: const Text('Improve →'),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// This record's checks, grouped by the four readiness questions.
-class _ReadinessTab extends StatelessWidget {
-  const _ReadinessTab({required this.readiness});
-
-  final RecordReadiness readiness;
-
-  @override
-  Widget build(BuildContext context) {
-    if (readiness.results.isEmpty) {
-      return const Surface(
-        child: Text('Readiness checks are not set up for this category yet.',
-            style: TextStyle(color: TijoriTheme.muted)),
-      );
-    }
-    return Surface(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SectionHead(
-            overline: 'Is this record ready for your family?',
-            title: '${readiness.score}% ready',
-            subtitle: 'A ☆ is a prompt to add or confirm, not a legal '
-                'conclusion.',
-          ),
-          ProgressTrack(value: readiness.score / 100),
-          for (final p in ReadinessPillar.values)
-            if (readiness.results.any((c) => pillarOf(c.check) == p)) ...[
-              Padding(
-                padding: const EdgeInsets.only(top: 18, bottom: 6),
-                child: Overline('${p.title} · ${p.question}'),
-              ),
-              for (final c in readiness.results)
-                if (pillarOf(c.check) == p)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 5),
-                    child: Row(
-                      children: [
-                        Text(c.done ? '★' : '☆',
-                            style: TextStyle(
-                                fontSize: 20,
-                                color: c.done
-                                    ? const Color(0xFF348873)
-                                    : const Color(0xFFB58B4A))),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(c.check.label,
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.w600)),
-                        ),
-                        StatusPill(c.done ? 'Confirmed' : 'Not yet',
-                            tone: c.done ? PillTone.done : PillTone.review),
-                      ],
-                    ),
-                  ),
-            ],
-        ],
-      ),
     );
   }
 }

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../widgets/vault_doors_layer.dart';
 import '../widgets/password_field.dart';
 import '../core/api_client.dart';
 import '../core/app_lock.dart';
@@ -189,8 +190,7 @@ class _LockScreenState extends State<LockScreen> {
                   ),
                   const SizedBox(height: 8),
                   TextButton(
-                    onPressed:
-                        _busy ? null : () => context.read<AppState>().logout(),
+                    onPressed: _busy ? null : () => signOutWithDoors(context),
                     child: const Text('Sign out'),
                   ),
                 ],

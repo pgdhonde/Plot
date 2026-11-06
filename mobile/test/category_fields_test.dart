@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
+import 'package:tijori/core/features.dart';
 import 'package:tijori/core/api_client.dart';
 import 'package:tijori/core/crypto_service.dart';
 import 'package:tijori/core/readiness.dart';
@@ -164,7 +165,9 @@ void main() {
     expect(find.text("Let's add your friends & trusted circle"), findsOneWidget);
     expect(find.text('Your trusted circle, for when it matters.'),
         findsOneWidget);
-    expect(find.text('Every detail you add helps your family'), findsOneWidget);
+    // Readiness (features.dart) shows only when it is switched on.
+    const whenReady = readinessEnabled ? findsOneWidget : findsNothing;
+    expect(find.text('Every detail you add helps your family'), whenReady);
     await tester.tap(find.widgetWithText(ChoiceChip, 'Close friend'));
     await tester.tap(find.text('Next'));
     await tester.pumpAndSettle();
@@ -178,19 +181,20 @@ void main() {
         find.widgetWithText(TextField, 'Full name'), 'Asha Kulkarni');
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('Next'), findsOneWidget);
-    expect(find.text('Every detail you add helps your family'), findsOneWidget);
+    expect(find.text('Every detail you add helps your family'), whenReady);
     await tester.tap(find.text('Next'));
     await tester.pumpAndSettle();
 
     // "Who is involved?": the core details are starred, and typing one
     // moves the ring and the encouragement.
     expect(find.text('Who is involved?'), findsOneWidget);
-    expect(find.text('readiness'), findsNWidgets(2));
+    expect(find.text('readiness'),
+        readinessEnabled ? findsNWidgets(2) : findsNothing);
     await tester.enterText(
         find.widgetWithText(TextField, 'Relationship'), 'School friend');
     await tester.pumpAndSettle();
-    expect(find.text('Good progress — keep going'), findsOneWidget);
-    expect(find.text('50%'), findsOneWidget);
+    expect(find.text('Good progress — keep going'), whenReady);
+    expect(find.text('50%'), whenReady);
 
     // Walk to the end: review lists what was typed and what to add.
     while (find.text('Encrypt & save').evaluate().isEmpty) {

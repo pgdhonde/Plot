@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../core/features.dart';
 import '../core/readiness.dart';
 import '../theme.dart';
 import 'record_form.dart';
@@ -197,13 +198,15 @@ class GuidedProgressHeader extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
         child: Row(
           children: [
-            ReadinessRing(score: score),
-            const SizedBox(width: 14),
+            if (readinessEnabled) ...[
+              ReadinessRing(score: score),
+              const SizedBox(width: 14),
+            ],
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  AnimatedSwitcher(
+                  if (readinessEnabled) AnimatedSwitcher(
                     duration: const Duration(milliseconds: 250),
                     child: Text(
                       encouragement(score),
@@ -214,7 +217,7 @@ class GuidedProgressHeader extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  if (readinessEnabled) const SizedBox(height: 8),
                   Row(
                     children: [
                       for (var i = 0; i < steps; i++)
@@ -335,7 +338,7 @@ class GuidedField extends StatelessWidget {
           note: note,
           enabled: enabled,
         ),
-        if (counts)
+        if (counts && readinessEnabled)
           Positioned(
             right: 6,
             top: -7,
@@ -377,7 +380,10 @@ Future<void> showSavedCelebration(
   required List<String> later,
   String? headline,
 }) =>
-    showModalBottomSheet<void>(
+    // All about the score: skipped while readiness is switched off.
+    !readinessEnabled
+        ? Future<void>.value()
+        : showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../core/features.dart';
 import '../core/connected_information_registry.dart';
 import '../core/family_worlds.dart';
 import '../models/activity_models.dart';
@@ -635,7 +636,7 @@ class RecentRecordsStrip extends StatelessWidget {
                         size: 22,
                       ),
                       const Spacer(),
-                      _ScoreDot(score: score),
+                      if (readinessEnabled) _ScoreDot(score: score),
                     ],
                   ),
                   const Spacer(),

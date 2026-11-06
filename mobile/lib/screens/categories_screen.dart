@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/features.dart';
 import '../core/connected_information_registry.dart';
 import '../core/life_pillars.dart';
 import '../models/models.dart';
@@ -335,11 +336,13 @@ class _CategoryTile extends StatelessWidget {
             count == 0
                 ? 'Not started'
                 : '$count ${count == 1 ? 'record' : 'records'}'
-                    '${score == null ? '' : ' · $score% ready'}',
+                    '${score == null || !readinessEnabled ? '' : ' · $score% ready'}',
             style: const TextStyle(color: Color(0xFF939CAD), fontSize: 11.5),
           ),
-          const SizedBox(height: 8),
-          ProgressTrack(value: (score ?? 0) / 100, height: 5),
+          if (readinessEnabled) ...[
+            const SizedBox(height: 8),
+            ProgressTrack(value: (score ?? 0) / 100, height: 5),
+          ],
         ],
       ),
     );

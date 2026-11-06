@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:tijori/core/features.dart';
 import 'package:tijori/core/api_client.dart';
 import 'package:tijori/core/crypto_service.dart';
 import 'package:tijori/core/secure_store.dart';
@@ -61,6 +62,10 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
+    // No readiness anywhere while it is switched off.
+    if (!readinessEnabled) {
+      expect(find.textContaining('% ready'), findsNothing);
+    }
     // The old stat boxes are gone.
     expect(find.text('Categories in use'), findsNothing);
     expect(find.text('Shared with you'), findsNothing);

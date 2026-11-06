@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/features.dart';
 import '../core/connected_information_registry.dart';
 import '../core/readiness.dart';
 import '../core/readiness_pillars.dart';
@@ -35,7 +36,7 @@ class _ReadinessScreenState extends State<ReadinessScreen> {
     final overall = engine.overallScore;
     final stats = pillarStats(all,
         appLockOn: state.passwordChecks.lockOnOpen,
-        familyConfirmed: state.familyConfirmed);
+        familyConfirmed: confirmPeopleEnabled ? state.familyConfirmed : null);
     final gaps = all.fold<int>(0, (n, r) => n + r.missing.length);
     final byCategory = engine.byCategory
         .where((c) => c.records.any((r) => r.results.isNotEmpty))
@@ -196,7 +197,8 @@ class _Hero extends StatelessWidget {
           style: const TextStyle(color: Color(0xFFD2DBF5), height: 1.5),
         ),
         const SizedBox(height: 18),
-        SpotlightButton('Turn gaps into actions', primary: true, onTap: onStart),
+        SpotlightButton('Turn gaps into actions',
+            primary: true, onTap: onStart),
       ],
     );
     final ring = ProgressRing(
@@ -281,8 +283,8 @@ class _PillarCard extends StatelessWidget {
                       fontWeight: FontWeight.w800,
                       color: TijoriTheme.accentInk)),
               Text('${stats.gaps} to review',
-                  style:
-                      const TextStyle(fontSize: 11.5, color: TijoriTheme.muted)),
+                  style: const TextStyle(
+                      fontSize: 11.5, color: TijoriTheme.muted)),
             ],
           ),
           const SizedBox(height: 8),
@@ -301,11 +303,10 @@ class _CategoryRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    final c = state.categories.where((x) => x.id == category.categoryId)
-        .firstOrNull;
+    final c =
+        state.categories.where((x) => x.id == category.categoryId).firstOrNull;
     final gap = category.topGap;
-    final gaps =
-        category.records.fold<int>(0, (n, r) => n + r.missing.length);
+    final gaps = category.records.fold<int>(0, (n, r) => n + r.missing.length);
     return Surface(
       radius: 16,
       padding: const EdgeInsets.all(14),
@@ -328,7 +329,8 @@ class _CategoryRow extends StatelessWidget {
                       : '$gaps open checks · most common: ${gap.$1}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 11.5, color: TijoriTheme.muted),
+                  style:
+                      const TextStyle(fontSize: 11.5, color: TijoriTheme.muted),
                 ),
                 const SizedBox(height: 8),
                 ProgressTrack(value: category.score / 100),
@@ -379,7 +381,8 @@ void _showCategory(BuildContext context, CategoryReadiness category) {
             for (final r in records)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
-                child: _RecordGaps(readiness: r, onClosed: () => Navigator.pop(ctx)),
+                child: _RecordGaps(
+                    readiness: r, onClosed: () => Navigator.pop(ctx)),
               ),
           ],
         ),
@@ -556,7 +559,7 @@ class _PillarDetail extends StatelessWidget {
                     ),
                   ),
                 ),
-              if (pillar == ReadinessPillar.protected)
+              if (pillar == ReadinessPillar.protected && confirmPeopleEnabled)
                 if (context.watch<AppState>().familyConfirmed
                     case (final done, final people) when done < people)
                   Padding(

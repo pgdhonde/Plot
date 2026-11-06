@@ -1,0 +1,28 @@
+// On/off switches for features that are turned off for now but kept in the
+// code, so they can come back with a one-line change.
+
+/// "Confirm it's really them" (ADR-007 Part 4): comparing a code with a
+/// family member, the "Not confirmed yet" status, the prompt before the
+/// first share and the Readiness "family confirmed" check.
+///
+/// Off for now. The automatic safeguard stays on regardless: if someone's
+/// security key changes, sharing with them pauses and the app warns, and
+/// that warning still opens the confirm screen to clear it.
+const confirmPeopleEnabled = false;
+
+/// Private notes (phone, notes, fee, days) on a person's page. Off for now;
+/// notes already saved stay stored, encrypted, and show again when this is
+/// turned back on.
+const privateNotesEnabled = false;
+
+/// The family setup questions after "Create family" (who is in the family,
+/// what they have), which build the family plan checklist. Off for now:
+/// creating a family asks only for its name and goes straight to Home. The
+/// questions and the plan logic stay in the code (onboarding_screen.dart).
+const familySetupQuestionsEnabled = false;
+
+/// Readiness (the % score, rings, bars and "ready" labels) anywhere in the
+/// app: the add and edit forms, Kya Hai tiles, inventory cards, Home, the
+/// record page and the category pages. Off for now; the scoring logic stays
+/// in the code (core/readiness.dart).
+const readinessEnabled = false;

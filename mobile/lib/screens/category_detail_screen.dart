@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/features.dart';
 import '../core/connected_information_registry.dart';
 import '../core/life_pillars.dart';
 import '../models/models.dart';
@@ -172,7 +173,11 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
     final sortFilter = _Filter(
       label: 'Sort',
       value: _sort,
-      options: const [_sortAttention, _sortReady, _sortName],
+      options: const [
+        _sortAttention,
+        if (readinessEnabled) _sortReady,
+        _sortName,
+      ],
       onChanged: (v) => setState(() => _sort = v),
     );
     final reset = OutlinedButton(
@@ -376,7 +381,10 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
       score: readiness.score,
       gaps: readiness.missing.length,
       openTasks: open.length,
-      needsAttention: readiness.score < _attentionBelow || overdue,
+      // Without readiness, only an overdue task needs attention.
+      needsAttention:
+          (readinessEnabled && readiness.score < _attentionBelow) ||
+              overdue,
       todo: next != null
           ? (next.readable && next.title.isNotEmpty ? next.title : 'Open task')
           : readiness.missing.isNotEmpty
@@ -561,7 +569,8 @@ class _RecordCard extends StatelessWidget {
                       const TextStyle(fontSize: 11.5, color: TijoriTheme.muted),
                 ),
               ),
-              Text('${v.score}%',
+              if (readinessEnabled)
+                Text('${v.score}%',
                   style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
@@ -600,16 +609,18 @@ class _RecordCard extends StatelessWidget {
                         color: TijoriTheme.ink)),
             ],
           ),
-          const SizedBox(height: 10),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(
-              value: v.score / 100,
-              minHeight: 6,
-              color: scoreColor,
-              backgroundColor: const Color(0xFFEDEFF5),
+          if (readinessEnabled) ...[
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: v.score / 100,
+                minHeight: 6,
+                color: scoreColor,
+                backgroundColor: const Color(0xFFEDEFF5),
+              ),
             ),
-          ),
+          ],
           if (v.needsAttention || v.openTasks > 0 || v.shared) ...[
             const SizedBox(height: 10),
             Wrap(
@@ -641,12 +652,17 @@ class _RecordCard extends StatelessWidget {
             children: [
               _Stat(Icons.folder_outlined, v.shared ? '–' : _n(v.docs), 'Docs'),
               const SizedBox(width: 6),
-              _Stat(Icons.track_changes, '${v.score}%', 'Ready'),
-              const SizedBox(width: 6),
+              if (readinessEnabled) ...[
+                _Stat(Icons.track_changes, '${v.score}%', 'Ready'),
+                const SizedBox(width: 6),
+              ],
               _Stat(Icons.group_outlined, v.shared ? '–' : _n(v.sharedWith),
                   'Shared'),
               const SizedBox(width: 6),
-              _Stat(Icons.flag_outlined, '${v.gaps}', 'Gaps'),
+              if (readinessEnabled)
+                _Stat(Icons.flag_outlined, '${v.gaps}', 'Gaps')
+              else
+                _Stat(Icons.task_alt, '${v.openTasks}', 'Tasks'),
             ],
           ),
           const SizedBox(height: 12),

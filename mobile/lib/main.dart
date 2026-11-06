@@ -14,6 +14,7 @@ import 'screens/lock_screen.dart';
 import 'screens/login_screen.dart';
 import 'state/app_state.dart';
 import 'theme.dart';
+import 'widgets/vault_doors_layer.dart';
 
 /// Base URL of the FastAPI backend.
 ///
@@ -45,7 +46,9 @@ class TijoriApp extends StatelessWidget {
         api: ApiClient(baseUrl: apiBaseUrl),
         crypto: CryptoService(),
         // The web keeps nothing in the browser yet (ADR-008 Part 1).
-        store: AppPlatform.isWeb ? SecureStore(MemorySecureStorage()) : SecureStore(),
+        store: AppPlatform.isWeb
+            ? SecureStore(MemorySecureStorage())
+            : SecureStore(),
       ),
       child: MaterialApp(
         navigatorKey: _navigatorKey,
@@ -53,8 +56,11 @@ class TijoriApp extends StatelessWidget {
         debugShowCheckedModeBanner: false,
         theme: TijoriTheme.build(),
         // App lock and app-switcher cover over every screen (ADR-009).
-        builder: (context, child) =>
-            AppLockLayer(navigatorKey: _navigatorKey, child: child!),
+        builder: (context, child) => AppLockLayer(
+          navigatorKey: _navigatorKey,
+          // The vault doors cover every screen while they move.
+          child: VaultDoorsLayer(child: child!),
+        ),
         home: const _Root(),
       ),
     );
