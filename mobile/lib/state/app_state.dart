@@ -1257,6 +1257,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     checkins = {};
     contacts = [];
     contactDetails = {};
+    _fileSenders.clear();
 
     activeFamily = null;
 
@@ -1351,6 +1352,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     checkins = {};
     contacts = [];
     contactDetails = {};
+    _fileSenders.clear();
 
     activeFamily = null;
 
@@ -1597,6 +1599,7 @@ SecretKey? _userRootKey;// ignore: unused_field
       flowRuns = [];
       contacts = [];
       contactDetails = {};
+      _fileSenders.clear();
       instructions = {};
       checkins = {};
       notifyListeners();
@@ -1966,13 +1969,81 @@ SecretKey? _userRootKey;// ignore: unused_field
       'size_bytes': bytes.length,
       'name': name.toJson(),
       'content': content.toJson(),
-    });
-    return _attachmentFromJson(res as Map<String, dynamic>, keyPair);
+    }) as Map<String, dynamic>;
+    final item = await _attachmentFromJson(res, keyPair, [publicKey]);
+    // Shared with everyone the record is already shared with (ADR-013 2b).
+    await _shareNewFile(item);
+    return item;
+  }
+
+  /// Set when a file was saved but couldn't be shared with everyone the
+  /// record is shared with (ADR-013); null when it was, or nothing to do.
+  String? lastFileShareProblem;
+
+  /// Shares a newly added file with the record's existing recipients: its
+  /// keys are re-wrapped to each on this device. A failure leaves the file
+  /// saved and sets [lastFileShareProblem].
+  Future<void> _shareNewFile(AttachmentItem item) async {
+    lastFileShareProblem = null;
+    try {
+      final shares = await loadRecordShares(item.recordId);
+      if (shares.isEmpty) return;
+      final (keyPair, _) = _identity();
+      final wraps = <Map<String, String>>[];
+      var missed = 0;
+      for (final s in shares) {
+        final theirs = s.recipientUserId.isEmpty || s.recipientPublicKey.isEmpty
+            ? null
+            : await _pinnedKey('user:${s.recipientUserId}', s.recipientPublicKey,
+                name: s.email);
+        if (theirs == null) {
+          missed++;
+          continue;
+        }
+        wraps.add({
+          'grant_id': s.id,
+          ...await _wrapFileFor(item, keyPair, theirs),
+        });
+      }
+      if (wraps.isNotEmpty) {
+        await api.post('/attachments/${item.id}/share-wraps', {'wraps': wraps});
+      }
+      if (missed > 0) {
+        lastFileShareProblem = "Saved, but not shared with $missed "
+            "${missed == 1 ? 'person' : 'people'} who can see this record.";
+      }
+    } catch (e) {
+      debugPrint('Sharing a new file failed: $e');
+      lastFileShareProblem =
+          "Saved, but couldn't share it with the people who can see this "
+          'record. Open Share to try again.';
+    }
+  }
+
+  /// [item]'s name and content keys, re-wrapped to [recipient] on this
+  /// device (ADR-013). Only works for files this user can open.
+  Future<Map<String, String>> _wrapFileFor(AttachmentItem item,
+      SimpleKeyPair keyPair, SimplePublicKey recipient) async {
+    if (item.nameWrappedDek.isEmpty || item.contentWrappedDek.isEmpty) {
+      throw StateError('This file has no key to share');
+    }
+    Future<String> rewrap(String wrapped, String part) =>
+        crypto.rewrapDekForRecipient(
+          wrappedDek: wrapped,
+          context: SealContext.attachment(item.recordId, item.id, part),
+          ownKeyPair: keyPair,
+          recipientPublicKey: recipient,
+        );
+    return {
+      'name_wrapped_dek': await rewrap(item.nameWrappedDek, 'name'),
+      'content_wrapped_dek': await rewrap(item.contentWrappedDek, 'content'),
+    };
   }
 
   Future<AttachmentItem> _attachmentFromJson(
     Map<String, dynamic> json,
     SimpleKeyPair keyPair,
+    List<SimplePublicKey> senders,
   ) async {
     String name;
     try {
@@ -1981,8 +2052,9 @@ SecretKey? _userRootKey;// ignore: unused_field
         context: SealContext.attachment(
             json['record_id'] as String, json['id'] as String, 'name'),
         recipientKeyPair: keyPair,
-        // Files are sealed to the uploader only.
-        senders: [await keyPair.extractPublicKey()],
+        // Files are written by the record's owner (shared ones re-wrapped
+        // to this user by the owner's device, ADR-013).
+        senders: senders,
       ));
     } catch (_) {
       name = 'Encrypted file';
@@ -1995,28 +2067,53 @@ SecretKey? _userRootKey;// ignore: unused_field
       mimeType: json['mime_type'] as String,
       sizeBytes: json['size_bytes'] as int,
       createdAt: DateTime.parse(json['created_at'] as String),
+      nameWrappedDek:
+          ((json['name'] as Map<String, dynamic>)['wrapped_dek'] ?? '') as String,
+      contentWrappedDek: (json['content_wrapped_dek'] ?? '') as String,
     );
   }
 
-  Future<List<AttachmentItem>> loadAttachments(String recordId) async {
+  /// Who may have written a record's files: its owner (pinned key), so a
+  /// file shared with this user is checked to come from them.
+  final Map<String, List<SimplePublicKey>> _fileSenders = {};
+
+  Future<List<SimplePublicKey>> _sendersForFiles(
+      String recordId, Record? record) async {
+    if (_fileSenders[recordId] case final known?) return known;
+    final r = record ??
+        Record.fromJson(
+            await api.get('/records/$recordId') as Map<String, dynamic>);
+    final senders =
+        await _ownerSenders(r.ownerUserId, r.ownerPublicKey, name: r.ownerName);
+    if (senders.isNotEmpty) _fileSenders[recordId] = senders;
+    return senders;
+  }
+
+  /// The record's files this user can see: all of them for its owner, the
+  /// shared ones for a share recipient (ADR-013).
+  Future<List<AttachmentItem>> loadAttachments(String recordId,
+      {Record? record}) async {
     final (keyPair, _) = _identity();
     final res = await api.get('/records/$recordId/attachments') as List;
+    if (res.isEmpty) return const [];
+    final senders = await _sendersForFiles(recordId, record);
     return [
       for (final item in res)
-        await _attachmentFromJson(item as Map<String, dynamic>, keyPair),
+        await _attachmentFromJson(
+            item as Map<String, dynamic>, keyPair, senders),
     ];
   }
 
   /// Downloads and decrypts an attachment's content on this device.
   Future<Uint8List> downloadAttachment(AttachmentItem item) async {
-    final (keyPair, publicKey) = _identity();
+    final (keyPair, _) = _identity();
     final res = await api.get('/attachments/${item.id}/content')
         as Map<String, dynamic>;
     return crypto.decryptBytes(
       sealed: SealedBytes.fromJson(res['content'] as Map<String, dynamic>),
       context: SealContext.attachment(item.recordId, item.id, 'content'),
       recipientKeyPair: keyPair,
-      senders: [publicKey],
+      senders: await _sendersForFiles(item.recordId, null),
     );
   }
 
@@ -2691,6 +2788,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     instructions = {};
     checkins = {};
     contactDetails = {};
+    _fileSenders.clear();
     notifyListeners();
   }
 
@@ -4068,12 +4166,16 @@ SecretKey? _userRootKey;// ignore: unused_field
 
   /// Shares [fieldKeys] of [record] with the Tijori account [email]. The
   /// field keys are re-wrapped for them on this device.
+  ///
+  /// [files]: the attached files they can see, their keys re-wrapped here
+  /// too (ADR-013). null leaves an existing share's files as they are.
   Future<ShareGrantItem> shareRecord({
     required Record record,
     required String email,
     required List<String> fieldKeys,
     DateTime? expiresAt,
     String purpose = '',
+    List<AttachmentItem>? files,
   }) async {
     final (keyPair, _) = _identity();
     final found = await api.post('/records/${record.id}/share-recipient', {
@@ -4100,6 +4202,11 @@ SecretKey? _userRootKey;// ignore: unused_field
       );
     }
 
+    final fileWraps = <String, Map<String, String>>{
+      for (final f in files ?? const <AttachmentItem>[])
+        f.id: await _wrapFileFor(f, keyPair, recipientKey),
+    };
+
     final res = await api.post('/shares', {
       'record_id': record.id,
       'recipient_email': recipientEmail,
@@ -4107,6 +4214,10 @@ SecretKey? _userRootKey;// ignore: unused_field
       'recipient_wrapped_deks': wrapped,
       if (expiresAt != null) 'expires_at': _isoDate(expiresAt),
       if (purpose.isNotEmpty) 'purpose': purpose,
+      if (files != null) ...{
+        'attachment_scope': [for (final f in files) f.id],
+        'recipient_attachment_wraps': fileWraps,
+      },
     });
     return ShareGrantItem.fromJson(res as Map<String, dynamic>);
   }
@@ -4220,6 +4331,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     flowRuns = [];
     contacts = [];
     contactDetails = {};
+    _fileSenders.clear();
     assignedToMe = [];
     instructions = {};
     checkins = {};

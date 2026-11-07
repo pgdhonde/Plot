@@ -558,6 +558,13 @@ class ContinuityIn(BaseModel):
 # Sharing
 # =============================================================================
 
+class AttachmentWrapIn(BaseModel):
+    """A file's name and content DEKs wrapped to one recipient (ADR-013)."""
+
+    name_wrapped_dek: str = Field(min_length=1, max_length=512)
+    content_wrapped_dek: str = Field(min_length=1, max_length=512)
+
+
 class ShareIn(BaseModel):
     record_id: str
 
@@ -575,6 +582,23 @@ class ShareIn(BaseModel):
 
     # Why it is shared, from a fixed list (ADR-001).
     purpose: SharePurpose = ""
+
+    # Attached files to share (ADR-013), with their name and content DEKs
+    # re-wrapped to the recipient on the sharer's device. Files left out
+    # stop being shared. None keeps an existing share's files as they are
+    # (a new share then has none).
+    attachment_scope: list[str] | None = Field(default=None, max_length=200)
+    recipient_attachment_wraps: dict[str, AttachmentWrapIn] = {}
+
+
+class AttachmentShareWrapIn(AttachmentWrapIn):
+    """A new file's DEKs re-wrapped for one existing share (ADR-013 2b)."""
+
+    grant_id: str
+
+
+class AttachmentShareWrapsIn(BaseModel):
+    wraps: list[AttachmentShareWrapIn] = Field(default=[], max_length=100)
 
 
 class RecipientLookupIn(BaseModel):
@@ -603,6 +627,12 @@ class ShareOut(BaseModel):
     expires_at: str | None
 
     purpose: str = ""
+
+    attachment_scope: list[str] = []
+
+    # So the sharer's device can wrap files added later (ADR-013 2b); it
+    # still pins and checks the key before using it.
+    recipient_public_key: str = ""
 
 
 SharePurpose = Literal[
@@ -778,6 +808,10 @@ class AttachmentOut(BaseModel):
     name: Sealed
     key_version: int
     created_at: str
+    # The content DEK wrapped to the caller, so the owner's device can share
+    # a file without downloading it (ADR-013). The content itself comes from
+    # /attachments/{id}/content.
+    content_wrapped_dek: str = ""
 
 
 class AttachmentContentOut(BaseModel):

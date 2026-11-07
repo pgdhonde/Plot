@@ -33,6 +33,7 @@ ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
     ],
     "share_grants": [
         ("purpose", "VARCHAR(24) NOT NULL DEFAULT ''"),
+        ("attachment_scope", "JSON NOT NULL DEFAULT '[]'"),
     ],
     "link_sessions": [
         ("device_kind", "VARCHAR(24) NOT NULL DEFAULT 'app'"),
@@ -57,6 +58,7 @@ ADDED_TABLES = [
     "recovery_sessions",
     "device_lists",
     "link_sessions",
+    "attachment_wraps",
 ]
 
 

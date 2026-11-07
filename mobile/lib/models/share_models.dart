@@ -8,6 +8,9 @@ class ShareGrantItem {
     required this.email,
     required this.fields,
     required this.expiresAt,
+    this.files = const [],
+    this.recipientUserId = '',
+    this.recipientPublicKey = '',
   });
 
   final String id;
@@ -15,6 +18,14 @@ class ShareGrantItem {
   final String email;
   final List<String> fields;
   final DateTime? expiresAt;
+
+  /// Ids of the attached files they can see (ADR-013).
+  final List<String> files;
+
+  /// Who it's shared with and their public key, so a file added later can
+  /// be shared with them too (the key is pinned and checked before use).
+  final String recipientUserId;
+  final String recipientPublicKey;
 
   String get initials => emailInitials(email);
 
@@ -26,6 +37,9 @@ class ShareGrantItem {
         expiresAt: j['expires_at'] == null
             ? null
             : DateTime.tryParse(j['expires_at'] as String),
+        files: List<String>.from((j['attachment_scope'] ?? const []) as List),
+        recipientUserId: (j['recipient_user_id'] ?? '') as String,
+        recipientPublicKey: (j['recipient_public_key'] ?? '') as String,
       );
 }
 

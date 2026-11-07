@@ -16,6 +16,7 @@ import '../widgets/connected_information_section.dart';
 import '../widgets/flow_widgets.dart';
 import '../widgets/record_form.dart';
 import '../widgets/share_widgets.dart';
+import '../widgets/shared_files.dart';
 import '../widgets/tijori_ui.dart';
 import '../widgets/workflow_widgets.dart';
 import 'edit_record_screen.dart';
@@ -229,7 +230,13 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
           gap(_SharingCard(record: r, onAddDetails: _edit)),
         ],
       _Tab.documents => [
-          gap(AttachmentsSection(record: r)),
+          // Someone else's record shared with me: only the files they
+          // shared, view only (ADR-013).
+          if (r.ownerUserId.isNotEmpty && r.ownerUserId != state.userId)
+            gap(SharedFilesSection(
+                recordId: r.id, record: r, sharedBy: r.ownerName))
+          else
+            gap(AttachmentsSection(record: r)),
           gap(ConnectedInformationSection(record: r)),
         ],
     };

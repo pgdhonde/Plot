@@ -3,6 +3,9 @@
 The device encrypts both the file name and the file content before upload;
 the server stores ciphertext plus MIME type and size. Text recognition (e.g.
 reading a bill) happens on the device, never here.
+
+Share recipients (ADR-013) can list and download only the files their share
+covers, each with the DEKs wrapped to them; they can't add or delete files.
 """
 from __future__ import annotations
 
@@ -17,19 +20,31 @@ from app.api.deps import get_current_user
 from app.api.records import _owner_key, _serialize, insert_encrypted_fields
 from app.core.config import get_settings
 from app.core.db import get_db
-from app.models import ObjectCrypto, Record, RecordAttachment, RecordField, User, WrappedDEK
+from app.models import (
+    AttachmentWrap,
+    ObjectCrypto,
+    Record,
+    RecordAttachment,
+    RecordField,
+    ShareGrant,
+    User,
+    WrappedDEK,
+)
 from app.schemas import (
     ATTACHMENT_KINDS,
     AttachmentContentOut,
     AttachmentIn,
     AttachmentOut,
+    AttachmentShareWrapsIn,
     FieldsUpsertIn,
     RecordOut,
     RecordUpdateIn,
     Sealed,
 )
+from app.services.attachment_shares import drop_wraps_for_attachments
 from app.services.audit import record_event
-from app.services.authz import can_write_record, readable_field_scope
+from app.services.authz import _active_grant, can_write_record, readable_field_scope
+from app.services.keys import trusted_key
 
 router = APIRouter()
 settings = get_settings()
@@ -59,11 +74,40 @@ def _decode(value: str, what: str) -> bytes:
 
 
 def _record_for_family_member(db: Session, user: User, record_id: str) -> Record:
-    """Attachments are family-only: share grants cover fields, not files."""
+    """The record, for its owner only (adding and deleting files)."""
     rec = db.get(Record, record_id)
     if rec is None or readable_field_scope(db, user, rec) is not None:
         raise HTTPException(status_code=404, detail="not found")
     return rec
+
+
+def _shared_wraps(db: Session, user: User, record_id: str) -> dict[str, AttachmentWrap]:
+    """For a share recipient: the record's shared files, with the DEKs
+    wrapped to them, by file id. 404 when nothing on it is shared with them.
+    """
+    rec = db.get(Record, record_id)
+    grant = _active_grant(db, user, rec) if rec is not None else None
+    key = trusted_key(db, user.id)
+    if grant is None or key is None:
+        raise HTTPException(status_code=404, detail="not found")
+    scope = list(grant.attachment_scope or [])
+    if not scope:
+        return {}
+    wraps = db.scalars(
+        select(AttachmentWrap)
+        .join(RecordAttachment, RecordAttachment.id == AttachmentWrap.attachment_id)
+        .where(
+            RecordAttachment.record_id == record_id,
+            AttachmentWrap.attachment_id.in_(scope),
+            AttachmentWrap.user_key_id == key.id,
+        )
+    ).all()
+    return {w.attachment_id: w for w in wraps}
+
+
+def _is_owner(db: Session, user: User, record_id: str) -> bool:
+    rec = db.get(Record, record_id)
+    return rec is not None and readable_field_scope(db, user, rec) is None
 
 
 def _writable_record(db: Session, user: User, record_id: str) -> Record:
@@ -73,7 +117,9 @@ def _writable_record(db: Session, user: User, record_id: str) -> Record:
     return rec
 
 
-def _out(a: RecordAttachment) -> AttachmentOut:
+def _out(a: RecordAttachment, wrap: AttachmentWrap | None = None) -> AttachmentOut:
+    """[wrap]: a share recipient's copy of the DEKs, used instead of the
+    owner's."""
     return AttachmentOut(
         id=a.id,
         record_id=a.record_id,
@@ -83,8 +129,9 @@ def _out(a: RecordAttachment) -> AttachmentOut:
         name=Sealed(
             ciphertext=_b64(a.name_ciphertext),
             nonce=_b64(a.name_nonce),
-            wrapped_dek=_b64(a.name_wrapped_dek),
+            wrapped_dek=_b64(wrap.name_wrapped_dek if wrap else a.name_wrapped_dek),
         ),
+        content_wrapped_dek=_b64(wrap.content_wrapped_dek if wrap else a.content_wrapped_dek),
         key_version=a.key_version,
         created_at=a.created_at.isoformat(),
     )
@@ -153,6 +200,14 @@ def list_attachments(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[AttachmentOut]:
+    if not _is_owner(db, user, record_id):
+        wraps = _shared_wraps(db, user, record_id)
+        items = db.scalars(
+            select(RecordAttachment)
+            .where(RecordAttachment.id.in_(list(wraps)))
+            .order_by(RecordAttachment.created_at.desc())
+        ).all() if wraps else []
+        return [_out(a, wraps[a.id]) for a in items]
     rec = _record_for_family_member(db, user, record_id)
     items = db.scalars(
         select(RecordAttachment)
@@ -171,16 +226,23 @@ def download_attachment(
     a = db.get(RecordAttachment, attachment_id)
     if a is None:
         raise HTTPException(status_code=404, detail="not found")
-    _record_for_family_member(db, user, a.record_id)
+    wrap = None
+    if not _is_owner(db, user, a.record_id):
+        wrap = _shared_wraps(db, user, a.record_id).get(a.id)
+        if wrap is None:
+            raise HTTPException(status_code=404, detail="not found")
     record_event(
-        db, user.id, "attachment.download", {"attachment_id": a.id, "record_id": a.record_id}
+        db,
+        user.id,
+        "attachment.download",
+        {"attachment_id": a.id, "record_id": a.record_id, "shared": wrap is not None},
     )
     return AttachmentContentOut(
         id=a.id,
         content=Sealed(
             ciphertext=_b64(a.content_ciphertext),
             nonce=_b64(a.content_nonce),
-            wrapped_dek=_b64(a.content_wrapped_dek),
+            wrapped_dek=_b64(wrap.content_wrapped_dek if wrap else a.content_wrapped_dek),
         ),
         key_version=a.key_version,
     )
@@ -197,10 +259,71 @@ def delete_attachment(
         raise HTTPException(status_code=404, detail="not found")
     _writable_record(db, user, a.record_id)
     record_id = a.record_id
+    drop_wraps_for_attachments(db, [a.id])
+    for grant in db.scalars(
+        select(ShareGrant).where(ShareGrant.record_id == record_id)
+    ).all():
+        if a.id in (grant.attachment_scope or []):
+            grant.attachment_scope = [f for f in grant.attachment_scope if f != a.id]
     db.delete(a)
     db.commit()
     record_event(
         db, user.id, "attachment.delete", {"attachment_id": attachment_id, "record_id": record_id}
+    )
+    return Response(status_code=204)
+
+
+@router.post("/attachments/{attachment_id}/share-wraps", status_code=204, response_class=Response)
+def share_new_attachment(
+    attachment_id: str,
+    body: AttachmentShareWrapsIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Share a newly added file with people the record is already shared
+    with (ADR-013 decision 2b). The owner's device sends the file's DEKs
+    re-wrapped to each recipient."""
+    a = db.get(RecordAttachment, attachment_id)
+    if a is None:
+        raise HTTPException(status_code=404, detail="not found")
+    _writable_record(db, user, a.record_id)
+    shared = 0
+    for item in body.wraps:
+        grant = db.get(ShareGrant, item.grant_id)
+        if grant is None or grant.record_id != a.record_id or grant.status != "active":
+            raise HTTPException(status_code=422, detail="not a share of this record")
+        key = trusted_key(db, grant.recipient_user_id)
+        if key is None:
+            continue
+        name_dek = _decode(item.name_wrapped_dek, "wrapped_dek")
+        content_dek = _decode(item.content_wrapped_dek, "wrapped_dek")
+        wrap = db.scalars(
+            select(AttachmentWrap).where(
+                AttachmentWrap.attachment_id == a.id, AttachmentWrap.user_key_id == key.id
+            )
+        ).first()
+        if wrap is None:
+            db.add(
+                AttachmentWrap(
+                    attachment_id=a.id,
+                    user_key_id=key.id,
+                    name_wrapped_dek=name_dek,
+                    content_wrapped_dek=content_dek,
+                )
+            )
+        else:
+            wrap.name_wrapped_dek = name_dek
+            wrap.content_wrapped_dek = content_dek
+        scope = list(grant.attachment_scope or [])
+        if a.id not in scope:
+            grant.attachment_scope = [*scope, a.id]
+        shared += 1
+    db.commit()
+    record_event(
+        db,
+        user.id,
+        "attachment.share",
+        {"attachment_id": a.id, "record_id": a.record_id, "shares": shared},
     )
     return Response(status_code=204)
 

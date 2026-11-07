@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../core/api_client.dart';
 import '../core/connected_information_registry.dart';
+import '../models/attachment_models.dart';
 import '../models/contact_models.dart';
 import '../models/models.dart';
 import '../models/record_link_models.dart';
@@ -14,6 +15,7 @@ import '../screens/people_screen.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import 'record_form.dart';
+import 'shared_files.dart';
 
 /// Why a record is shared (stored as a code; the server allows only these).
 const sharePurposes = [
@@ -258,6 +260,32 @@ class _ShareSheetState extends State<_ShareSheet> {
   ];
   late final Set<String> _chosen = {..._fields};
 
+  /// The record's attached files; all ticked by default (ADR-013). null
+  /// while loading.
+  List<AttachmentItem>? _files;
+  final Set<String> _chosenFiles = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFiles();
+  }
+
+  Future<void> _loadFiles() async {
+    try {
+      final files = await context
+          .read<AppState>()
+          .loadAttachments(widget.record.id, record: widget.record);
+      if (!mounted) return;
+      setState(() {
+        _files = files;
+        _chosenFiles.addAll(files.map((f) => f.id));
+      });
+    } catch (_) {
+      if (mounted) setState(() => _files = const []);
+    }
+  }
+
   /// Records connected to this one (e.g. a property's insurance and loan),
   /// which can be shared alongside it.
   late final List<Record> _connected = context
@@ -320,6 +348,11 @@ class _ShareSheetState extends State<_ShareSheet> {
             fieldKeys: _fields.where(_chosen.contains).toList(),
             expiresAt: _expires,
             purpose: _purpose,
+            // Files still loading: leave them out rather than guess.
+            files: [
+              for (final f in _files ?? const <AttachmentItem>[])
+                if (_chosenFiles.contains(f.id)) f,
+            ],
           );
         } on ApiException {
           notDone.add(c);
@@ -570,6 +603,48 @@ class _ShareSheetState extends State<_ShareSheet> {
                 ),
                 title: Text(f),
               ),
+            if (_files == null || _files!.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              const Text('Files they can see',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              const Text(
+                'They can view these inside Tijori only — no saving or '
+                'sending on. New files you add are shared with them too.',
+                style: TextStyle(color: TijoriTheme.muted, fontSize: 12),
+              ),
+              if (_files == null)
+                const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Center(
+                    child: SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+                )
+              else
+                for (final f in _files!)
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: _chosenFiles.contains(f.id),
+                    onChanged: (v) => setState(() => v == true
+                        ? _chosenFiles.add(f.id)
+                        : _chosenFiles.remove(f.id)),
+                    secondary: Icon(
+                      f.isAudio
+                          ? Icons.graphic_eq
+                          : f.isImage
+                              ? Icons.image_outlined
+                              : Icons.picture_as_pdf_outlined,
+                      size: 20,
+                    ),
+                    title: Text(f.name,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(f.sizeLabel),
+                  ),
+            ],
             if (_connected.isNotEmpty) ...[
               const SizedBox(height: 10),
               const Text('Connected information',
@@ -650,9 +725,10 @@ class _ShareSheetState extends State<_ShareSheet> {
             ),
             const SizedBox(height: 8),
             const Text(
-              'Details are re-encrypted for them on this phone. When you '
-              'edit a shared detail they see the new value; new details stay '
-              'private unless you share them.',
+              'Details and files are re-encrypted for them on this phone. '
+              'When you edit a shared detail they see the new value; new '
+              'details stay private unless you share them. Stopping a share '
+              "ends their access, but can't undo what they've already seen.",
               style: TextStyle(color: TijoriTheme.muted, fontSize: 12),
             ),
             const SizedBox(height: 14),
@@ -750,6 +826,11 @@ class _GrantSheetState extends State<_GrantSheet> {
             const Text('Can see',
                 style: TextStyle(fontWeight: FontWeight.w600)),
             Text(g.fields.join(', ')),
+            if (g.files.isNotEmpty)
+              Text(
+                '${g.files.length} ${g.files.length == 1 ? 'file' : 'files'} '
+                '(view only)',
+              ),
             const SizedBox(height: 8),
             Text(
               g.expiresAt == null
@@ -888,7 +969,12 @@ class _SharedRecordScreenState extends State<SharedRecordScreen> {
                   style: TextStyle(color: TijoriTheme.muted))
             else
               RecordDetailsView(values: _values!),
-            const SizedBox(height: 10),
+            const SizedBox(height: 16),
+            SharedFilesSection(
+              recordId: item.recordId,
+              sharedBy: item.sharedBy,
+            ),
+            const SizedBox(height: 16),
             if (_connections == null)
               const Padding(
                 padding: EdgeInsets.all(16),

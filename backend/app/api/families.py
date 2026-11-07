@@ -34,6 +34,7 @@ from app.schemas import (
     Sealed,
 )
 from app.services.account_deletion import delete_records
+from app.services.attachment_shares import drop_record_wraps
 from app.services.audit import record_event
 from app.services.authz import is_family_owner, require_membership, require_owner
 from app.services.keys import trusted_key
@@ -413,7 +414,9 @@ def remove_contact(
                 )
             ).all():
                 db.delete(wd)
+            drop_record_wraps(db, grant.record_id, key_ids)
             grant.status = "revoked"
+            grant.attachment_scope = []
             revoked += 1
 
         # Tasks assigned to them on this family's records come back.

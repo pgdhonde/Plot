@@ -8,6 +8,8 @@ class AttachmentItem {
     required this.mimeType,
     required this.sizeBytes,
     required this.createdAt,
+    this.nameWrappedDek = '',
+    this.contentWrappedDek = '',
   });
 
   final String id;
@@ -17,6 +19,11 @@ class AttachmentItem {
   final String mimeType;
   final int sizeBytes;
   final DateTime createdAt;
+
+  /// The file's keys wrapped to this user, so the owner's device can share
+  /// it without downloading it (ADR-013).
+  final String nameWrappedDek;
+  final String contentWrappedDek;
 
   bool get isImage => mimeType.startsWith('image/');
 

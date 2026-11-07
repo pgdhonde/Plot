@@ -18,6 +18,7 @@ from app.models import (
     WrappedDEK,
 )
 from app.schemas import AIRequestIn, ConsentIn
+from app.services.attachment_shares import drop_wraps_for_keys
 from app.services.audit import record_event, verify_chain
 from app.services.keys import trusted_key
 
@@ -110,6 +111,7 @@ def erase_data(
 ) -> dict:
     """Erase key material so protected data becomes cryptographically unrecoverable."""
     keys = db.scalars(select(UserKey).where(UserKey.user_id == user.id)).all()
+    drop_wraps_for_keys(db, [k.id for k in keys])  # files shared with them (ADR-013)
     for k in keys:
         db.delete(k)
     user.status = "erased"

@@ -48,6 +48,7 @@ from app.models import (
     UserKey,
     WrappedDEK,
 )
+from app.services.attachment_shares import drop_wraps_for_attachments, drop_wraps_for_keys
 from app.services.audit import record_event
 
 
@@ -105,6 +106,9 @@ def delete_records(db: Session, record_ids: list[str]) -> None:
     if rule_ids:
         db.execute(delete(EmergencyRequest).where(EmergencyRequest.rule_id.in_(rule_ids)))
         db.execute(delete(EmergencyRule).where(EmergencyRule.id.in_(rule_ids)))
+    drop_wraps_for_attachments(
+        db, select(RecordAttachment.id).where(RecordAttachment.record_id.in_(record_ids))
+    )
     db.execute(delete(RecordAttachment).where(RecordAttachment.record_id.in_(record_ids)))
     db.execute(delete(FlowRun).where(FlowRun.record_id.in_(record_ids)))
     db.execute(delete(ShareGrant).where(ShareGrant.record_id.in_(record_ids)))
@@ -166,6 +170,8 @@ def delete_account(db: Session, user: User) -> dict[str, int]:
     key_ids = list(db.scalars(select(UserKey.id).where(UserKey.user_id == user_id)))
     if key_ids:
         db.execute(delete(WrappedDEK).where(WrappedDEK.user_key_id.in_(key_ids)))
+        # Files shared with them (ADR-013).
+        drop_wraps_for_keys(db, key_ids)
     db.execute(delete(ShareGrant).where(ShareGrant.recipient_user_id == user_id))
     received_rules = list(
         db.scalars(select(EmergencyRule.id).where(EmergencyRule.recipient_user_id == user_id))
@@ -176,6 +182,9 @@ def delete_account(db: Session, user: User) -> dict[str, int]:
     db.execute(delete(EmergencyRequest).where(EmergencyRequest.requester_user_id == user_id))
     db.execute(delete(PartnerDelivery).where(PartnerDelivery.recipient_user_id == user_id))
     # Files they uploaded to other people's records are theirs too.
+    drop_wraps_for_attachments(
+        db, select(RecordAttachment.id).where(RecordAttachment.uploaded_by == user_id)
+    )
     db.execute(delete(RecordAttachment).where(RecordAttachment.uploaded_by == user_id))
 
     # 4. Account data.

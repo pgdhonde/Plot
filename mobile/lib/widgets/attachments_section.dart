@@ -69,14 +69,17 @@ class _AttachmentsSectionState extends State<AttachmentsSection> {
   Future<void> _upload(PickedAttachment picked) async {
     setState(() => _uploading = true);
     try {
-      final item = await context.read<AppState>().uploadAttachment(
-            recordId: widget.record.id,
-            bytes: picked.bytes,
-            fileName: picked.name,
-            mimeType: picked.mimeType,
-            kind: picked.kind,
-          );
+      final state = context.read<AppState>();
+      final item = await state.uploadAttachment(
+        recordId: widget.record.id,
+        bytes: picked.bytes,
+        fileName: picked.name,
+        mimeType: picked.mimeType,
+        kind: picked.kind,
+      );
       if (mounted) setState(() => _items = [item, ..._items]);
+      // New files go to everyone the record is shared with (ADR-013).
+      if (state.lastFileShareProblem case final problem?) _toast(problem);
     } catch (_) {
       _toast('Could not attach the file');
     } finally {

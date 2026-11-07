@@ -404,6 +404,9 @@ class ShareGrant(Base):
     # Why it was shared, from a fixed list (ADR-001); "" for older shares.
     purpose: Mapped[str] = mapped_column(String(24), default="")
 
+    # Attached files shared with the recipient (ADR-013); [] = details only.
+    attachment_scope: Mapped[list] = mapped_column(JSON, default=list)
+
     status: Mapped[str] = mapped_column(String, default="active")  # default: private->explicit
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
@@ -1085,6 +1088,25 @@ class RecordAttachment(Base):
     content_wrapped_dek: Mapped[bytes] = mapped_column(LargeBinary)
 
     key_version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class AttachmentWrap(Base):
+    """A file's name and content DEKs wrapped to a share recipient (ADR-013).
+
+    Made on the owner's device; the server cannot unwrap either.
+    """
+
+    __tablename__ = "attachment_wraps"
+    __table_args__ = (UniqueConstraint("attachment_id", "user_key_id"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    attachment_id: Mapped[str] = mapped_column(
+        ForeignKey("record_attachments.id"), index=True
+    )
+    user_key_id: Mapped[str] = mapped_column(ForeignKey("user_keys.id"), index=True)
+    name_wrapped_dek: Mapped[bytes] = mapped_column(LargeBinary)
+    content_wrapped_dek: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 

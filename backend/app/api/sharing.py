@@ -10,6 +10,10 @@ How a share works:
 4. The recipient reads the record; the server returns only granted fields,
    with the DEKs wrapped for them, which their device unwraps.
 
+Attached files (ADR-013) work the same way: the sharer's device re-wraps
+each chosen file's name and content DEKs, stored in `attachment_wraps`, and
+the grant lists the files in `attachment_scope`.
+
 Revoking deletes the recipient's wrapped DEKs. No email is ever sent.
 """
 from __future__ import annotations
@@ -26,8 +30,10 @@ from app.api.deps import get_current_user
 from app.core.db import get_db
 from app.core.ratelimit import limiter
 from app.models import (
+    AttachmentWrap,
     Family,
     Record,
+    RecordAttachment,
     RecordField,
     ShareGrant,
     User,
@@ -35,6 +41,7 @@ from app.models import (
     WrappedDEK,
 )
 from app.schemas import RecipientLookupIn, RecipientOut, ShareIn, ShareOut
+from app.services.attachment_shares import drop_record_wraps
 from app.services.audit import record_event
 from app.services.push import notify_user
 from app.services.authz import (
@@ -77,6 +84,7 @@ def _require_contact(db: Session, sharer: User, family_id: str, email: str) -> N
 
 def _out(db: Session, grant: ShareGrant) -> ShareOut:
     recipient = db.get(User, grant.recipient_user_id)
+    key = _active_key(db, grant.recipient_user_id)
     return ShareOut(
         id=grant.id,
         recipient_email=recipient.email if recipient else "",
@@ -86,7 +94,16 @@ def _out(db: Session, grant: ShareGrant) -> ShareOut:
         status=grant.status,
         expires_at=grant.expires_at,
         purpose=grant.purpose or "",
+        attachment_scope=list(grant.attachment_scope or []),
+        recipient_public_key=base64.b64encode(key.public_key).decode() if key else "",
     )
+
+
+def _b64_wrap(value: str) -> bytes:
+    try:
+        return base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=422, detail="wrapped keys must be base64") from None
 
 
 def _expired(expires_at: str | None) -> bool:
@@ -181,6 +198,21 @@ def create_share(
         )
     ).first()
 
+    files = {
+        a.id: a
+        for a in db.scalars(
+            select(RecordAttachment).where(RecordAttachment.record_id == rec.id)
+        ).all()
+    }
+    # None: keep the files an existing share already covers.
+    change_files = body.attachment_scope is not None
+    if change_files:
+        file_scope = list(dict.fromkeys(body.attachment_scope))
+    else:
+        file_scope = [f for f in (grant.attachment_scope if grant else []) or [] if f in files]
+    if any(f not in files for f in file_scope):
+        raise HTTPException(status_code=422, detail="a chosen file is not on this record")
+
     for key, f in fields.items():
         existing = db.scalars(
             select(WrappedDEK).where(
@@ -204,17 +236,54 @@ def create_share(
         else:
             db.add(WrappedDEK(crypto_id=f.crypto_id, user_key_id=recip_key.id, wrapped_dek=wrapped))
 
+    # Files (ADR-013): the chosen ones get the recipient's wrapped keys, the
+    # rest lose them.
+    for file_id in files if change_files else ():
+        existing_wrap = db.scalars(
+            select(AttachmentWrap).where(
+                AttachmentWrap.attachment_id == file_id,
+                AttachmentWrap.user_key_id == recip_key.id,
+            )
+        ).first()
+        if file_id not in file_scope:
+            if existing_wrap is not None:
+                db.delete(existing_wrap)
+            continue
+        wrap = body.recipient_attachment_wraps.get(file_id)
+        if wrap is None:
+            raise HTTPException(status_code=422, detail="missing wrapped key for a file")
+        name_dek = _b64_wrap(wrap.name_wrapped_dek)
+        content_dek = _b64_wrap(wrap.content_wrapped_dek)
+        if existing_wrap is not None:
+            existing_wrap.name_wrapped_dek = name_dek
+            existing_wrap.content_wrapped_dek = content_dek
+        else:
+            db.add(
+                AttachmentWrap(
+                    attachment_id=file_id,
+                    user_key_id=recip_key.id,
+                    name_wrapped_dek=name_dek,
+                    content_wrapped_dek=content_dek,
+                )
+            )
+
     is_new = grant is None
     if grant is None:
         grant = ShareGrant(record_id=rec.id, recipient_user_id=recipient.id, status="active")
         db.add(grant)
     grant.field_scope = list(body.field_scope)
+    grant.attachment_scope = file_scope
     grant.expires_at = body.expires_at
     grant.purpose = body.purpose
     db.commit()
     record_event(
         db, user.id, "share.create",
-        {"grant_id": grant.id, "recipient": recipient.id, "scope": body.field_scope},
+        {
+            "grant_id": grant.id,
+            "recipient": recipient.id,
+            "scope": body.field_scope,
+            "files": len(file_scope),
+        },
     )
     if is_new:
         notify_user(db, recipient.id, "shared")
@@ -255,7 +324,9 @@ def revoke_share(
         ).all():
             db.delete(wd)
             deleted += 1
+        deleted += drop_record_wraps(db, rec.id, [recip_key.id])
     grant.status = "revoked"
+    grant.attachment_scope = []
     db.commit()
     record_event(db, user.id, "share.revoke", {"grant_id": grant_id, "deks_deleted": deleted})
     return {"revoked": True, "deks_deleted": deleted}

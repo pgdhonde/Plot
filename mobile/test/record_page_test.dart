@@ -13,14 +13,16 @@ import 'package:tijori/state/app_state.dart';
 import 'package:tijori/theme.dart';
 import 'package:tijori/widgets/record_form.dart';
 
-Record _record(Map<String, String> values, {String title = 'Worli flat'}) =>
+Record _record(Map<String, String> values,
+        {String title = 'Worli flat', String owner = 'u1'}) =>
     Record(
       id: 'p1',
       familyId: 'f1',
       category: 'property',
       subtype: 'Apartment',
       title: title,
-      ownerUserId: 'u1',
+      ownerUserId: owner,
+      ownerName: owner == 'u1' ? '' : 'Asha',
       fields: [
         for (final k in values.keys)
           EncryptedField(
@@ -33,11 +35,11 @@ Record _record(Map<String, String> values, {String title = 'Worli flat'}) =>
     );
 
 Future<void> _pump(WidgetTester tester, Map<String, String> values,
-    {String title = 'Worli flat'}) async {
+    {String title = 'Worli flat', String owner = 'u1'}) async {
   tester.view.physicalSize = const Size(1080, 2400);
   tester.view.devicePixelRatio = 2.5;
   addTearDown(tester.view.reset);
-  final record = _record(values, title: title);
+  final record = _record(values, title: title, owner: owner);
   final state = AppState(
     api: ApiClient(
       baseUrl: 'http://test',
@@ -126,5 +128,36 @@ void main() {
         (w) => w is SelectableText && w.data == text);
     expect(row('Apartment'), findsOneWidget); // the Type row
     expect(row('Property'), findsOneWidget); // category, readable
+  });
+
+  testWidgets("someone else's record: only their shared files, view only",
+      (tester) async {
+    Future<void> documents() async {
+      await tester.ensureVisible(find.text('Documents').last);
+      await tester.tap(find.text('Documents').last);
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    await _pump(tester, {'Address / location': 'Flat 1203, Worli'},
+        owner: 'u2');
+    await documents();
+    expect(find.text('Shared files'), findsOneWidget);
+    expect(find.text('View only, inside Tijori.'), findsOneWidget);
+    await tester.scrollUntilVisible(
+        find.textContaining('No files on this record were shared'), 200,
+        scrollable: find.byType(Scrollable).first);
+    expect(find.textContaining('No files on this record were shared'),
+        findsOneWidget);
+    expect(find.text('Attach'), findsNothing);
+    expect(find.byTooltip('Record a voice note'), findsNothing);
+  });
+
+  testWidgets('my own record still lets me attach files', (tester) async {
+    await _pump(tester, {'Address / location': 'Flat 1203, Worli'});
+    await tester.ensureVisible(find.text('Documents').last);
+    await tester.tap(find.text('Documents').last);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Attach'), findsOneWidget);
+    expect(find.text('Shared files'), findsNothing);
   });
 }

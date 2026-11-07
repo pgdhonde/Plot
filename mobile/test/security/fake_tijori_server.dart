@@ -58,6 +58,16 @@ class FakeTijoriServer {
   void addRecord(Map<String, dynamic> record) =>
       _records[record['id'] as String] = record;
 
+  /// Attached files by id, as uploaded (sealed name and content), plus
+  /// what a test adds for a record shared with me (ADR-013).
+  final attachments = <String, Map<String, dynamic>>{};
+
+  /// Shares the app made, as the server stores them.
+  final shares = <Map<String, dynamic>>[];
+
+  /// File keys sent for shares after an upload: attachment id → wraps.
+  final shareWraps = <String, List<dynamic>>{};
+
   /// Inbox accepts the app sent (ADR-005 F2: the record is made on the
   /// phone; only its ID is sent here).
   final inboxAccepts = <Map<String, dynamic>>[];
@@ -397,13 +407,35 @@ class FakeTijoriServer {
         _records[id] = r;
         return r;
       case ('POST', '/shares'):
-        return {
+        final grant = {
           'id': _id('g'),
           'record_id': b()['record_id'],
           'recipient_email': b()['recipient_email'],
+          'recipient_user_id': 'u2',
+          'recipient_public_key': friendPublicKey,
           'field_scope': b()['field_scope'],
+          'attachment_scope': b()['attachment_scope'] ?? <Object>[],
+          'recipient_attachment_wraps':
+              b()['recipient_attachment_wraps'] ?? <String, Object>{},
           'expires_at': null,
         };
+        shares.add(grant);
+        return grant;
+    }
+
+    // --- One file ----------------------------------------------------------
+    if (seg.length >= 2 && seg[0] == 'attachments') {
+      final a = attachments[seg[1]];
+      if (a == null) return _notFound;
+      final rest = seg.skip(2).join('/');
+      switch ((method, rest)) {
+        case ('GET', 'content'):
+          return {'id': a['id'], 'content': a['content'], 'key_version': 1};
+        case ('POST', 'share-wraps'):
+          shareWraps[a['id'] as String] = b()['wraps'] as List;
+          return _noContent;
+      }
+      return null;
     }
 
     // --- Family-scoped lists ---------------------------------------------
@@ -466,16 +498,35 @@ class FakeTijoriServer {
           rec['fields'] = fields;
           return rec;
         case ('GET', 'shares'):
-          return <Object>[];
+          return [
+            for (final s in shares)
+              if (s['record_id'] == rec['id']) s,
+          ];
+        case ('GET', 'attachments'):
+          return [
+            for (final a in attachments.values)
+              if (a['record_id'] == rec['id'])
+                {
+                  ...a,
+                  'content_wrapped_dek':
+                      (a['content'] as Map)['wrapped_dek'],
+                },
+          ];
         case ('POST', 'attachments'):
-          return {
+          final a = {
             'id': (b()['id'] as String?) ?? _id('a'),
             'record_id': rec['id'],
             'kind': b()['kind'],
             'mime_type': b()['mime_type'],
             'size_bytes': b()['size_bytes'],
             'name': b()['name'],
+            'content': b()['content'],
             'created_at': '2026-10-25T10:00:00Z',
+          };
+          attachments[a['id'] as String] = a;
+          return {
+            ...a,
+            'content_wrapped_dek': (b()['content'] as Map)['wrapped_dek'],
           };
         case ('POST', 'share-recipient'):
           return {
