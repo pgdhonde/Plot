@@ -7,19 +7,31 @@ import 'package:tijori/theme.dart';
 void main() {
   test('the whole policy is there, in order', () {
     expect(privacyPolicy.first.text, 'Tijori.ai Privacy Policy');
+    expect(privacyPolicy[1].kind, 'meta');
+    expect(privacyPolicy[1].text, contains('Version 1.0'));
     final headings = [
       for (final b in privacyPolicy)
         if (b.kind == 'h2') b.text,
     ];
-    expect(headings.first, 'Summary');
-    expect(headings, hasLength(13)); // Summary + sections 1 to 12
-    expect(headings.last, '12. Changes to this policy');
+    expect(headings, [
+      'In short',
+      'Notice',
+      'How we collect and use your data',
+      'Sharing records with other people',
+      'Your choices and access',
+      'Accountability and onward transfer',
+      'Retention and deletion',
+      'Security',
+      'Recourse and enforcement',
+    ]);
+    expect(privacyPolicy.last.text, contains('founder@'));
     final tables = privacyPolicy.where((b) => b.kind == 'table').toList();
     expect(tables, hasLength(2));
-    expect(
-        tables[0].rows.first, ['Category', 'Data', 'Purpose', 'Lawful ground']);
-    expect(tables[0].rows, hasLength(12)); // header + 11 kinds of data
-    expect(tables[1].rows.first, ['Data', 'Retention period']);
+    expect(tables[0].rows.first,
+        ['Administrative Data', 'Includes', 'Why we use it', 'Basis']);
+    expect(tables[0].rows, hasLength(9)); // header + 8 kinds of data
+    expect(tables[1].rows.first, ['Data', 'How long we keep it']);
+    expect(tables[1].rows, hasLength(9)); // header + 8 rows
   });
 
   testWidgets('the page shows the policy', (tester) async {
@@ -31,9 +43,9 @@ void main() {
       home: const PrivacyPolicyScreen(),
     ));
     expect(find.text('Tijori.ai Privacy Policy'), findsOneWidget);
-    expect(find.text('Summary'), findsOneWidget);
+    expect(find.text('In short'), findsOneWidget);
 
-    final last = find.text('12. Changes to this policy');
+    final last = find.text('Contact us');
     await tester.scrollUntilVisible(last, 600);
     expect(last, findsOneWidget);
     expect(tester.takeException(), isNull);
