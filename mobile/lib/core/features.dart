@@ -36,3 +36,13 @@ const sharedInboxEntryEnabled = false;
 /// now; the scanner (smart_import_screen.dart) and guided plans stay in the
 /// code, and plans already started still show on a record's page.
 const scanAndPlansEnabled = false;
+
+/// "Your Privacy Matters" before a new account's email code is sent:
+/// Privacy Notice, Terms, 18+ (required) and marketing (optional). The
+/// choices are recorded in the server's consent records once the account
+/// exists. Signup only; sign-in is unchanged.
+const signupConsentEnabled = true;
+
+/// The Terms & Conditions box on that screen. Off until the Terms document
+/// exists: agreeing to terms nobody can read isn't real consent.
+const termsConsentEnabled = false;

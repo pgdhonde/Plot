@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -12,8 +13,28 @@ import 'package:tijori/screens/login_screen.dart';
 import 'package:tijori/screens/verify_signup_screen.dart';
 import 'package:tijori/state/app_state.dart';
 import 'package:tijori/theme.dart';
+import 'package:tijori/widgets/signup_consent.dart';
+
+/// "Your Privacy Matters" comes first: tick the required boxes and agree.
+Future<void> _agreeToConsent(WidgetTester tester) async {
+  expect(find.byType(SignupConsentSheet), findsOneWidget);
+  for (final text in [
+    'I have read the Privacy Notice',
+    'I confirm that I am 18 years',
+  ]) {
+    final box = find.textContaining(text, findRichText: true);
+    await tester.ensureVisible(box);
+    await tester.tap(box);
+    await tester.pump();
+  }
+  await tester.ensureVisible(find.text('Agree & send code'));
+  await tester.tap(find.text('Agree & send code'));
+  await tester.pumpAndSettle();
+}
 
 void main() {
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
   test('verification is on unless deliberately switched off', () {
     expect(kVerifySignup, isTrue);
   });
@@ -64,6 +85,7 @@ void main() {
     await tester.ensureVisible(find.text('Send verification codes'));
     await tester.tap(find.text('Send verification codes'));
     await tester.pumpAndSettle();
+    await _agreeToConsent(tester);
 
     // The verified flow, not the development-only /auth/register shortcut.
     expect(requests.single.url.path, '/api/v1/auth/signup/start');
@@ -121,6 +143,7 @@ void main() {
     await tester.ensureVisible(find.text('Send verification codes'));
     await tester.tap(find.text('Send verification codes'));
     await tester.pumpAndSettle();
+    await _agreeToConsent(tester);
 
     expect(requests.single.url.path, '/api/v1/auth/signup/start');
     expect((jsonDecode(requests.single.body) as Map).containsKey('mobile'),

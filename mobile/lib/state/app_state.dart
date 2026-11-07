@@ -41,6 +41,7 @@ import '../core/push_service.dart';
 import '../core/reminder_service.dart';
 
 import '../models/activity_models.dart';
+import '../models/consent_models.dart';
 
 import '../models/attachment_models.dart';
 
@@ -1162,6 +1163,36 @@ SecretKey? _userRootKey;// ignore: unused_field
 
 
 
+  /// Keeps the consent choices made before signup for [email], until the
+  /// account exists and they can be recorded.
+  Future<void> rememberSignupConsent(String email, SignupConsent consent) =>
+      store.savePendingConsents(jsonEncode({
+        'email': email.trim().toLowerCase(),
+        'records': consent.records,
+      }));
+
+  /// Records the remembered consents in the server's consent records, if
+  /// they were made for [email]. On failure they stay for the next sign-in.
+  Future<void> _recordPendingConsents(String email) async {
+    try {
+      final raw = await store.readPendingConsents();
+      if (raw == null) return;
+      final saved = jsonDecode(raw) as Map<String, dynamic>;
+      if (saved['email'] != email.trim().toLowerCase()) return;
+      final records = (saved['records'] as Map).cast<String, String>();
+      for (final MapEntry(key: purpose, value: action) in records.entries) {
+        await api.post('/consent', {
+          'purpose': purpose,
+          'notice_version': consentNoticeVersion,
+          'action': action,
+        });
+      }
+      await store.savePendingConsents(null);
+    } catch (e) {
+      debugPrint('Recording signup consent failed; will retry: $e');
+    }
+  }
+
   Future<void> _afterAuth() async {
 
     final me =
@@ -1181,6 +1212,9 @@ SecretKey? _userRootKey;// ignore: unused_field
 
 
     _signingInEmail = null;
+    // Consents chosen before signup, recorded now the account exists (or
+    // retried from an earlier sign-in that couldn't send them).
+    await _recordPendingConsents((me['email'] ?? '') as String);
     // Without this device's keys nothing of the family is loaded or shown:
     // only the unlock screen (link with the phone, or a backup code).
     if (cryptoRecoveryRequired) {

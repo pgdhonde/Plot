@@ -379,6 +379,15 @@ class SecureStore {
         _ => null,
       };
 
+  /// Signup consents not yet recorded on the server (JSON), kept so they
+  /// are sent at the next sign-in if recording failed. Unscoped: chosen
+  /// before the account exists.
+  Future<void> savePendingConsents(String? json) =>
+      _storage.write(key: 'tijori.signup.pendingConsents', value: json);
+
+  Future<String?> readPendingConsents() =>
+      _storage.read(key: 'tijori.signup.pendingConsents');
+
   Future<void> saveUserIdForEmail(String email, String userId) => _storage
       .write(key: 'tijori.account.${email.toLowerCase()}', value: userId);
 

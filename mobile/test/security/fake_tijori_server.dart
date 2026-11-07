@@ -68,6 +68,12 @@ class FakeTijoriServer {
   /// File keys sent for shares after an upload: attachment id → wraps.
   final shareWraps = <String, List<dynamic>>{};
 
+  /// Consent records the app sent, in order.
+  final consents = <Map<String, dynamic>>[];
+
+  /// Simulates the consent records being unavailable.
+  bool failConsents = false;
+
   /// Inbox accepts the app sent (ADR-005 F2: the record is made on the
   /// phone; only its ID is sent here).
   final inboxAccepts = <Map<String, dynamic>>[];
@@ -186,6 +192,10 @@ class FakeTijoriServer {
         return {'email_verified': true, 'mobile_verified': true};
       case ('POST', '/auth/signup/complete'):
         return {'access_token': 'access-token', 'refresh_token': 'refresh'};
+      case ('POST', '/consent'):
+        if (failConsents) return null;
+        consents.add(b());
+        return {'id': _id('c'), 'purpose': b()['purpose'], 'action': b()['action']};
       case ('GET', '/auth/me'):
         return {
           'id': 'u1',

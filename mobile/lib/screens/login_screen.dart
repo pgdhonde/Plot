@@ -3,9 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api_client.dart';
+import '../core/features.dart';
 import '../core/platform.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/signup_consent.dart';
 import 'forgot_password_screen.dart';
 import 'verify_signup_screen.dart';
 
@@ -61,6 +63,14 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!_register) {
       await state.login(email: _email.text.trim(), password: _password.text);
       return;
+    }
+    // "Your Privacy Matters" first: no code is sent and nothing is kept
+    // unless they agree.
+    if (signupConsentEnabled) {
+      final consent = await showSignupConsent(context);
+      if (consent == null || !mounted) return;
+      await state.rememberSignupConsent(_email.text.trim(), consent);
+      if (!mounted) return;
     }
     if (!kVerifySignup) {
       await state.registerAndSetup(
