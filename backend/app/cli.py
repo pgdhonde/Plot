@@ -7,6 +7,7 @@ there is deliberately no HTTP endpoint for it.
     python -m app.cli list-partners
     python -m app.cli revoke-partner <partner_id>
     python -m app.cli send-reminders      # run daily (cron / Task Scheduler)
+    python -m app.cli delete-account --email a@b.com --confirm a@b.com
 """
 from __future__ import annotations
 
@@ -16,11 +17,31 @@ import sys
 from sqlalchemy import select
 
 from app.core.db import SessionLocal, init_db
-from app.models import Partner
+from app.models import Partner, User
+from app.services.account_deletion import delete_account
 from app.services.audit import record_event
 from app.services.categories import CATEGORY_IDS
 from app.services.partners import create_partner
 from app.services.reminders import send_daily_summaries
+
+
+def delete_account_by_email(db, email: str, confirm: str) -> tuple[bool, str]:
+    """Delete the account with [email] on the person's request (sent by
+    email, as the public deletion page offers). Runs the same deletion as
+    the in-app "Delete account". [confirm] must repeat the email exactly.
+    """
+    email = email.strip().lower()
+    if not email or confirm.strip().lower() != email:
+        return False, "the --confirm email doesn't match --email; nothing deleted"
+    user = db.scalars(select(User).where(User.email == email)).first()
+    if user is None:
+        return False, "no account with that email; nothing deleted"
+    counts = delete_account(db, user)
+    record_event(db, None, "account.deleted_on_request", counts)
+    return True, (
+        f"deleted: {counts['records_deleted']} records, "
+        f"{counts['families_deleted']} families"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -38,6 +59,12 @@ def main(argv: list[str] | None = None) -> int:
     revoke.add_argument("partner_id")
 
     sub.add_parser("send-reminders", help="send today's email summaries (safe to re-run)")
+
+    erase = sub.add_parser(
+        "delete-account", help="delete an account on the person's emailed request"
+    )
+    erase.add_argument("--email", required=True)
+    erase.add_argument("--confirm", required=True, help="the same email again")
 
     args = parser.parse_args(argv)
     init_db()
@@ -62,6 +89,10 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "send-reminders":
             result = send_daily_summaries(db)
             print(f"sent {result['sent']}, skipped {result['skipped']}, failed {result['failed']}")
+        elif args.command == "delete-account":
+            ok, message = delete_account_by_email(db, args.email, args.confirm)
+            print(message, file=sys.stdout if ok else sys.stderr)
+            return 0 if ok else 1
         elif args.command == "revoke-partner":
             partner = db.get(Partner, args.partner_id)
             if partner is None:
