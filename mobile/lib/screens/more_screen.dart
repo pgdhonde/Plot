@@ -17,6 +17,7 @@ import 'emergency_kit_screen.dart';
 import 'guided_help_screen.dart';
 import 'lock_screen.dart';
 import 'people_screen.dart';
+import 'privacy_controls_screen.dart';
 import 'privacy_policy_screen.dart';
 import 'smart_import_screen.dart';
 
@@ -103,6 +104,15 @@ class MoreScreen extends StatelessWidget {
                         onTap: () => push(const LinkAnotherDeviceScreen()),
                       ),
                     ],
+                    const Divider(),
+                    ListTile(
+                      leading: const Icon(Icons.lock_outline),
+                      title: const Text('Privacy & Data Controls'),
+                      subtitle: const Text(
+                          'Your information, permissions and personal-data '
+                          'rights'),
+                      onTap: () => push(const PrivacyControlsScreen()),
+                    ),
                     const Divider(),
                     ListTile(
                       leading: const Icon(Icons.privacy_tip_outlined),
