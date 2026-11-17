@@ -412,7 +412,7 @@ String _count(int n) => '$n ${n == 1 ? 'record' : 'records'}';
 NetworkCentre familyCentre(AppState state, List<Record> records,
     {VoidCallback? onTap}) {
   final family = state.activeFamily?.name ?? 'Your';
-  final categories = state.categories.length;
+  final categories = state.visibleCategories.length;
   return NetworkCentre(
     icon: Icons.hub_outlined,
     tag: 'FAMILY CORE',

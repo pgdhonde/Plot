@@ -21,9 +21,19 @@ class LookupTextField extends StatefulWidget {
     this.enabled = true,
     this.focusNode,
     this.suffixIcon,
+    this.label,
+    this.date,
   });
 
+  /// The stored field name: picks the lookup and, unless [date] says
+  /// otherwise, whether this is a date.
   final String field;
+
+  /// What the box is called, when it differs from [field] (ADR-014 labels).
+  final String? label;
+
+  /// Forces the date picker on or off; null follows the field name.
+  final bool? date;
   final TextEditingController controller;
   final void Function(Map<String, String> values) onFill;
   final TextInputType? keyboardType;
@@ -72,7 +82,7 @@ class _LookupTextFieldState extends State<LookupTextField> {
       initialDate: parseFieldDate(widget.controller.text) ?? now,
       firstDate: DateTime(1900),
       lastDate: DateTime(now.year + 50),
-      helpText: widget.field,
+      helpText: widget.label ?? widget.field,
     );
     if (picked != null) {
       widget.controller.text = formatFieldDate(picked);
@@ -82,7 +92,7 @@ class _LookupTextFieldState extends State<LookupTextField> {
 
   @override
   Widget build(BuildContext context) {
-    if (isDateField(widget.field)) {
+    if (widget.date ?? isDateField(widget.field)) {
       final hasValue = widget.controller.text.trim().isNotEmpty;
       return TextFormField(
         controller: widget.controller,
@@ -90,7 +100,7 @@ class _LookupTextFieldState extends State<LookupTextField> {
         enabled: widget.enabled,
         onTap: _pickDate,
         decoration: InputDecoration(
-          labelText: widget.field,
+          labelText: widget.label ?? widget.field,
           prefixIcon:
               widget.prefixIcon == null ? null : Icon(widget.prefixIcon),
           hintText: 'Tap to choose a date',
@@ -126,7 +136,7 @@ class _LookupTextFieldState extends State<LookupTextField> {
               ? TextCapitalization.sentences
               : TextCapitalization.none,
       decoration: InputDecoration(
-        labelText: widget.field,
+        labelText: widget.label ?? widget.field,
         prefixIcon: widget.prefixIcon == null ? null : Icon(widget.prefixIcon),
         prefixText: widget.prefixText,
         border: widget.border,

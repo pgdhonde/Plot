@@ -306,6 +306,20 @@ MORE_FIELDS: dict[str, list[str]] = {
 for _c in CATEGORIES:
     _c["more_fields"] = MORE_FIELDS.get(_c["id"], [])
 
+# Per-type forms (ADR-014). `types`, `fields` and `more_fields` above stay as
+# they are for app builds that don't read `type_specs`; field names are
+# shared, so values saved by either form show in both.
+from app.services.type_specs import (  # noqa: E402
+    SCHEMA_VERSION,
+    display_name,
+    type_specs_for,
+)
+
+for _c in CATEGORIES:
+    _c["name"] = display_name(_c)
+    _c["schema_version"] = SCHEMA_VERSION
+    _c["type_specs"] = type_specs_for(_c)
+
 CATEGORY_IDS = [c["id"] for c in CATEGORIES]
 PILLARS = ["Wealth & assets", "Business & legal", "Family & support", "Health & care",
            "Digital & legacy"]

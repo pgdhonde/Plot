@@ -1,4 +1,7 @@
 import '../core/crypto_service.dart';
+import 'type_spec_models.dart';
+
+export 'type_spec_models.dart';
 
 class Family {
   Family({required this.id, required this.name, required this.region, required this.role});
@@ -37,6 +40,7 @@ class Category {
     required this.actions,
     required this.related,
     this.moreFields = const [],
+    this.typeSpecs = const [],
   });
 
   final String id;
@@ -57,6 +61,15 @@ class Category {
   /// Everything the form shows, core details first.
   List<String> get allFields => [...fields, ...moreFields];
 
+  /// Per-type forms (ADR-014); empty from a server that doesn't serve them.
+  final List<TypeSpec> typeSpecs;
+
+  /// The types offered for new records (older-records-only types left out).
+  List<TypeSpec> get pickableTypes => [
+        for (final t in typeSpecs)
+          if (!t.hidden) t,
+      ];
+
   factory Category.fromJson(Map<String, dynamic> j) => Category(
         id: j['id'] as String,
         name: j['name'] as String,
@@ -67,6 +80,10 @@ class Category {
         moreFields: List<String>.from((j['more_fields'] ?? const []) as List),
         actions: List<String>.from(j['actions'] as List),
         related: List<String>.from(j['related'] as List),
+        typeSpecs: [
+          for (final t in (j['type_specs'] ?? const []) as List)
+            TypeSpec.fromJson(t as Map<String, dynamic>),
+        ],
       );
 }
 

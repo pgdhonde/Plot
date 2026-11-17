@@ -56,3 +56,24 @@ const livingFamilyMapEnabled = false;
 /// opens the explainer mindmap. Off for now; the screen and its content
 /// stay (learn_tijori_screen.dart, core/learn_tijori.dart).
 const learnAboutTijoriEnabled = false;
+
+/// The "Savings & deposits" category in the app's lists, pickers and maps
+/// (ADR-014 replaces it with "Bank deposits"). Off for now; the category,
+/// its logic and any records already in it stay: those records still open,
+/// edit and share as before.
+const savingsCategoryEnabled = false;
+
+/// Per-type record forms (ADR-014): one page with a type picker, the type's
+/// essential fields and document prompt, then "Add more details" and "More
+/// details". Replaces the step-by-step Add and Edit forms. Off brings the
+/// step-by-step forms back; they stay in the code (guided_form.dart).
+/// Needs a server that serves `type_specs`; without them the old forms show.
+const typedFormsEnabled = true;
+
+/// Category ids kept out of the app's lists and pickers by the switches
+/// above. The categories still load, so existing records keep their names
+/// and forms. With the typed forms on, Savings & deposits comes back as
+/// "Bank deposits" (Fixed and Recurring deposits only).
+const hiddenCategoryIds = {
+  if (!savingsCategoryEnabled && !typedFormsEnabled) 'savings',
+};

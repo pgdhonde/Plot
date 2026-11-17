@@ -158,7 +158,9 @@ void main() {
     await tester.tap(find.text('Finances'));
     await tester.pumpAndSettle();
     expect(find.text('Bank accounts'), findsOneWidget);
-    expect(find.text('Savings & deposits'), findsOneWidget);
+    // Hidden while its switches are off (ADR-014).
+    expect(find.text('Savings & deposits'),
+        hiddenCategoryIds.contains('savings') ? findsNothing : findsOneWidget);
     expect(find.text('Loans & liabilities'), findsOneWidget);
     expect(find.text('Properties'), findsNothing); // another pillar
     expect(find.text('2 records'), findsOneWidget);
@@ -169,6 +171,14 @@ void main() {
     expect(find.byType(CategoryDetailScreen), findsOneWidget);
     expect(find.text('HDFC savings'), findsOneWidget);
     expect(find.text('SBI joint account'), findsOneWidget);
+  });
+
+  test('a hidden category still names and opens its existing records', () {
+    final state = _state();
+    expect(state.categories.map((c) => c.id), contains('savings'));
+    expect(state.visibleCategories.map((c) => c.id).contains('savings'),
+        !hiddenCategoryIds.contains('savings'));
+    expect(state.categoryName('savings'), 'Savings & deposits');
   });
 
   testWidgets('inventory: next step, who does it, search and details',

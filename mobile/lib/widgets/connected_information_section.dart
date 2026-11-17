@@ -304,7 +304,7 @@ class _ConnectedInformationSectionState
   Widget build(BuildContext context) {
     final topics = ConnectedInformationRegistry.topicsFor(
       widget.record.category,
-      context.watch<AppState>().categories,
+      context.watch<AppState>().visibleCategories,
     );
 
     if (topics.isEmpty) {

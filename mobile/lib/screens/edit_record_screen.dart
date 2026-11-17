@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/connected_information_registry.dart';
+import '../core/features.dart';
 import '../core/readiness.dart';
+import '../core/secret_guard.dart';
 import '../models/models.dart';
 import '../models/record_link_models.dart';
 import '../state/app_state.dart';
@@ -11,6 +13,7 @@ import '../theme.dart';
 import '../widgets/attachment_picker.dart';
 import '../widgets/guided_form.dart';
 import '../widgets/record_form.dart';
+import '../widgets/typed_record_form.dart';
 import '../widgets/voice_note.dart';
 
 /// What [AppState.decryptFields] shows for a value it couldn't decrypt.
@@ -107,6 +110,132 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
     for (final f in [..._fields, ..._extraFields]) {
       _controllers[f] = TextEditingController(text: widget.values[f] ?? '');
     }
+
+    // The one-page typed form (ADR-014).
+    final specs = category?.typeSpecs ?? const <TypeSpec>[];
+    _typed = typedFormsEnabled && specs.isNotEmpty;
+    if (_typed) {
+      _type = typeSpecFor(specs, _subtype);
+      final keys = {
+        for (final t in specs)
+          for (final f in t.valueFields) f.key,
+        for (final k in widget.values.keys)
+          if (!_locked.contains(k) && k != belongsToField) k,
+      };
+      for (final k in keys) {
+        _controllers.putIfAbsent(
+            k, () => TextEditingController(text: widget.values[k] ?? ''));
+      }
+      for (final l in state.familyLinks) {
+        if (l.fromRecord == widget.record.id) {
+          _savedLinks.putIfAbsent(l.relationship, () => l);
+        }
+      }
+      if (_type case final type?) {
+        for (final f in type.allFields) {
+          if (f.isLink) _links[f.key] = _savedLinks[f.linkName]?.toRecord;
+        }
+        _revealed = revealedFor(type, widget.values, links: _links);
+      }
+    }
+  }
+
+  // ---- The one-page typed form (ADR-014) -----------------------------------
+
+  late final bool _typed;
+
+  /// The form this record opens in: its own type, or the one that took over
+  /// its older name, or the category's "Other" type.
+  TypeSpec? _type;
+
+  /// Linked record ids by link field key, and the links saved before.
+  final Map<String, String?> _links = {};
+  final Map<String, RecordLinkModel> _savedLinks = {};
+
+  /// Levels opened after the essential one.
+  int _revealed = 0;
+
+  /// The types to choose from: those offered for new records, plus this
+  /// record's own if it is kept only for older records.
+  List<TypeSpec> get _typeChoices => [
+        ...?_category?.pickableTypes,
+        if (_type case final t? when t.hidden) t,
+      ];
+
+  /// Saved values this type's form doesn't ask for: shown under "Other
+  /// details", still editable.
+  List<String> get _otherFields {
+    final own = {...?_type?.valueFields.map((f) => f.key)};
+    return [
+      for (final e in widget.values.entries)
+        if (!own.contains(e.key) &&
+            !_locked.contains(e.key) &&
+            e.key != belongsToField &&
+            e.value.trim().isNotEmpty)
+          e.key,
+    ];
+  }
+
+  /// The boxes on screen: only these can change.
+  Set<String> get _visibleKeys => {
+        ...?_type?.valueFields.map((f) => f.key),
+        ..._otherFields,
+      };
+
+  bool get _linksChanged {
+    final type = _type;
+    if (type == null) return false;
+    return type.allFields.any(
+        (f) => f.isLink && _links[f.key] != _savedLinks[f.linkName]?.toRecord);
+  }
+
+  String? _secretProblem() {
+    final type = _type;
+    for (final k in _visibleKeys) {
+      final f = type?.field(k);
+      final problem = secretProblem(
+        _controllers[k]!.text,
+        lastFourOnly: f != null && isLastFourField(f),
+        cardField: k.toLowerCase().contains('card'),
+      );
+      if (problem != null) return '${f?.label ?? k}: $problem';
+    }
+    return secretProblem(_title.text);
+  }
+
+  /// Applies link field changes: removes replaced links, adds new ones.
+  /// Returns how many failed.
+  Future<int> _saveLinks(AppState state) async {
+    final type = _type;
+    if (type == null) return 0;
+    var failed = 0;
+    for (final f in type.allFields) {
+      if (!f.isLink) continue;
+      final before = _savedLinks[f.linkName];
+      final after = _links[f.key];
+      if (before?.toRecord == after) continue;
+      try {
+        if (before != null) {
+          await state.deleteRecordLink(
+              recordId: widget.record.id, linkId: before.id);
+        }
+        if (after != null) {
+          await state.createRecordLink(
+            recordId: widget.record.id,
+            targetRecordId: after,
+            relationship: f.linkName,
+          );
+        }
+      } catch (_) {
+        failed++;
+      }
+    }
+    return failed;
+  }
+
+  Future<void> _attachFor(String prompt) async {
+    final file = await pickAttachment(context, title: 'Attach: $prompt');
+    if (file != null && mounted) setState(() => _extras.add(file));
   }
 
   @override
@@ -123,7 +252,8 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
 
   Map<String, String> get _changed => {
         for (final e in _controllers.entries)
-          if (e.value.text.trim() != (widget.values[e.key] ?? '').trim())
+          if ((!_typed || _visibleKeys.contains(e.key)) &&
+              e.value.text.trim() != (widget.values[e.key] ?? '').trim())
             e.key: e.value.text.trim(),
         if (_whose != _originalWhose && !_locked.contains(belongsToField))
           belongsToField: _whose == whoseOptions.first ? '' : _whose,
@@ -132,6 +262,7 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
   bool get _dirty =>
       _changed.isNotEmpty ||
       _extras.isNotEmpty ||
+      (_typed && _linksChanged) ||
       _title.text.trim() != widget.record.title ||
       _subtype != widget.record.subtype;
 
@@ -165,6 +296,14 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
       Navigator.pop(context);
       return;
     }
+    if (_typed) {
+      final problem = _secretProblem();
+      if (problem != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(problem)));
+        return;
+      }
+    }
     final changed = _changed;
     final remaining = {
       for (final e in widget.values.entries)
@@ -172,7 +311,7 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
       for (final e in changed.entries)
         if (e.value.isNotEmpty) e.key,
     };
-    if (remaining.isEmpty) {
+    if (remaining.isEmpty && !(_typed && _linksChanged)) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('Keep at least one detail, or delete the record.'),
       ));
@@ -189,6 +328,7 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
         title: title == widget.record.title ? null : title,
         subtype: _subtype == widget.record.subtype ? null : _subtype,
       );
+      final failedLinks = _typed ? await _saveLinks(state) : 0;
       // Voice notes and files added here, each encrypted on upload.
       var failed = 0;
       for (final extra in _extras) {
@@ -205,7 +345,7 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
         }
       }
       if (!mounted) return;
-      if (_guided) {
+      if (_guided && !_typed) {
         final live = _live;
         await showSavedCelebration(
           context,
@@ -218,7 +358,12 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
       }
       final messenger = ScaffoldMessenger.of(context);
       Navigator.pop(context, result);
-      if (failed > 0) {
+      if (failedLinks > 0) {
+        messenger.showSnackBar(const SnackBar(
+          content: Text('Saved, but a linked record could not be changed. '
+              'Try again from the record page.'),
+        ));
+      } else if (failed > 0) {
         messenger.showSnackBar(SnackBar(
           content: Text('Saved, but $failed of ${_extras.length} voice notes '
               'or files could not be attached. Add them again from the '
@@ -287,7 +432,11 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
           if (_saving) return;
           if (!_dirty || await _confirmDiscard()) navigator.pop();
         },
-        child: _guided ? _buildGuided(context) : _buildForm(context),
+        child: _typed
+            ? _buildTyped(context)
+            : _guided
+                ? _buildGuided(context)
+                : _buildForm(context),
       );
 
   // ---------------------------------------------------------------------------
@@ -385,6 +534,82 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
         icon: Icon(_guided ? Icons.view_agenda_outlined : Icons.auto_awesome),
         label: Text(_guided ? 'All fields' : 'Guided'),
       );
+
+  // ---------------------------------------------------------------------------
+  // The one-page typed form (ADR-014)
+  // ---------------------------------------------------------------------------
+
+  Widget _buildTyped(BuildContext context) {
+    final type = _type;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Edit record')),
+      bottomNavigationBar: FormSaveBar(
+        label: 'Save changes',
+        saving: _saving,
+        onPressed: _save,
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        children: [
+          RecordFormHeader(
+            icon: _icon,
+            title: widget.record.title.isEmpty
+                ? _categoryName
+                : widget.record.title,
+            subtitle: 'Edit any detail. Clearing a box removes that detail.',
+          ),
+          const SizedBox(height: 16),
+          ..._lockedNotice(),
+          RecordBasicsCard(
+            nameController: _title,
+            types: [for (final t in _typeChoices) t.label],
+            type: type?.label,
+            enabled: !_saving,
+            onTypeChanged: (label) => setState(() {
+              final next = _typeChoices.firstWhere((t) => t.label == label);
+              _type = next;
+              _subtype = next.label;
+              for (final f in next.allFields) {
+                if (f.isLink) {
+                  _links.putIfAbsent(
+                      f.key, () => _savedLinks[f.linkName]?.toRecord);
+                }
+              }
+              final values = {
+                for (final e in _controllers.entries) e.key: e.value.text,
+              };
+              final open = revealedFor(next, values, links: _links);
+              if (open > _revealed) _revealed = open;
+            }),
+          ),
+          ..._whoseCard(),
+          if (type != null)
+            TypedRecordForm(
+              key: ValueKey(type.id),
+              type: type,
+              controllers: _controllers,
+              links: _links,
+              onLinkChanged: (k, id) => setState(() => _links[k] = id),
+              revealed: _revealed,
+              onReveal: (n) => setState(() => _revealed = n),
+              onAttach: _attachFor,
+              onFill: _applyLookup,
+              otherFields: _otherFields,
+              recordId: widget.record.id,
+              enabled: !_saving,
+            )
+          else
+            RecordFieldSections(
+              fields: _otherFields,
+              controllers: _controllers,
+              enabled: !_saving,
+              onFill: _applyLookup,
+            ),
+          _extrasCard(),
+        ],
+      ),
+    );
+  }
 
   // ---------------------------------------------------------------------------
   // All fields on one page

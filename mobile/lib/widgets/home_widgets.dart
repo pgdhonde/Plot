@@ -844,7 +844,7 @@ Future<void> showAddRecordPicker(BuildContext context) async {
                 runSpacing: 8,
                 children: [
                   for (final wc in w.categories)
-                    if (state.categories
+                    if (state.visibleCategories
                             .where((c) => c.id == wc.categoryId)
                             .firstOrNull
                         case final c?)

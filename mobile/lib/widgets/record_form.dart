@@ -676,17 +676,31 @@ String maskValue(String value) {
 }
 
 class DetailRow extends StatefulWidget {
-  const DetailRow({super.key, required this.field, required this.value});
+  const DetailRow({
+    super.key,
+    required this.field,
+    required this.value,
+    this.label,
+    this.masked = false,
+  });
 
+  /// The stored field name (decides the icon and whether it is hidden).
   final String field;
   final String value;
+
+  /// What it is called on screen, when that differs from [field].
+  final String? label;
+
+  /// Hidden behind "Show" even if the name doesn't suggest it (ADR-014
+  /// masked fields).
+  final bool masked;
 
   @override
   State<DetailRow> createState() => _DetailRowState();
 }
 
 class _DetailRowState extends State<DetailRow> {
-  late final bool _sensitive = isSensitiveField(widget.field);
+  late final bool _sensitive = widget.masked || isSensitiveField(widget.field);
   bool _revealed = false;
 
   /// Showing a hidden number may need the password first (ADR-009); once
@@ -727,7 +741,7 @@ class _DetailRowState extends State<DetailRow> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  field,
+                  widget.label ?? field,
                   style: const TextStyle(
                     fontSize: 12.5,
                     color: ClassicTheme.muted,

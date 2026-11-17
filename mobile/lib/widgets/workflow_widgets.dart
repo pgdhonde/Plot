@@ -473,7 +473,7 @@ class _WorkflowSheetState extends State<_WorkflowSheet> {
 
   Widget _checks(AppState state, ActivityItem a) {
     final available = [
-      for (final c in state.categories)
+      for (final c in state.visibleCategories)
         if (!a.requires.contains(c.id)) c,
     ];
     return Surface(
@@ -1207,7 +1207,7 @@ class _StepEditorState extends State<_StepEditor> {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final others = [
-      for (final c in state.categories)
+      for (final c in state.visibleCategories)
         if (c.id != widget.record.category) c,
     ];
     final List<ContactItem> people = state.contacts;

@@ -3,8 +3,10 @@ import 'package:provider/provider.dart';
 
 import '../core/bill_parser.dart';
 import '../core/connected_information_registry.dart';
+import '../core/features.dart';
 import '../core/property_document_parser.dart';
 import '../core/readiness.dart';
+import '../core/secret_guard.dart';
 import '../core/text_recognition_service.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
@@ -14,6 +16,7 @@ import '../widgets/attachment_picker.dart';
 import '../widgets/document_scan_card.dart';
 import '../widgets/guided_form.dart';
 import '../widgets/record_form.dart';
+import '../widgets/typed_record_form.dart';
 import '../widgets/voice_note.dart';
 
 /// Add a record. Field values are encrypted on-device before upload.
@@ -83,14 +86,92 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
 
   bool get _canScan => widget.category.id == 'property';
 
+  // ---- The one-page typed form (ADR-014) -----------------------------------
+
+  /// The one-page form with the type's own fields, when this category has
+  /// per-type forms.
+  bool get _typed =>
+      typedFormsEnabled && widget.category.pickableTypes.isNotEmpty;
+
+  /// The chosen type; a category with one type uses it.
+  late TypeSpec? _type = _initialType();
+
+  /// Linked record ids, by link field key.
+  final Map<String, String?> _links = {};
+
+  /// Levels opened after the essential one.
+  int _revealed = 0;
+
+  TypeSpec? _initialType() {
+    final types = widget.category.pickableTypes;
+    if (types.length == 1) return types.single;
+    final wanted = widget.initialSubtype ?? '';
+    for (final t in types) {
+      if (t.matches(wanted)) return t;
+    }
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
-    for (final f in widget.category.allFields) {
+    final keys = {
+      ...widget.category.allFields,
+      for (final t in widget.category.typeSpecs)
+        for (final f in t.valueFields) f.key,
+    };
+    for (final f in keys) {
       final value = widget.prefill[f];
       _fields[f] = TextEditingController(text: value ?? '');
       if (value != null && value.isNotEmpty) _fromDocument.add(f);
     }
+    // Read from a document: open the levels holding what was read.
+    final type = _type;
+    if (type != null) _revealed = revealedFor(type, widget.prefill);
+  }
+
+  /// The values to save from the typed form: the chosen type's fields only
+  /// (another type's boxes, filled before switching, aren't saved).
+  Map<String, String> get _typedValues => {
+        for (final f in _type!.valueFields) f.key: _fields[f.key]!.text,
+      };
+
+  /// A secret typed into any box, or null.
+  String? _secretProblem() {
+    final type = _type!;
+    for (final f in type.valueFields) {
+      final problem = secretProblem(
+        _fields[f.key]!.text,
+        lastFourOnly: isLastFourField(f),
+        cardField: f.key.toLowerCase().contains('card'),
+      );
+      if (problem != null) return '${f.label}: $problem';
+    }
+    return secretProblem(_title.text);
+  }
+
+  Future<void> _attachFor(String prompt) async {
+    final file = await pickAttachment(context, title: 'Attach: $prompt');
+    if (file != null && mounted) setState(() => _extras.add(file));
+  }
+
+  /// Creates the links chosen in link fields; returns how many failed.
+  Future<int> _saveLinks(AppState state, String recordId) async {
+    var failed = 0;
+    for (final f in _type!.allFields) {
+      final target = _links[f.key];
+      if (!f.isLink || target == null) continue;
+      try {
+        await state.createRecordLink(
+          recordId: recordId,
+          targetRecordId: target,
+          relationship: f.linkName,
+        );
+      } catch (_) {
+        failed++;
+      }
+    }
+    return failed;
   }
 
   @override
@@ -204,7 +285,21 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
   }
 
   Future<void> _save() async {
-    if (_subtype == null && widget.category.types.isNotEmpty) {
+    if (_typed) {
+      if (_type == null) {
+        setState(() => _typeMissing = true);
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Choose what kind it is first'),
+        ));
+        return;
+      }
+      final problem = _secretProblem();
+      if (problem != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(problem)));
+        return;
+      }
+    } else if (_subtype == null && widget.category.types.isNotEmpty) {
       setState(() {
         _typeMissing = true;
         if (_guided) _step = 0;
@@ -217,16 +312,27 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
     setState(() => _saving = true);
     final state = context.read<AppState>();
     try {
+      final values = _typed
+          ? _typedValues
+          : {for (final e in _fields.entries) e.key: e.value.text};
       final record = await state.createRecord(
         categoryId: widget.category.id,
-        subtype: _subtype ?? '',
+        subtype: _typed ? _type!.label : (_subtype ?? ''),
         title: _title.text.trim(),
         fieldValues: {
-          for (final e in _fields.entries) e.key: e.value.text,
+          ...values,
           // Encrypted like every other detail.
           if (_whose != whoseOptions.first) belongsToField: _whose,
         },
       );
+      if (_typed) {
+        final failedLinks = await _saveLinks(state, record.id);
+        if (failedLinks > 0 && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('Saved, but a linked record could not be '
+                  'linked. Link it from the record page.')));
+        }
+      }
       final document = _document;
       if (document != null) {
         try {
@@ -266,7 +372,7 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
                 'notes or files could not be attached. Add them again from '
                 'the record’s Documents tab.')));
       }
-      if (_guided && mounted) {
+      if (_guided && !_typed && mounted) {
         final live = _live;
         await showSavedCelebration(
           context,
@@ -279,7 +385,9 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
         await offerDateReminders(
           context,
           record: record,
-          fieldValues: {for (final e in _fields.entries) e.key: e.value.text},
+          fieldValues: _typed
+              ? reminderValues(_type!, values)
+              : {for (final e in _fields.entries) e.key: e.value.text},
         );
       }
       if (mounted) Navigator.of(context).pop(record);
@@ -308,7 +416,12 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
   @override
   Widget build(BuildContext context) => Theme(
         data: ClassicTheme.build(),
-        child: Builder(builder: _guided ? _buildGuided : _buildForm),
+        child: Builder(
+            builder: _typed
+                ? _buildTyped
+                : _guided
+                    ? _buildGuided
+                    : _buildForm),
       );
 
   // ---------------------------------------------------------------------------
@@ -459,6 +572,77 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
         icon: Icon(_guided ? Icons.view_agenda_outlined : Icons.auto_awesome),
         label: Text(_guided ? 'All fields' : 'Guided'),
       );
+
+  // ---------------------------------------------------------------------------
+  // The one-page typed form (ADR-014)
+  // ---------------------------------------------------------------------------
+
+  Widget _typedBasics() => RecordBasicsCard(
+        nameController: _title,
+        types: [for (final t in widget.category.pickableTypes) t.label],
+        type: _type?.label,
+        enabled: !_saving,
+        typeError: _typeMissing,
+        onTypeChanged: (label) => setState(() {
+          _type = widget.category.pickableTypes
+              .firstWhere((t) => t.label == label);
+          _subtypeChosen = true;
+          _typeMissing = false;
+        }),
+      );
+
+  Widget _buildTyped(BuildContext context) {
+    final category = widget.category;
+    final type = _type;
+    return Scaffold(
+      appBar: AppBar(title: Text('Add ${category.name.toLowerCase()}')),
+      bottomNavigationBar: FormSaveBar(
+        label: 'Encrypt & save',
+        saving: _saving,
+        onPressed: _scanning ? null : _save,
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        children: [
+          RecordFormHeader(
+            icon: ConnectedInformationRegistry.iconForCategory(category.icon),
+            title: 'New ${category.name.toLowerCase()} record',
+            subtitle: 'Start with the key details. You can add more, and '
+                'documents, any time later.',
+          ),
+          const SizedBox(height: 16),
+          ..._memberNotice(),
+          ..._documentSection(),
+          _typedBasics(),
+          _whoseCard(),
+          if (type == null)
+            const Card(
+              margin: EdgeInsets.only(bottom: 14),
+              child: ListTile(
+                leading: Icon(Icons.touch_app_outlined),
+                title: Text('Choose what kind it is'),
+                subtitle: Text('Its details appear here.'),
+              ),
+            )
+          else
+            TypedRecordForm(
+              key: ValueKey(type.id),
+              type: type,
+              controllers: _fields,
+              links: _links,
+              onLinkChanged: (k, id) => setState(() => _links[k] = id),
+              revealed: _revealed,
+              onReveal: (n) => setState(() => _revealed = n),
+              onAttach: _attachFor,
+              onFill: _applyLookup,
+              notes: _notes,
+              enabled: !_saving,
+            ),
+          _extrasCard(),
+        ],
+      ),
+    );
+  }
 
   // ---------------------------------------------------------------------------
   // All fields on one page

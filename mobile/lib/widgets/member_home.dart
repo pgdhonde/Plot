@@ -37,10 +37,10 @@ class MemberHome extends StatelessWidget {
     }.values.toList();
 
     // Category tiles, in the pillars' order, only where there are records.
-    final byId = {for (final c in state.categories) c.id: c};
+    final byId = {for (final c in state.visibleCategories) c.id: c};
     final order = [
       for (final p in lifePillars) ...p.categoryIds,
-      for (final c in state.categories) c.id,
+      for (final c in state.visibleCategories) c.id,
     ];
     final seen = <String>{};
     final tiles = <(Category, int, int)>[];

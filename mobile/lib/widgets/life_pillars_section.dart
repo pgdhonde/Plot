@@ -27,11 +27,11 @@ class _LifePillarsSectionState extends State<LifePillarsSection> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    final byId = {for (final c in state.categories) c.id: c};
+    final byId = {for (final c in state.visibleCategories) c.id: c};
     final placed = {for (final p in lifePillars) ...p.categoryIds};
     // Anything the server adds later still shows, under "Other".
     final others = [
-      for (final c in state.categories)
+      for (final c in state.visibleCategories)
         if (!placed.contains(c.id)) c.id,
     ];
     final pillars = [

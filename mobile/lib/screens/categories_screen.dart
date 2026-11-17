@@ -33,7 +33,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    final cats = state.categories;
+    final cats = state.visibleCategories;
     if (cats.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }

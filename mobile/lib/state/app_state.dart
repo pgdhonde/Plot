@@ -13,6 +13,7 @@ import 'package:flutter/foundation.dart'
 
 
 import '../core/door_sounds.dart';
+import '../core/features.dart';
 import '../core/vault_doors.dart';
 import '../core/api_client.dart';
 
@@ -1666,6 +1667,14 @@ SecretKey? _userRootKey;// ignore: unused_field
       categories;
 
 
+
+  /// The categories offered in lists, pickers and maps: all of them minus
+  /// the ones switched off in features.dart. Look up an existing record's
+  /// category in [categories], which still has every one.
+  List<Category> get visibleCategories => [
+        for (final c in categories)
+          if (!hiddenCategoryIds.contains(c.id)) c,
+      ];
 
   /// Display name for a category id, falling back to the id itself.
   String categoryName(String categoryId) {

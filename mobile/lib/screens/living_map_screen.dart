@@ -35,7 +35,7 @@ LivingData buildLivingData(
   String query = '',
   Map<String, Map<String, String>> values = const {},
 }) {
-  final cats = state.categories;
+  final cats = state.visibleCategories;
   final byId = {for (final c in cats) c.id: c};
   final placed = {for (final p in lifePillars) ...p.categoryIds};
   final pillars = <LivingPillar>[

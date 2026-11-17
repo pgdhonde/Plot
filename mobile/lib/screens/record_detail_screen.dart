@@ -15,6 +15,7 @@ import '../widgets/category_experience.dart';
 import '../widgets/connected_information_section.dart';
 import '../widgets/flow_widgets.dart';
 import '../widgets/record_form.dart';
+import '../widgets/typed_record_form.dart';
 import '../widgets/share_widgets.dart';
 import '../widgets/shared_files.dart';
 import '../widgets/tijori_ui.dart';
@@ -214,6 +215,9 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
             onEdit: _edit,
             category: categoryLabel,
             type: r.subtype,
+            typeSpec: typedFormsEnabled
+                ? typeSpecFor(category?.typeSpecs ?? const [], r.subtype)
+                : null,
           )),
         ],
       _Tab.todo => [
@@ -857,9 +861,14 @@ class _DetailsCard extends StatelessWidget {
     required this.onEdit,
     required this.category,
     required this.type,
+    this.typeSpec,
   });
 
   final Map<String, String>? values;
+
+  /// The record's per-type form (ADR-014): values show in its levels, with
+  /// its labels. Null shows them grouped as before.
+  final TypeSpec? typeSpec;
 
   /// Shown first, so the kind of record is always visible in the details.
   final String category;
@@ -923,7 +932,13 @@ class _DetailsCard extends StatelessWidget {
               ),
             ),
           )
-        else
+        else if (typeSpec case final spec?) ...[
+          RecordDetailsView(values: {
+            'Category': category,
+            if (type.isNotEmpty) 'Type': type,
+          }),
+          TypedDetailsView(type: spec, values: v),
+        ] else
           RecordDetailsView(values: {
             'Category': category,
             if (type.isNotEmpty) 'Type': type,
