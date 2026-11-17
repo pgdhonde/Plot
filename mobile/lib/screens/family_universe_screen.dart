@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../core/connected_information_registry.dart';
 import '../core/family_worlds.dart';
+import '../core/features.dart';
 import '../models/models.dart';
 import '../models/share_models.dart';
 import '../state/app_state.dart';
@@ -14,6 +15,8 @@ import '../widgets/share_widgets.dart';
 import 'add_record_screen.dart';
 import 'category_detail_screen.dart';
 import 'home_shell.dart';
+import 'learn_tijori_screen.dart';
+import 'living_map_screen.dart';
 import 'record_detail_screen.dart';
 
 // Light "network" palette (see family_network_map.dart).
@@ -245,6 +248,21 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
             top: false,
             child: Column(
               children: [
+                if (world == null && learnAboutTijoriEnabled)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                    child: MapViewSwitch(
+                      learn: false,
+                      onChanged: (learn) {
+                        if (learn) {
+                          Navigator.of(context).pushReplacement(
+                            MaterialPageRoute(
+                                builder: (_) => const LearnTijoriScreen()),
+                          );
+                        }
+                      },
+                    ),
+                  ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 6, 12, 0),
                   child: SizedBox(
@@ -394,11 +412,13 @@ String _count(int n) => '$n ${n == 1 ? 'record' : 'records'}';
 NetworkCentre familyCentre(AppState state, List<Record> records,
     {VoidCallback? onTap}) {
   final family = state.activeFamily?.name ?? 'Your';
+  final categories = state.categories.length;
   return NetworkCentre(
-    letter: family.isEmpty ? '?' : family[0].toUpperCase(),
+    icon: Icons.hub_outlined,
     tag: 'FAMILY CORE',
     title: '$family family',
-    subtitle: '${records.length} records · one shared story',
+    subtitle: '${_count(records.length)} · '
+        '$categories ${categories == 1 ? 'category' : 'categories'}',
     onTap: onTap,
   );
 }
@@ -414,10 +434,8 @@ List<NetworkNode> worldNodes(
         icon: w.icon,
         color: w.color,
         title: w.name,
-        subtitle:
-            '${_count(w.categoryIds.map(countIn).fold(0, (a, b) => a + b))}'
-            ' · ${w.categories.length} categories',
-        code: 'WORLD',
+        subtitle: _count(w.categoryIds.map(countIn).fold(0, (a, b) => a + b)),
+        code: 'MAPPED',
         onTap: () => onTap(w),
       ),
   ];
@@ -528,7 +546,8 @@ class _Pager extends StatelessWidget {
 
 /// Home's live family map: the family and its six worlds. A world opens the
 /// full map at that world; the family in the centre opens the whole map.
-class FamilyMapCard extends StatelessWidget {
+/// A switch at the top shows the "Learn about Tijori" map instead.
+class FamilyMapCard extends StatefulWidget {
   const FamilyMapCard({
     super.key,
     required this.greeting,
@@ -539,13 +558,28 @@ class FamilyMapCard extends StatelessWidget {
   final VoidCallback onSearch;
 
   @override
+  State<FamilyMapCard> createState() => _FamilyMapCardState();
+}
+
+class _FamilyMapCardState extends State<FamilyMapCard> {
+  /// Showing "Learn about Tijori" rather than the family's own map.
+  bool _learn = false;
+
+  @override
   Widget build(BuildContext context) {
+    final greeting = widget.greeting;
+    final onSearch = widget.onSearch;
     final state = context.watch<AppState>();
     final records = [...state.records, ...state.sharedInFamily];
     final wide = MediaQuery.sizeOf(context).width >= 700;
     void open([FamilyWorld? world]) => Navigator.of(context).push(
           MaterialPageRoute(
-              builder: (_) => FamilyUniverseScreen(initialWorld: world)),
+              builder: (_) => livingFamilyMapEnabled
+                  ? const LivingMapScreen()
+                  : FamilyUniverseScreen(initialWorld: world)),
+        );
+    void openLearn() => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const LearnTijoriScreen()),
         );
 
     return Container(
@@ -645,22 +679,36 @@ class FamilyMapCard extends StatelessWidget {
               ],
             ),
           ),
+          if (learnAboutTijoriEnabled)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+              child: MapViewSwitch(
+                learn: _learn,
+                onChanged: (v) => setState(() => _learn = v),
+              ),
+            ),
           SizedBox(
             height: wide ? 520 : 440,
-            child: FamilyNetworkMap(
-              centre: familyCentre(state, records, onTap: open),
-              nodes: worldNodes(records, open),
-            ),
+            child: _learn && learnAboutTijoriEnabled
+                ? LearnMapPreview(onOpen: openLearn)
+                : livingFamilyMapEnabled
+                    ? const LivingMapPreview()
+                    : FamilyNetworkMap(
+                        centre: familyCentre(state, records, onTap: open),
+                        nodes: worldNodes(records, open),
+                      ),
           ),
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: Center(
               child: TextButton.icon(
-                onPressed: open,
+                onPressed: _learn && learnAboutTijoriEnabled ? openLearn : open,
                 style: TextButton.styleFrom(
                     foregroundColor: const Color(0xFF2B6A9D)),
                 icon: const Icon(Icons.open_in_full, size: 16),
-                label: const Text('Open the full map'),
+                label: Text(_learn && learnAboutTijoriEnabled
+                    ? 'Explore the Tijori map'
+                    : 'Open the full map'),
               ),
             ),
           ),

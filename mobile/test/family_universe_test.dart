@@ -79,11 +79,11 @@ void main() {
     // Level 1: the family and its six worlds.
     expect(find.text('FAMILY CONSTELLATION'), findsOneWidget);
     expect(find.text('Dhonde family'), findsOneWidget);
-    expect(find.text('11 records · one shared story'), findsOneWidget);
+    expect(find.text('11 records · 2 categories'), findsOneWidget);
     for (final w in familyWorlds) {
       expect(find.text(w.name), findsOneWidget);
     }
-    expect(find.text('11 records · 5 categories'), findsOneWidget);
+    expect(find.text('11 records'), findsOneWidget); // What proves it
 
     // Level 2: a world's categories.
     await tester.tap(find.text('What proves it'));

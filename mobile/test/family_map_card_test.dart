@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:tijori/core/api_client.dart';
 import 'package:tijori/core/crypto_service.dart';
 import 'package:tijori/core/family_worlds.dart';
+import 'package:tijori/core/features.dart';
 import 'package:tijori/core/secure_store.dart';
 import 'package:tijori/models/models.dart';
 import 'package:tijori/screens/dashboard_screen.dart';
@@ -56,7 +57,7 @@ Future<void> _pumpHome(WidgetTester tester, {required bool still}) async {
 
 void main() {
   testWidgets('Home opens with the family map instead of the old banner',
-      (tester) async {
+      skip: livingFamilyMapEnabled, (tester) async {
     await _pumpHome(tester, still: true);
     await tester.pumpAndSettle();
 
@@ -65,11 +66,11 @@ void main() {
     expect(find.text('Show my next best move'), findsNothing);
     expect(find.textContaining(', Pournima'), findsOneWidget);
     expect(find.text('Dhonde family'), findsOneWidget);
-    expect(find.text('3 records · one shared story'), findsOneWidget);
+    expect(find.text('3 records · 0 categories'), findsOneWidget);
     for (final w in familyWorlds) {
       expect(find.text(w.name), findsOneWidget);
     }
-    expect(find.text('N-01 / WORLD'), findsOneWidget);
+    expect(find.text('N-01 / MAPPED'), findsOneWidget);
     expect(find.byTooltip('Find anything'), findsOneWidget);
     // The worlds row and the universe tile were folded into the map.
     expect(find.text('Your worlds'), findsNothing);
@@ -77,7 +78,7 @@ void main() {
   });
 
   testWidgets('tapping a world opens the full map at that world',
-      (tester) async {
+      skip: livingFamilyMapEnabled, (tester) async {
     await _pumpHome(tester, still: true);
     await tester.pumpAndSettle();
 
@@ -90,7 +91,7 @@ void main() {
   });
 
   testWidgets('the map keeps moving, and stays still with reduce motion',
-      (tester) async {
+      skip: livingFamilyMapEnabled, (tester) async {
     await _pumpHome(tester, still: false);
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 1));

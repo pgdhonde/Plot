@@ -683,6 +683,26 @@ class _NodeView extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
+          // Two soft, slightly offset halo rings behind the tile.
+          for (final (dx, dy, alpha) in const [
+            (0.0, 0.0, 0.32),
+            (0.06, -0.05, 0.18),
+          ])
+            Positioned(
+              left: -tile * 0.16 + tile * dx,
+              top: -tile * 0.16 + tile * dy,
+              width: tile * 1.32,
+              height: tile * 1.32,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                        color: c.withValues(alpha: alpha), width: 1.2),
+                  ),
+                ),
+              ),
+            ),
           Container(
             width: tile,
             height: tile,

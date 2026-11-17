@@ -46,3 +46,13 @@ const signupConsentEnabled = true;
 /// The Terms & Conditions box on that screen. Off until the Terms document
 /// exists: agreeing to terms nobody can read isn't real consent.
 const termsConsentEnabled = false;
+
+/// The Living family map (Tijori_AutoFit_Mindmap design) in place of the
+/// six-worlds family map, on Home and full screen. Off brings the old map
+/// back; its code stays (family_universe_screen.dart).
+const livingFamilyMapEnabled = false;
+
+/// The "Your family / Learn about Tijori" switch on the family maps, which
+/// opens the explainer mindmap. Off for now; the screen and its content
+/// stay (learn_tijori_screen.dart, core/learn_tijori.dart).
+const learnAboutTijoriEnabled = false;
