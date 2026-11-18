@@ -306,9 +306,14 @@ SecretKey? _userRootKey;// ignore: unused_field
   /// device's encryption keys exactly like a normal registration.
   Future<void> completeSignup(SignupSession session) async {
     await _guard(() async {
+      // ADR-015: the consents are saved with the account, in one step. If
+      // that fails, no account exists and the person stays on this screen.
+      final consents = await _pendingConsentEvents(session.email);
       final res = await api.post('/auth/signup/complete', {
         'signup_id': session.id,
+        if (consents != null) 'consents': consents,
       });
+      if (consents != null) await store.savePendingConsents(null);
       await _onTokens(res as Map<String, dynamic>);
       doors.hold();
       await _bindDeviceStorageToUser();
@@ -1166,27 +1171,79 @@ SecretKey? _userRootKey;// ignore: unused_field
 
   /// Keeps the consent choices made before signup for [email], until the
   /// account exists and they can be recorded.
-  Future<void> rememberSignupConsent(String email, SignupConsent consent) =>
+  Future<void> rememberSignupConsent(
+    String email,
+    SignupConsent consent,
+  ) async =>
       store.savePendingConsents(jsonEncode({
         'email': email.trim().toLowerCase(),
-        'records': consent.records,
+        'events': await consent.events(),
       }));
 
-  /// Records the remembered consents in the server's consent records, if
-  /// they were made for [email]. On failure they stay for the next sign-in.
-  Future<void> _recordPendingConsents(String email) async {
-    try {
-      final raw = await store.readPendingConsents();
-      if (raw == null) return;
-      final saved = jsonDecode(raw) as Map<String, dynamic>;
-      if (saved['email'] != email.trim().toLowerCase()) return;
-      final records = (saved['records'] as Map).cast<String, String>();
-      for (final MapEntry(key: purpose, value: action) in records.entries) {
-        await api.post('/consent', {
+  // ---------------------------------------------------------------------------
+  // Your consents (ADR-015)
+  // ---------------------------------------------------------------------------
+
+  /// Where each consent stands now.
+  Future<List<ConsentStatus>> loadConsentStatus() async => [
+        for (final j in await api.get('/consent/status') as List)
+          ConsentStatus.fromJson(j as Map<String, dynamic>),
+      ];
+
+  /// This account's consent history, newest first.
+  Future<List<ConsentEvent>> loadConsentHistory() async => [
+        for (final j in await api.get('/consent') as List)
+          ConsentEvent.fromJson(j as Map<String, dynamic>),
+      ];
+
+  /// Records a choice made in "Your consents". Throws if it couldn't be
+  /// saved: the screen then keeps the old state (save first).
+  Future<void> recordConsent({
+    required String purpose,
+    required String action,
+    required String affirmativeAction,
+  }) async {
+    await api.post('/consent', {
+      'purpose': purpose,
+      'action': action,
+      'notice_version': consentNoticeVersion,
+      'notice_hash': await privacyNoticeHash(),
+      'affirmative_action': affirmativeAction,
+    });
+  }
+
+  /// The consent events remembered for [email] (ADR-015), or null.
+  Future<List<Map<String, dynamic>>?> _pendingConsentEvents(
+      String email) async {
+    final raw = await store.readPendingConsents();
+    if (raw == null) return null;
+    final saved = jsonDecode(raw) as Map<String, dynamic>;
+    if (saved['email'] != email.trim().toLowerCase()) return null;
+    final events = saved['events'];
+    if (events is List) {
+      return [for (final e in events) (e as Map).cast<String, dynamic>()];
+    }
+    // Saved by an older version of the app: purpose -> grant/decline.
+    final records = (saved['records'] as Map? ?? const {}).cast<String, String>();
+    return [
+      for (final MapEntry(key: purpose, value: action) in records.entries)
+        {
           'purpose': purpose,
           'notice_version': consentNoticeVersion,
           'action': action,
-        });
+        },
+    ];
+  }
+
+  /// Records consents remembered for [email] that weren't saved with the
+  /// account (accounts made without the verified signup). On failure they
+  /// stay for the next sign-in.
+  Future<void> _recordPendingConsents(String email) async {
+    try {
+      final events = await _pendingConsentEvents(email);
+      if (events == null) return;
+      for (final event in events) {
+        await api.post('/consent', event);
       }
       await store.savePendingConsents(null);
     } catch (e) {

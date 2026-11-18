@@ -22,7 +22,7 @@ import base64
 import binascii
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -41,6 +41,7 @@ from app.models import (
     WrappedDEK,
 )
 from app.schemas import RecipientLookupIn, RecipientOut, ShareIn, ShareOut
+from app.services import consent_ledger
 from app.services.attachment_shares import drop_record_wraps
 from app.services.audit import record_event
 from app.services.push import notify_user
@@ -152,7 +153,10 @@ def find_share_recipient(
 
 @router.post("/shares", response_model=ShareOut, status_code=201)
 def create_share(
-    body: ShareIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    body: ShareIn,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> ShareOut:
     rec = _writable_record(db, user, body.record_id)
     if body.recipient_email:
@@ -275,6 +279,20 @@ def create_share(
     grant.attachment_scope = file_scope
     grant.expires_at = body.expires_at
     grant.purpose = body.purpose
+    db.flush()
+    # ADR-015: the share and its consent event are saved together.
+    consent_ledger.share_event(
+        db,
+        sharer_id=user.id,
+        sharer_email=user.email,
+        recipient_id=recipient.id,
+        recipient_email=recipient.email,
+        grant_id=grant.id,
+        category=rec.category,
+        action="granted",
+        affirmative_action="tapped_share",
+        request=request,
+    )
     db.commit()
     record_event(
         db, user.id, "share.create",
@@ -304,7 +322,10 @@ def list_record_shares(
 
 @router.delete("/shares/{grant_id}", status_code=200)
 def revoke_share(
-    grant_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    grant_id: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> dict:
     grant = db.get(ShareGrant, grant_id)
     if grant is None:
@@ -327,6 +348,19 @@ def revoke_share(
         deleted += drop_record_wraps(db, rec.id, [recip_key.id])
     grant.status = "revoked"
     grant.attachment_scope = []
+    recipient = db.get(User, grant.recipient_user_id)
+    consent_ledger.share_event(
+        db,
+        sharer_id=user.id,
+        sharer_email=user.email,
+        recipient_id=grant.recipient_user_id,
+        recipient_email=recipient.email if recipient else None,
+        grant_id=grant.id,
+        category=rec.category,
+        action="withdrawn",
+        affirmative_action="tapped_revoke",
+        request=request,
+    )
     db.commit()
     record_event(db, user.id, "share.revoke", {"grant_id": grant_id, "deks_deleted": deleted})
     return {"revoked": True, "deks_deleted": deleted}

@@ -43,6 +43,16 @@ recovery by email code plus a backup code, until the SMS template is
 DLT-approved; the app asks `GET /api/v1/auth/options` and hides the mobile
 steps).
 
+Consent ledger (ADR-015): `TIJORI_CONSENT_SUBJECT_SECRET` (32+ chars) is
+required in production. It makes each consent row's one-way code from the
+person's email; **set it once and never change it**, or old codes can't be
+recomputed for a dispute. `TIJORI_CONSENT_RETENTION_YEARS` is the legal
+retention period (0 = keep for ever, the default until the legal adviser
+sets it). Operator commands: `python -m app.cli consent-verify` (checks the
+chain), `python -m app.cli consent-purge` (removes rows past retention),
+`python -m app.tools.consent_outdated [--count]` (accounts on an older
+Privacy Notice, to email them).
+
 Behind a hosting proxy (Render), set `TIJORI_TRUSTED_PROXY_HOPS=1` so the
 per-visitor limits see each visitor's address rather than the proxy's. Only
 the entry the proxy itself added is used; anything the visitor sent is

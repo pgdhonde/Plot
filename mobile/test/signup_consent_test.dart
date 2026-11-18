@@ -148,22 +148,28 @@ void main() {
     await tester.pumpAndSettle();
     final saved = jsonDecode((await state.store.readPendingConsents())!) as Map;
     expect(saved['email'], 'asha@example.com');
-    expect(saved['records'], {
-      'privacy_notice': 'grant',
-      if (termsConsentEnabled) 'terms': 'grant',
-      'age_18_plus': 'grant',
-      'marketing': 'decline',
+    final events = [for (final e in saved['events'] as List) e as Map];
+    expect({for (final e in events) e['purpose']: e['action']}, {
+      'privacy_notice': 'granted',
+      if (termsConsentEnabled) 'terms': 'granted',
+      'age_18_plus': 'granted',
+      'marketing_email': 'refused',
     });
   });
 
-  test('consent records name each purpose', () {
+  test('consent events name each purpose, the notice and the action',
+      () async {
     const c = SignupConsent(
-        privacyNotice: true, terms: null, adult: true, marketing: true);
-    expect(c.records, {
-      'privacy_notice': 'grant',
-      'age_18_plus': 'grant',
-      'marketing': 'grant',
-    });
-    expect(consentNoticeVersion, isNotEmpty);
+        privacyNotice: true, terms: null, adult: true, marketing: false);
+    final events = await c.events();
+    expect([for (final e in events) e['purpose']],
+        ['privacy_notice', 'age_18_plus', 'marketing_email']);
+    final privacy = events.first;
+    expect(privacy['action'], 'granted');
+    expect(privacy['affirmative_action'], 'ticked_checkbox');
+    expect(privacy['notice_version'], consentNoticeVersion);
+    expect(privacy['notice_hash'], await privacyNoticeHash());
+    expect(events.last['action'], 'refused');
+    expect(events.last['affirmative_action'], 'left_unticked');
   });
 }

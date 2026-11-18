@@ -191,6 +191,12 @@ class FakeTijoriServer {
       case ('POST', '/auth/signup/verify-mobile'):
         return {'email_verified': true, 'mobile_verified': true};
       case ('POST', '/auth/signup/complete'):
+        // ADR-015: the consents are saved with the account, or neither.
+        final sent = b()['consents'] as List?;
+        if (sent != null && failConsents) return null;
+        for (final c in sent ?? const []) {
+          consents.add((c as Map).cast<String, dynamic>());
+        }
         return {'access_token': 'access-token', 'refresh_token': 'refresh'};
       case ('POST', '/consent'):
         if (failConsents) return null;

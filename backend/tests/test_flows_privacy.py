@@ -80,17 +80,19 @@ def test_ai_gateway_denies_protected_plaintext_without_consent(client):
     )
     assert r.status_code == 403
 
-    # Grant consent for the purpose, then it's allowed.
-    client.post(
+    # ADR-015: AI processing isn't a consent purpose (yet), so it can't be
+    # granted, and protected plaintext stays refused.
+    r = client.post(
         "/api/v1/consent", json={"purpose": "summary", "action": "grant"}, headers=u["headers"]
     )
+    assert r.status_code == 422
     r = client.post(
         "/api/v1/ai/invoke",
         json={"purpose": "summary", "classification": "consented",
               "needs_protected_plaintext": True},
         headers=u["headers"],
     )
-    assert r.status_code == 200
+    assert r.status_code == 403
 
 
 def test_ai_metadata_only_allowed(client):
@@ -104,17 +106,15 @@ def test_ai_metadata_only_allowed(client):
 
 
 def test_consent_withdraw_revokes(client):
+    from app.api.privacy import has_valid_consent
+    from app.core.db import SessionLocal
+
     u = make_user(client, "consent@example.com")
-    client.post("/api/v1/consent", json={"purpose": "p", "action": "grant"}, headers=u["headers"])
-    client.post(
-        "/api/v1/consent", json={"purpose": "p", "action": "withdraw"}, headers=u["headers"]
-    )
-    r = client.post(
-        "/api/v1/ai/invoke",
-        json={"purpose": "p", "classification": "consented", "needs_protected_plaintext": True},
-        headers=u["headers"],
-    )
-    assert r.status_code == 403
+    body = {"purpose": "marketing_email", "notice_version": "privacy-1.0"}
+    client.post("/api/v1/consent", json={**body, "action": "granted"}, headers=u["headers"])
+    client.post("/api/v1/consent", json={**body, "action": "withdrawn"}, headers=u["headers"])
+    with SessionLocal() as db:
+        assert not has_valid_consent(db, u["id"], "marketing_email")
 
 
 def test_erase_removes_keys(client):

@@ -9,6 +9,7 @@ from app.core.config import Settings
 SECURE = {
     "environment": "production",
     "jwt_secret": "x" * 48,
+    "consent_subject_secret": "c" * 48,
     "cors_origins": "https://app.tijori.ai",
     "database_url": "postgresql://tijori@db/tijori",
     "twofactor_api_key": "test-key",
@@ -32,6 +33,8 @@ def test_secure_production_settings_load():
         {"twofactor_api_key": ""},
         {"smtp_password": ""},
         {"twofactor_base_url": "http://2factor.in/API/V1"},
+        {"consent_subject_secret": "dev-only-consent-secret-change-me-in-production"},
+        {"consent_subject_secret": "short"},
     ],
 )
 def test_insecure_production_settings_rejected(override):

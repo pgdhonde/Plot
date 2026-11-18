@@ -7,9 +7,10 @@ What is deleted:
 - families where the user is the only member (with their people list);
   in families that have other members, the user just leaves;
 - everything else tied to the account: keys, devices, recovery package,
-  Tijori ID, inbox deliveries, shares received, preferences, consents.
+  Tijori ID, inbox deliveries, shares received, preferences.
 
-What is kept: the hash-chained audit log. Removing events would break the
+What is kept: the consent ledger (ADR-015: kept for the legal retention
+period) and the hash-chained audit log. Removing events would break the
 tamper check; events hold ids, categories and counts, never record content.
 The deletion itself is logged with counts only.
 """
@@ -21,7 +22,6 @@ from sqlalchemy.orm import Session
 from app.models import (
     AccountCryptoProfile,
     Activity,
-    ConsentLedger,
     ContinuityInstruction,
     DeviceKey,
     EmergencyRequest,
@@ -187,7 +187,8 @@ def delete_account(db: Session, user: User) -> dict[str, int]:
     )
     db.execute(delete(RecordAttachment).where(RecordAttachment.uploaded_by == user_id))
 
-    # 4. Account data.
+    # 4. Account data. The consent ledger is not touched (ADR-015): its rows
+    # stay for the legal retention period.
     for model in (
         UserKey,
         DeviceKey,
@@ -196,7 +197,6 @@ def delete_account(db: Session, user: User) -> dict[str, int]:
         TijoriHandle,
         NotificationPreference,
         ReminderDispatch,
-        ConsentLedger,
         PushToken,
     ):
         db.execute(delete(model).where(model.user_id == user_id))

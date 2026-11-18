@@ -8,6 +8,8 @@ there is deliberately no HTTP endpoint for it.
     python -m app.cli revoke-partner <partner_id>
     python -m app.cli send-reminders      # run daily (cron / Task Scheduler)
     python -m app.cli delete-account --email a@b.com --confirm a@b.com
+    python -m app.cli consent-verify      # check the consent ledger chain
+    python -m app.cli consent-purge       # remove rows past legal retention
 """
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ from app.core.db import SessionLocal, init_db
 from app.models import Partner, User
 from app.services.account_deletion import delete_account
 from app.services.audit import record_event
+from app.services import consent_ledger
 from app.services.categories import CATEGORY_IDS
 from app.services.partners import create_partner
 from app.services.reminders import send_daily_summaries
@@ -66,6 +69,12 @@ def main(argv: list[str] | None = None) -> int:
     erase.add_argument("--email", required=True)
     erase.add_argument("--confirm", required=True, help="the same email again")
 
+    sub.add_parser("consent-verify", help="check the consent ledger chain (ADR-015)")
+    sub.add_parser(
+        "consent-purge",
+        help="remove consent rows past TIJORI_CONSENT_RETENTION_YEARS (ADR-015)",
+    )
+
     args = parser.parse_args(argv)
     init_db()
     db = SessionLocal()
@@ -93,6 +102,14 @@ def main(argv: list[str] | None = None) -> int:
             ok, message = delete_account_by_email(db, args.email, args.confirm)
             print(message, file=sys.stdout if ok else sys.stderr)
             return 0 if ok else 1
+        elif args.command == "consent-verify":
+            ok, problem = consent_ledger.verify_chain(db)
+            print("consent ledger: intact" if ok else f"consent ledger: BROKEN: {problem}")
+            return 0 if ok else 1
+        elif args.command == "consent-purge":
+            removed = consent_ledger.purge_expired(db)
+            record_event(db, None, "consent.purged", {"rows": removed})
+            print(f"removed {removed} rows past the retention period")
         elif args.command == "revoke-partner":
             partner = db.get(Partner, args.partner_id)
             if partner is None:

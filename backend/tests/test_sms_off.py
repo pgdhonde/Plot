@@ -173,6 +173,7 @@ def test_recovery_needs_a_verified_email(client, outbox, sms_off):
 SECURE = {
     "environment": "production",
     "jwt_secret": "x" * 48,
+    "consent_subject_secret": "c" * 48,
     "cors_origins": "https://tijori-backend.onrender.com",
     "database_url": "postgresql+psycopg://tijori@db/tijori",
     "smtp_username": "otp@example.com",

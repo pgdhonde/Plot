@@ -34,6 +34,7 @@ from app.schemas import (
     Sealed,
 )
 from app.services.account_deletion import delete_records
+from app.services import consent_ledger
 from app.services.attachment_shares import drop_record_wraps
 from app.services.audit import record_event
 from app.services.authz import is_family_owner, require_membership, require_owner
@@ -418,6 +419,21 @@ def remove_contact(
             grant.status = "revoked"
             grant.attachment_scope = []
             revoked += 1
+            # ADR-015: the share ended; recorded for the record's owner.
+            shared = db.get(Record, grant.record_id)
+            sharer = db.get(User, shared.owner_user_id) if shared else None
+            if sharer is not None:
+                consent_ledger.share_event(
+                    db,
+                    sharer_id=sharer.id,
+                    sharer_email=sharer.email,
+                    recipient_id=account.id,
+                    recipient_email=account.email,
+                    grant_id=grant.id,
+                    category=shared.category,
+                    action="withdrawn",
+                    affirmative_action="member_removed",
+                )
 
         # Tasks assigned to them on this family's records come back.
         for act in db.scalars(

@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'app_info.dart';
+
 /// Thin REST client for the Tijori FastAPI backend.
 /// All authorization is enforced server-side; this client only presents the
 /// bearer token and never asserts family/role/ownership itself.
@@ -28,6 +30,9 @@ class ApiClient {
 
   Map<String, String> get _headers => {
         'Content-Type': 'application/json',
+        // Recorded with consent events (ADR-015); no device id.
+        'X-Tijori-Channel': appChannel,
+        'X-Tijori-App-Version': appVersion,
         if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
       };
 

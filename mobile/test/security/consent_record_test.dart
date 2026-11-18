@@ -1,6 +1,5 @@
-// Signup consents ("Your Privacy Matters") are recorded in the server's
-// consent records once the account exists, and kept for the next sign-in
-// if that fails.
+// Signup consents ("Your Privacy Matters") are saved with the account, in
+// one step (ADR-015: save first, then let the user in).
 import 'dart:convert';
 
 import 'package:cryptography/cryptography.dart';
@@ -46,38 +45,52 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
-  test('consents are recorded once the account is created', () async {
+  test('consents are saved with the account, in one step', () async {
     final (app, server) = await _app();
     await app.rememberSignupConsent('P@Example.com', _consent);
     await _signUp(app);
 
-    expect(server.consents, [
-      for (final (p, a) in [
-        ('privacy_notice', 'grant'),
-        ('age_18_plus', 'grant'),
-        ('marketing', 'decline'),
-      ])
-        {'purpose': p, 'notice_version': consentNoticeVersion, 'action': a},
+    expect(app.authenticated, isTrue);
+    expect([for (final c in server.consents) (c['purpose'], c['action'])], [
+      ('privacy_notice', 'granted'),
+      ('age_18_plus', 'granted'),
+      ('marketing_email', 'refused'),
     ]);
+    final hash = await privacyNoticeHash();
+    for (final c in server.consents) {
+      expect(c['notice_version'], consentNoticeVersion);
+      expect(c['notice_hash'], hash);
+    }
     expect(await app.store.readPendingConsents(), isNull);
   });
 
-  test('if recording fails they are kept and sent at the next sign-in',
+  test("if they can't be saved, no account is made and nothing moves on",
       () async {
     final (app, server) = await _app();
     await app.rememberSignupConsent('p@example.com', _consent);
     server.failConsents = true;
     await _signUp(app);
-    expect(app.authenticated, isTrue, reason: 'signup still succeeds');
+    expect(app.authenticated, isFalse, reason: 'save first, then let in');
+    expect(app.error, isNotNull);
+    expect(server.consents, isEmpty);
     expect(await app.store.readPendingConsents(), isNotNull);
 
+    // "Try again" on the same screen.
     server.failConsents = false;
-    await app.logout();
-    await app.login(
-        email: 'p@example.com', password: 'Correct-Horse-Battery-42');
-    expect(server.consents.map((c) => c['purpose']),
-        ['privacy_notice', 'age_18_plus', 'marketing']);
-    expect(await app.store.readPendingConsents(), isNull);
+    await _signUp(app);
+    expect(app.authenticated, isTrue);
+    expect(server.consents, hasLength(3));
+  });
+
+  test('choices saved by an older version are still sent', () async {
+    final (app, server) = await _app();
+    await app.store.savePendingConsents(jsonEncode({
+      'email': 'p@example.com',
+      'records': {'privacy_notice': 'grant', 'age_18_plus': 'grant'},
+    }));
+    await _signUp(app);
+    expect([for (final c in server.consents) c['purpose']],
+        ['privacy_notice', 'age_18_plus']);
   });
 
   test("another person's choices are never recorded for this account",

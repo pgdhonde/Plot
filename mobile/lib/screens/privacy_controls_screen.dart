@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/privacy_controls_text.dart';
 import '../theme.dart';
 import '../widgets/tijori_ui.dart';
+import 'your_consents_screen.dart';
 
 const _sectionIcons = [
   Icons.storage_outlined,
@@ -15,7 +16,7 @@ const _sectionIcons = [
 ];
 
 /// Account → Privacy & Data Controls: the sections of the product owner's
-/// document, each on its own page. Read-only for now.
+/// document, each on its own page, and Your consents (ADR-015).
 class PrivacyControlsScreen extends StatelessWidget {
   const PrivacyControlsScreen({super.key});
 
@@ -60,6 +61,22 @@ class PrivacyControlsScreen extends StatelessWidget {
                             TextStyle(color: TijoriTheme.muted, fontSize: 12.5),
                       ),
                     ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+                // ADR-015: the consent ledger, in the app.
+                Card(
+                  margin: EdgeInsets.zero,
+                  child: ListTile(
+                    leading: const Icon(Icons.fact_check_outlined,
+                        color: TijoriTheme.accent),
+                    title: const Text('Your consents',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: const Text(
+                        'What you agreed to and when; email offers on or off'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => const YourConsentsScreen())),
                   ),
                 ),
                 const SizedBox(height: 18),

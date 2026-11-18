@@ -114,6 +114,22 @@ class SignupVerifyOut(BaseModel):
     mobile_verified: bool
 
 
+class ConsentIn(BaseModel):
+    """One consent choice (ADR-015). Older builds send only purpose,
+    notice_version and action ("grant"/"decline")."""
+
+    purpose: str = Field(max_length=40)
+
+    notice_version: str = Field(default="", max_length=40)
+
+    action: str = Field(default="granted", max_length=16)
+
+    # SHA-256 (hex) of the exact notice text shown.
+    notice_hash: str | None = Field(default=None, max_length=64)
+
+    affirmative_action: str = Field(default="not_recorded", max_length=32)
+
+
 class SignupCompleteIn(BaseModel):
     """
     Complete signup only after both email and mobile
@@ -121,6 +137,11 @@ class SignupCompleteIn(BaseModel):
     """
 
     signup_id: str
+
+    # ADR-015: the consents chosen before signup, saved with the account in
+    # one transaction ("save first, then let the user in"). Older builds
+    # send none and record them afterwards via POST /consent.
+    consents: list[ConsentIn] | None = Field(default=None, max_length=10)
 
 
 # =============================================================================
@@ -693,12 +714,6 @@ class AuthorityIn(BaseModel):
 # Consent
 # =============================================================================
 
-class ConsentIn(BaseModel):
-    purpose: str
-
-    notice_version: str = "1.0"
-
-    action: str = "grant"
 
 
 # =============================================================================

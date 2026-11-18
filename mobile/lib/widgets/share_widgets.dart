@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../core/api_client.dart';
 import '../core/connected_information_registry.dart';
 import '../models/attachment_models.dart';
+import '../models/consent_models.dart';
 import '../models/contact_models.dart';
 import '../models/models.dart';
 import '../models/record_link_models.dart';
@@ -724,11 +725,10 @@ class _ShareSheetState extends State<_ShareSheet> {
               ],
             ),
             const SizedBox(height: 8),
+            // The share-review notice (ADR-015): each share is recorded
+            // against this exact text.
             const Text(
-              'Details and files are re-encrypted for them on this phone. '
-              'When you edit a shared detail they see the new value; new '
-              'details stay private unless you share them. Stopping a share '
-              "ends their access, but can't undo what they've already seen.",
+              shareReviewNotice,
               style: TextStyle(color: TijoriTheme.muted, fontSize: 12),
             ),
             const SizedBox(height: 14),

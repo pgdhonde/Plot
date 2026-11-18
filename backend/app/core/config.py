@@ -88,6 +88,13 @@ class Settings(BaseSettings):
     # when the backend can't be reached except through those proxies.
     trusted_proxy_hops: int = 0
 
+    # Consent ledger (ADR-015). The secret makes each row's one-way code
+    # (HMAC of the email). It must never change once set, or old codes can't
+    # be recomputed. Retention: years a consent row is kept before it may be
+    # purged; 0 keeps rows for ever (until the legal period is decided).
+    consent_subject_secret: str = "dev-only-consent-secret-change-me-in-production"
+    consent_retention_years: int = 0
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
@@ -102,6 +109,11 @@ class Settings(BaseSettings):
         if self.environment != "development":
             if self.jwt_secret == _DEV_JWT_SECRET or len(self.jwt_secret) < 32:
                 raise ValueError("TIJORI_JWT_SECRET must be set to a 32+ char secret")
+            if (self.consent_subject_secret.startswith("dev-only")
+                    or len(self.consent_subject_secret) < 32):
+                raise ValueError(
+                    "TIJORI_CONSENT_SUBJECT_SECRET must be set to a 32+ char secret"
+                )
             if "*" in self.cors_origin_list:
                 raise ValueError("TIJORI_CORS_ORIGINS must list explicit origins")
             if self.sms_enabled and not self.twofactor_api_key:

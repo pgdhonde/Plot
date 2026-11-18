@@ -18,7 +18,11 @@ from sqlalchemy import (
 
     DateTime,
 
+    BigInteger,
+
     ForeignKey,
+
+    Identity,
 
     Integer,
 
@@ -480,18 +484,57 @@ class FlowRun(Base):
 
 
 class ConsentLedger(Base):
+    """ADR-015: one row per consent event; rows are only ever added. A
+    database trigger refuses UPDATE and DELETE (except purging rows past the
+    legal retention period), and each row is hash-chained to the previous
+    one (``seq`` order).
+
+    Column names kept from before ADR-015: ``id`` is the event ID,
+    ``user_id`` the account ID (a plain stored ID, not a foreign key, so
+    deleting an account leaves its rows), ``purpose`` the purpose ID and
+    ``at`` the event time (UTC)."""
 
     __tablename__ = "consent_ledger"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
 
-    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    seq: Mapped[int] = mapped_column(BigInteger, Identity(), unique=True)
+
+    user_id: Mapped[str] = mapped_column(String, index=True)
+
+    subject_code: Mapped[str] = mapped_column(String(64), default="", index=True)
 
     purpose: Mapped[str] = mapped_column(String, index=True)
 
-    notice_version: Mapped[str] = mapped_column(String, default="1.0")
+    action: Mapped[str] = mapped_column(String)  # granted|refused|withdrawn|superseded
 
-    action: Mapped[str] = mapped_column(String)  # grant|withdraw
+    notice_version: Mapped[str] = mapped_column(String, default="")
+
+    notice_hash: Mapped[str] = mapped_column(String(64), default="")
+
+    affirmative_action: Mapped[str] = mapped_column(String(32), default="")
+
+    data_categories: Mapped[list] = mapped_column(JSON, default=list)
+
+    recipient_account_id: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    recipient_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    # Sharing: the share this event is about.
+    share_grant_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+
+    channel: Mapped[str] = mapped_column(String(16), default="unknown")
+
+    app_version: Mapped[str] = mapped_column(String(32), default="")
+
+    supersedes_event_id: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    prev_hash: Mapped[str] = mapped_column(String(64), default="")
+
+    event_hash: Mapped[str] = mapped_column(String(64), default="")
+
+    # The exact UTC timestamp string that was hashed.
+    at_iso: Mapped[str] = mapped_column(String(40), default="")
 
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 

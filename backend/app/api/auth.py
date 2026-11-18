@@ -50,6 +50,7 @@ from app.schemas import (
     SignupVerifyOut,
     TokenOut,
 )
+from app.services import consent_ledger
 from app.services.account_deletion import delete_account
 from app.services.audit import record_event
 from app.services.keys import trusted_key
@@ -637,6 +638,37 @@ def verify_signup_mobile(
 # Complete verified signup
 # =============================================================================
 
+def _record_signup_consents(db: Session, user: User, consents, request: Request) -> None:
+    choices = {}
+    for c in consents:
+        purpose, action = consent_ledger.normalise(c.purpose, c.action)
+        if purpose not in consent_ledger.CLIENT_PURPOSES or action not in {"granted", "refused"}:
+            raise HTTPException(status_code=422, detail="unknown consent choice")
+        if purpose in choices:
+            raise HTTPException(status_code=422, detail="a consent was given twice")
+        choices[purpose] = (c, action)
+    for purpose in consent_ledger.REQUIRED_AT_SIGNUP:
+        if purpose not in choices or choices[purpose][1] != "granted":
+            raise HTTPException(
+                status_code=422,
+                detail="The Privacy Notice and the 18+ confirmation are needed to sign up.",
+            )
+    channel, app_version = consent_ledger.client_info(request)
+    for purpose, (c, action) in choices.items():
+        consent_ledger.append(
+            db,
+            account_id=user.id,
+            email=user.email,
+            purpose=purpose,
+            action=action,
+            notice_version=c.notice_version,
+            notice_hash=consent_ledger.check_notice(purpose, c.notice_version, c.notice_hash),
+            affirmative_action=c.affirmative_action,
+            channel=channel,
+            app_version=app_version,
+        )
+
+
 @router.post(
     "/auth/signup/complete",
     response_model=TokenOut,
@@ -644,6 +676,7 @@ def verify_signup_mobile(
 )
 def signup_complete(
     body: SignupCompleteIn,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> TokenOut:
     """
@@ -719,6 +752,12 @@ def signup_complete(
 
     user_id = user.id
     email = user.email
+
+    # ADR-015: the consents are saved with the account, in this transaction.
+    # If any can't be recorded, no account is created and the app keeps the
+    # person on the screen.
+    if body.consents is not None:
+        _record_signup_consents(db, user, body.consents, request)
 
     # Pending signup no longer needed.
     db.delete(signup)

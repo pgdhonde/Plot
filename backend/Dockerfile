@@ -21,6 +21,6 @@ COPY web_dist ./web_dist
 ENV TIJORI_WEB_ROOT=/app/web_dist
 USER tijori
 EXPOSE 8000
-# TIJORI_JWT_SECRET, TIJORI_DATABASE_URL (postgresql+psycopg://...) and TIJORI_CORS_ORIGINS must be
+# TIJORI_JWT_SECRET, TIJORI_CONSENT_SUBJECT_SECRET, TIJORI_DATABASE_URL (postgresql+psycopg://...) and TIJORI_CORS_ORIGINS must be
 # provided at runtime; the app refuses to start without them.
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
