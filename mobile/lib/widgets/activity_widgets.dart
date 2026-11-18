@@ -7,6 +7,7 @@ import '../models/activity_models.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import 'simple_time_picker.dart';
 
 IconData activityIcon(String kind) => switch (kind) {
       'Reminder' => Icons.notifications_none,
@@ -272,10 +273,10 @@ class _ActivityEditorState extends State<_ActivityEditor> {
         ? (_remindOn!.hour, _remindOn!.minute)
         : await context.read<AppState>().reminders.defaultTime;
     if (!mounted) return;
-    final time = await showTimePicker(
+    final time = await showSimpleTimePicker(
       context: context,
       initialTime: TimeOfDay(hour: h, minute: m),
-      helpText: 'Remind me at',
+      title: 'Remind me at',
     );
     if (time == null || !mounted) return;
     final at = DateTime(day.year, day.month, day.day, time.hour, time.minute);

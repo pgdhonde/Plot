@@ -6,6 +6,7 @@ import 'package:tijori/core/crypto_service.dart';
 import 'package:tijori/core/family_worlds.dart';
 import 'package:tijori/core/secure_store.dart';
 import 'package:tijori/models/models.dart';
+import 'package:tijori/screens/add_record_screen.dart';
 import 'package:tijori/screens/family_universe_screen.dart';
 import 'package:tijori/state/app_state.dart';
 import 'package:tijori/theme.dart';
@@ -107,6 +108,7 @@ void main() {
     expect(find.text('9–10 / 10'), findsOneWidget);
     expect(find.text('Explore records'), findsOneWidget);
     expect(find.text('Category overview'), findsOneWidget);
+    expect(find.text('Add a record'), findsOneWidget);
 
     // Back goes up one level at a time.
     await tester.pageBack();
@@ -115,5 +117,44 @@ void main() {
     await tester.tap(find.text('All worlds'));
     await tester.pumpAndSettle();
     expect(find.text('FAMILY CONSTELLATION'), findsOneWidget);
+  });
+
+  testWidgets('an empty category offers to add its first record',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final state = AppState(
+      api: ApiClient(baseUrl: 'http://test'),
+      crypto: CryptoService(),
+      store: SecureStore(),
+    )
+      ..userId = 'u1'
+      ..activeFamily =
+          Family(id: 'f1', name: 'Dhonde', region: 'IN', role: 'owner')
+      ..categories = [_cat('ids')]
+      ..records = [];
+    final world = worldOf('ids')!;
+    final label =
+        world.categories.firstWhere((c) => c.categoryId == 'ids').label;
+    await tester.pumpWidget(ChangeNotifierProvider.value(
+      value: state,
+      child: MaterialApp(
+        theme: TijoriTheme.build(),
+        home: FamilyUniverseScreen(initialWorld: world),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+    expect(find.text('0 records'), findsOneWidget);
+    // On the map, and as the first button below it.
+    expect(find.text('Add a record'), findsNWidgets(2));
+    await tester.tap(find.text('Add a record').first);
+    await tester.pumpAndSettle();
+    expect(find.byType(AddRecordScreen), findsOneWidget);
   });
 }

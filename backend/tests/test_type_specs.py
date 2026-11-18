@@ -115,3 +115,43 @@ def test_categories_endpoint_serves_type_specs(client):
     assert flat["documents"]["essential"] == "Registered agreement / sale deed"
     loan = next(f for f in flat["tiers"]["helpful"] if f["key"] == "Linked loan")
     assert loan["kind"] == "link" and loan["link_to"] == ["loans"]
+
+
+def test_second_sheet_categories():
+    """Utilities, legal, IDs, tax, digital, vault, wills, private
+    instructions, medical history, emergency, education and business follow
+    the second sheet (2026-11-18)."""
+    by = {c["id"]: c for c in CATEGORIES}
+    labels = lambda cid: [t["label"] for t in by[cid]["type_specs"]]
+    assert "Death Certificate" in labels("ids")
+    assert "Mobile / Landline" in labels("utilities")
+    assert "Court Case / Litigation" in labels("legal")
+    # Wills have their own category.
+    assert not any("Will" in l for l in labels("legal"))
+    assert len(labels("emergency")) == 6
+    aadhaar = next(t for t in by["ids"]["type_specs"] if t["label"] == "Aadhaar")
+    number = aadhaar["tiers"]["essential"][0]
+    assert number["key"] == "Document number (masked)" and number["kind"] == "masked"
+    codicil = next(t for t in by["wills"]["type_specs"] if t["label"] == "Codicil")
+    link = codicil["tiers"]["essential"][0]
+    assert link["kind"] == "link" and link["link_to"] == ["wills"]
+
+
+def test_deposits_in_bank_and_one_medical_category():
+    by = {c["id"]: c for c in CATEGORIES}
+    bank = [t["label"] for t in by["bank"]["type_specs"]]
+    assert "Fixed Deposit (FD)" in bank and "Recurring Deposit (RD)" in bank
+    assert by["health"]["name"] == "Medical records"
+    health = [t["label"] for t in by["health"]["type_specs"]]
+    assert "Allergies" in health and "Prescription" in health
+    # Older Medical history records keep their own form.
+    assert "Allergy" in by["history"]["type_specs"][3]["aliases"]
+
+
+def test_medical_overlaps_hidden():
+    health = next(c for c in CATEGORIES if c["id"] == "health")["type_specs"]
+    shown = [t["label"] for t in health if not t["hidden"]]
+    assert "Test report" not in shown and "Discharge summary" not in shown
+    assert {"Medical Reports", "Surgery / Hospitalisation", "Prescription"} <= set(shown)
+    hidden = {a for t in health if t["hidden"] for a in t["aliases"]}
+    assert {"Test report", "Discharge summary"} <= hidden

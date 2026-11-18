@@ -57,10 +57,10 @@ const livingFamilyMapEnabled = false;
 /// stay (learn_tijori_screen.dart, core/learn_tijori.dart).
 const learnAboutTijoriEnabled = false;
 
-/// The "Savings & deposits" category in the app's lists, pickers and maps
-/// (ADR-014 replaces it with "Bank deposits"). Off for now; the category,
-/// its logic and any records already in it stay: those records still open,
-/// edit and share as before.
+/// The "Savings & deposits" category (shown as "Bank deposits" with the
+/// typed forms) in the app's lists, pickers and maps. Off for now, with or
+/// without the typed forms; the category, its logic and any records already
+/// in it stay: those records still open, edit and share as before.
 const savingsCategoryEnabled = false;
 
 /// Per-type record forms (ADR-014): one page with a type picker, the type's
@@ -70,10 +70,32 @@ const savingsCategoryEnabled = false;
 /// Needs a server that serves `type_specs`; without them the old forms show.
 const typedFormsEnabled = true;
 
+/// "Have a tax bill or sale deed? Scan it to fill this in" at the top of the
+/// Property add form. Off for now; the on-device reading stays in the code
+/// (add_record_screen.dart), and documents can still be attached from the
+/// form's document prompts.
+const propertyScanEnabled = false;
+
+/// "Medical history" and "Health records" shown as one category, "Medical
+/// records" (the server serves both lists of types under Health records).
+/// Medical history leaves the lists and pickers, and its existing records
+/// show inside Medical records; they stay stored where they are, so off
+/// brings the two categories back exactly as before.
+const medicalMergeEnabled = true;
+
+/// Categories shown inside another one: id -> the id it's shown under.
+const mergedCategories = {
+  if (medicalMergeEnabled) 'history': 'health',
+};
+
+/// The category a record is listed under.
+String shownCategory(String categoryId) =>
+    mergedCategories[categoryId] ?? categoryId;
+
 /// Category ids kept out of the app's lists and pickers by the switches
 /// above. The categories still load, so existing records keep their names
-/// and forms. With the typed forms on, Savings & deposits comes back as
-/// "Bank deposits" (Fixed and Recurring deposits only).
+/// and forms.
 const hiddenCategoryIds = {
-  if (!savingsCategoryEnabled && !typedFormsEnabled) 'savings',
+  if (!savingsCategoryEnabled) 'savings',
+  if (medicalMergeEnabled) 'history',
 };

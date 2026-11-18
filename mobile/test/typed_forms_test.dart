@@ -6,6 +6,7 @@ import 'package:tijori/core/crypto_service.dart';
 import 'package:tijori/core/features.dart';
 import 'package:tijori/core/secret_guard.dart';
 import 'package:tijori/core/secure_store.dart';
+import 'package:tijori/models/contact_models.dart';
 import 'package:tijori/models/models.dart';
 import 'package:tijori/screens/add_record_screen.dart';
 import 'package:tijori/screens/edit_record_screen.dart';
@@ -130,6 +131,25 @@ AppState _state() {
     store: SecureStore(),
   )
     ..userId = 'u1'
+    ..displayName = 'Ria Dhonde'
+    ..contacts = const [
+      ContactItem(
+        id: 'c1',
+        email: 'asha@example.com',
+        name: 'Asha',
+        relation: 'family',
+        relationship: 'Mother',
+        status: 'active',
+      ),
+      ContactItem(
+        id: 'c2',
+        email: 'ca@example.com',
+        name: 'Mr. Joshi',
+        relation: 'trusted',
+        relationship: 'CA',
+        status: 'active',
+      ),
+    ]
     ..families = [family]
     ..activeFamily = family
     ..categories = [_deposits, _cards]
@@ -303,6 +323,72 @@ void main() {
     });
   });
 
+  group('layout and whose', () {
+    test('one column on phones, more on wide screens', () {
+      expect(fieldColumns(400), 1);
+      expect(fieldColumns(700), 2);
+      expect(fieldColumns(1400), 3);
+    });
+
+    testWidgets('no name box; whose is a dropdown of the family',
+        skip: !typedFormsEnabled, (tester) async {
+      await _pump(tester, AddRecordScreen(category: _deposits));
+      expect(find.text('About this record'), findsNothing);
+      expect(find.widgetWithText(TextField, 'Name'), findsNothing);
+      expect(find.text('Me (Ria)'), findsOneWidget);
+      await tester.tap(find.text('Me (Ria)'));
+      await tester.pumpAndSettle();
+      // Family members from People; trusted contacts aren't owners.
+      expect(find.text('Asha · Mother'), findsOneWidget);
+      expect(find.text('Mr. Joshi · CA'), findsNothing);
+      expect(find.text('Someone else…'), findsOneWidget);
+      await tester.tap(find.text('Asha · Mother'));
+      await tester.pumpAndSettle();
+      expect(find.text('Asha · Mother'), findsOneWidget);
+    });
+
+    testWidgets('wide screens put fields side by side',
+        skip: !typedFormsEnabled, (tester) async {
+      tester.view.physicalSize = const Size(1600, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(ChangeNotifierProvider.value(
+        value: _state(),
+        child: MaterialApp(
+          theme: TijoriTheme.build(),
+          home: AddRecordScreen(category: _deposits, initialSubtype: 'Fixed deposit'),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final a = tester.getTopLeft(find.text('Bank / provider'));
+      final b = tester.getTopLeft(find.text('Receipt or account no.'));
+      expect((a.dy - b.dy).abs(), lessThan(4));
+      expect(b.dx, greaterThan(a.dx));
+      // The type chooser and "Whose is it?" share a row.
+      final kind = tester.getTopLeft(find.text('What kind is it?'));
+      final whose = tester.getTopLeft(find.text('Whose is it?'));
+      expect((kind.dy - whose.dy).abs(), lessThan(4));
+    });
+
+    testWidgets('an older "Spouse" stays choosable when editing',
+        skip: !typedFormsEnabled, (tester) async {
+      await _pump(
+          tester,
+          EditRecordScreen(
+            record: Record(
+                id: 'd2',
+                familyId: 'f1',
+                category: 'savings',
+                subtype: 'Fixed deposit',
+                title: '',
+                ownerUserId: 'u1',
+                fields: const []),
+            values: const {'Institution': 'SBI', 'Belongs to': 'Spouse'},
+          ));
+      expect(find.text('Spouse'), findsOneWidget);
+    });
+  });
+
   group('Edit', () {
     Record rec(String subtype) => Record(
           id: 'd1',
@@ -367,8 +453,7 @@ void main() {
     expect(find.text('Additional details'), findsNothing);
   });
 
-  test('Bank deposits is listed again with the typed forms', () {
-    expect(hiddenCategoryIds.contains('savings'),
-        !savingsCategoryEnabled && !typedFormsEnabled);
+  test('Bank deposits follows its own switch', () {
+    expect(hiddenCategoryIds.contains('savings'), !savingsCategoryEnabled);
   });
 }

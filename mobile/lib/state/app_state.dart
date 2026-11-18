@@ -1686,7 +1686,10 @@ SecretKey? _userRootKey;// ignore: unused_field
 
   /// Records in [categoryId] that family members shared with me.
   List<Record> sharedForCategory(String categoryId) =>
-      [for (final r in sharedInFamily) if (r.category == categoryId) r];
+      [
+        for (final r in sharedInFamily)
+          if (shownCategory(r.category) == categoryId) r
+      ];
 
   List<Record> recordsForCategory(
 
@@ -1700,7 +1703,7 @@ SecretKey? _userRootKey;// ignore: unused_field
 
           (r) =>
 
-              r.category ==
+              shownCategory(r.category) ==
 
               categoryId,
 

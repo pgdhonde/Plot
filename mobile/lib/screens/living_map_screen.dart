@@ -79,7 +79,7 @@ LivingData buildLivingData(
 
   final byCategory = <String, List<Record>>{};
   for (final r in all.where(keep)) {
-    byCategory.putIfAbsent(r.category, () => []).add(r);
+    byCategory.putIfAbsent(shownCategory(r.category), () => []).add(r);
   }
   for (final list in byCategory.values) {
     list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
+import 'features.dart';
 
 /// Someone the user looks after or plans for.
 class PlanMember {
@@ -380,7 +381,7 @@ class FamilyPlan {
     if (completed.contains(item.id)) return true;
     if (item.belongsTo != null) return false;
     return records.any((r) =>
-        r.category == item.categoryId &&
+        shownCategory(r.category) == shownCategory(item.categoryId) &&
         (item.subtype == null || r.subtype == item.subtype));
   }
 

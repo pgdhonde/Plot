@@ -75,7 +75,8 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
 
   Future<void> _loadWhose(String categoryId) async {
     final state = context.read<AppState>();
-    for (final r in state.records.where((r) => r.category == categoryId)) {
+    for (final r in state.records
+        .where((r) => shownCategory(r.category) == categoryId)) {
       if (_whose.containsKey(r.id)) continue;
       try {
         final values = await state.decryptRecord(r);
@@ -105,7 +106,7 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final records = [...state.records, ...state.sharedInFamily];
-    int countIn(String id) => records.where((r) => r.category == id).length;
+    int countIn(String id) => records.where((r) => shownCategory(r.category) == id).length;
 
     late final String eyebrow;
     late final NetworkCentre centre;
@@ -154,7 +155,7 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
       final label = _categoryLabel(categoryId, state);
       final inCategory = [
         for (final r in records)
-          if (r.category == categoryId) r,
+          if (shownCategory(r.category) == categoryId) r,
       ];
       final pages = math.max(1, (inCategory.length / _recordsPerPage).ceil());
       final page = _page.clamp(0, pages - 1);
@@ -168,13 +169,31 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
       };
       final category =
           state.categories.where((c) => c.id == categoryId).firstOrNull;
+      // Guests only see what was shared with them; they can't add.
+      final canAdd =
+          category != null && !(state.activeFamily?.isGuest ?? false);
+      void add() => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => AddRecordScreen(category: category!),
+          ));
       centre = NetworkCentre(
         icon: _categoryIcon(categoryId, state),
         tag: 'CATEGORY',
         title: label,
         subtitle: _count(inCategory.length),
+        onTap: canAdd && inCategory.isEmpty ? add : null,
       );
       nodes = [
+        // An empty category offers to add its first record, on the map.
+        if (canAdd && inCategory.isEmpty)
+          NetworkNode(
+            key: 'add',
+            icon: Icons.add,
+            color: world.color,
+            code: 'NEW',
+            title: 'Add a record',
+            subtitle: 'Your first ${label.toLowerCase()} record',
+            onTap: add,
+          ),
         for (final r in shown)
           NetworkNode(
             key: r.id,
@@ -205,6 +224,7 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
         );
       }
       actions = [
+        if (canAdd) _Pill(label: 'Add a record', primary: true, onTap: add),
         _Pill(label: 'All worlds', onTap: _showWorlds),
         if (category != null) ...[
           _Pill(
@@ -375,7 +395,11 @@ class _FamilyUniverseScreenState extends State<FamilyUniverseScreen> {
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  for (final t in category.types) Chip(label: Text(t)),
+                  for (final t in typedFormsEnabled &&
+                          category.pickableTypes.isNotEmpty
+                      ? [for (final p in category.pickableTypes) p.label]
+                      : category.types)
+                    Chip(label: Text(t)),
                 ],
               ),
               const SizedBox(height: 12),
@@ -426,7 +450,7 @@ NetworkCentre familyCentre(AppState state, List<Record> records,
 /// The six worlds around the family, with how much each holds.
 List<NetworkNode> worldNodes(
     List<Record> records, void Function(FamilyWorld) onTap) {
-  int countIn(String id) => records.where((r) => r.category == id).length;
+  int countIn(String id) => records.where((r) => shownCategory(r.category) == id).length;
   return [
     for (final w in familyWorlds)
       NetworkNode(
@@ -461,17 +485,47 @@ class _Pill extends StatelessWidget {
     required this.onTap,
     this.outlined = false,
     this.external = false,
+    this.primary = false,
   });
 
   final String label;
   final VoidCallback onTap;
   final bool outlined;
 
+  /// The main action: filled, with a "+".
+  final bool primary;
+
   /// Opens another screen (shows a small ↗).
   final bool external;
 
   @override
   Widget build(BuildContext context) {
+    if (primary) {
+      return Material(
+        color: networkAccent,
+        shape: const StadiumBorder(),
+        elevation: 1,
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.add, size: 16, color: Colors.white),
+                const SizedBox(width: 4),
+                Text(label,
+                    style: const TextStyle(
+                        fontSize: 13,
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600)),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return Material(
       color: Colors.white,
       shape: StadiumBorder(

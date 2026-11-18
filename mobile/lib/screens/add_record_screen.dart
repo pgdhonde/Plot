@@ -84,7 +84,8 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
   late bool _guided = widget.prefill.isEmpty && widget.document == null;
   int _step = 0;
 
-  bool get _canScan => widget.category.id == 'property';
+  bool get _canScan =>
+      propertyScanEnabled && widget.category.id == 'property';
 
   // ---- The one-page typed form (ADR-014) -----------------------------------
 
@@ -147,7 +148,7 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
       );
       if (problem != null) return '${f.label}: $problem';
     }
-    return secretProblem(_title.text);
+    return null;
   }
 
   Future<void> _attachFor(String prompt) async {
@@ -577,15 +578,23 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
   // The one-page typed form (ADR-014)
   // ---------------------------------------------------------------------------
 
-  Widget _typedBasics() => RecordBasicsCard(
-        nameController: _title,
+  Widget _typedBasics() => WideRow(
+        left: _typeChooser(),
+        right: WhoseDropdownCard(
+          value: _whose,
+          enabled: !_saving,
+          onChanged: (v) => setState(() => _whose = v),
+        ),
+      );
+
+  Widget _typeChooser() => TypeChooserCard(
         types: [for (final t in widget.category.pickableTypes) t.label],
-        type: _type?.label,
+        selected: _type?.label,
         enabled: !_saving,
-        typeError: _typeMissing,
-        onTypeChanged: (label) => setState(() {
-          _type = widget.category.pickableTypes
-              .firstWhere((t) => t.label == label);
+        error: _typeMissing,
+        onChanged: (label) => setState(() {
+          _type =
+              widget.category.pickableTypes.firstWhere((t) => t.label == label);
           _subtypeChosen = true;
           _typeMissing = false;
         }),
@@ -614,7 +623,6 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
           ..._memberNotice(),
           ..._documentSection(),
           _typedBasics(),
-          _whoseCard(),
           if (type == null)
             const Card(
               margin: EdgeInsets.only(bottom: 14),

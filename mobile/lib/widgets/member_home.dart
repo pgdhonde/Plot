@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/connected_information_registry.dart';
+import '../core/features.dart';
 import '../core/life_pillars.dart';
 import '../models/models.dart';
 import '../screens/category_detail_screen.dart';
@@ -48,8 +49,8 @@ class MemberHome extends StatelessWidget {
       if (!seen.add(id)) continue;
       final c = byId[id];
       if (c == null) continue;
-      final yours = mine.where((r) => r.category == id).length;
-      final theirs = shared.where((r) => r.category == id).length;
+      final yours = mine.where((r) => shownCategory(r.category) == id).length;
+      final theirs = shared.where((r) => shownCategory(r.category) == id).length;
       if (yours + theirs > 0) tiles.add((c, yours, theirs));
     }
     final total = mine.length + shared.length;

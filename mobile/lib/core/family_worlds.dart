@@ -64,7 +64,7 @@ const familyWorlds = [
     color: Color(0xFF8467B9),
     categories: [
       WorldCategory('Insurance', 'insurance'),
-      WorldCategory('Medical', 'health'),
+      WorldCategory('Medical records', 'health'),
       WorldCategory('Will & succession', 'wills'),
     ],
     alsoIncludes: ['history', 'emergency'],

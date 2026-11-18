@@ -200,7 +200,7 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
       );
       if (problem != null) return '${f?.label ?? k}: $problem';
     }
-    return secretProblem(_title.text);
+    return null;
   }
 
   /// Applies link field changes: removes replaced links, adds new ones.
@@ -560,29 +560,36 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
           ),
           const SizedBox(height: 16),
           ..._lockedNotice(),
-          RecordBasicsCard(
-            nameController: _title,
-            types: [for (final t in _typeChoices) t.label],
-            type: type?.label,
-            enabled: !_saving,
-            onTypeChanged: (label) => setState(() {
-              final next = _typeChoices.firstWhere((t) => t.label == label);
-              _type = next;
-              _subtype = next.label;
-              for (final f in next.allFields) {
-                if (f.isLink) {
-                  _links.putIfAbsent(
-                      f.key, () => _savedLinks[f.linkName]?.toRecord);
+          WideRow(
+            left: TypeChooserCard(
+              types: [for (final t in _typeChoices) t.label],
+              selected: type?.label,
+              enabled: !_saving,
+              onChanged: (label) => setState(() {
+                final next = _typeChoices.firstWhere((t) => t.label == label);
+                _type = next;
+                _subtype = next.label;
+                for (final f in next.allFields) {
+                  if (f.isLink) {
+                    _links.putIfAbsent(
+                        f.key, () => _savedLinks[f.linkName]?.toRecord);
+                  }
                 }
-              }
-              final values = {
-                for (final e in _controllers.entries) e.key: e.value.text,
-              };
-              final open = revealedFor(next, values, links: _links);
-              if (open > _revealed) _revealed = open;
-            }),
+                final values = {
+                  for (final e in _controllers.entries) e.key: e.value.text,
+                };
+                final open = revealedFor(next, values, links: _links);
+                if (open > _revealed) _revealed = open;
+              }),
+            ),
+            right: _locked.contains(belongsToField)
+                ? const SizedBox.shrink()
+                : WhoseDropdownCard(
+                    value: _whose,
+                    enabled: !_saving,
+                    onChanged: (v) => setState(() => _whose = v),
+                  ),
           ),
-          ..._whoseCard(),
           if (type != null)
             TypedRecordForm(
               key: ValueKey(type.id),

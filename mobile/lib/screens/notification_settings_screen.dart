@@ -5,6 +5,7 @@ import '../core/api_client.dart';
 import '../core/reminder_service.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/simple_time_picker.dart';
 
 /// Reminder settings: phone reminders (scheduled on this device) and the
 /// daily email summary (sent by the server, counts only).
@@ -78,10 +79,10 @@ class _NotificationSettingsScreenState
   }
 
   Future<void> _pickTime() async {
-    final picked = await showTimePicker(
+    final picked = await showSimpleTimePicker(
       context: context,
       initialTime: TimeOfDay(hour: _time.$1, minute: _time.$2),
-      helpText: 'Usual reminder time',
+      title: 'Usual reminder time',
     );
     if (picked == null || !mounted) return;
     final state = context.read<AppState>();
@@ -99,7 +100,7 @@ class _NotificationSettingsScreenState
   }
 
   String get _timeText =>
-      TimeOfDay(hour: _time.$1, minute: _time.$2).format(context);
+      friendlyTime(TimeOfDay(hour: _time.$1, minute: _time.$2));
 
   static String _leadText(int days) => switch (days) {
         0 => 'On the due date only',
