@@ -9,21 +9,41 @@ name: Release
 #
 # Render runs the image as is ("Existing image" service); it builds nothing.
 
+#
+# Where each branch goes (nothing else is built or deployed):
+#   feat/tijori-full-app → image tag "latest"  → live    (RENDER_DEPLOY_HOOK)
+#   develop              → image tag "staging" → staging (RENDER_STAGING_DEPLOY_HOOK)
+
 on:
   push:
-    branches: [feat/tijori-full-app]
+    branches: [feat/tijori-full-app, develop]
     paths-ignore: ["tijori-engineering-governance/**", "**/*.md"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  TARGET: ${{ github.ref == 'refs/heads/feat/tijori-full-app' && 'live' || github.ref == 'refs/heads/develop' && 'staging' || 'none' }}
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # A manual run on any other branch stops here, before anything is built.
+  target:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only the release branch and develop deploy
+        run: |
+          if [ "$TARGET" = none ]; then
+            echo "Not a deploy branch: ${{ github.ref }}"; exit 1
+          fi
+          echo "Deploy target: $TARGET"
+
   backend:
+    needs: [target]
     uses: ./.github/workflows/backend-ci.yml
     with:
       release: true
@@ -31,6 +51,7 @@ jobs:
   # Includes web-build: built, nothing loaded from outside, sealed, check
   # codes listed, reproducible, real-browser checks; uploaded as an artifact.
   mobile:
+    needs: [target]
     uses: ./.github/workflows/mobile-ci.yml
 
   image:
@@ -94,20 +115,27 @@ jobs:
           TOKEN: ${{ secrets.GHCR_TOKEN }}
         run: |
           echo "$TOKEN" | docker login ghcr.io -u "${GITHUB_REPOSITORY_OWNER}" --password-stdin
-          docker tag "$IMAGE:${{ github.sha }}" "$IMAGE:latest"
+          # Live gets "latest"; develop gets "staging" and never "latest".
+          case "$TARGET" in
+            live) TAG=latest ;;
+            staging) TAG=staging ;;
+            *) echo "Not a deploy branch"; exit 1 ;;
+          esac
+          docker tag "$IMAGE:${{ github.sha }}" "$IMAGE:$TAG"
           docker push "$IMAGE:${{ github.sha }}"
-          docker push "$IMAGE:latest"
+          docker push "$IMAGE:$TAG"
 
-      # Set RENDER_DEPLOY_HOOK (repository secret) to the service's Deploy Hook
-      # URL to deploy automatically; without it the image is only published.
-      - name: Deploy to Render
+      # Repository secrets: RENDER_DEPLOY_HOOK (live service) and
+      # RENDER_STAGING_DEPLOY_HOOK (staging service). Without the matching
+      # one the image is only published.
+      - name: Deploy to Render (${{ env.TARGET }})
         env:
-          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+          HOOK: ${{ env.TARGET == 'live' && secrets.RENDER_DEPLOY_HOOK || env.TARGET == 'staging' && secrets.RENDER_STAGING_DEPLOY_HOOK || '' }}
         run: |
           if [ -z "$HOOK" ]; then
-            echo "RENDER_DEPLOY_HOOK not set: image published, not deployed."
+            echo "No deploy hook for $TARGET: image published, not deployed."
             exit 0
           fi
           IMG=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$IMAGE:${{ github.sha }}")
           curl -fsS -X POST "$HOOK&imgURL=$IMG" -o /dev/null
-          echo "Deploy started for $IMAGE:${{ github.sha }}"
+          echo "Deploy to $TARGET started for $IMAGE:${{ github.sha }}"
