@@ -92,7 +92,7 @@ class Settings(BaseSettings):
     # (HMAC of the email). It must never change once set, or old codes can't
     # be recomputed. Retention: years a consent row is kept before it may be
     # purged; 0 keeps rows for ever (until the legal period is decided).
-    consent_subject_secret: str = "dev-only-consent-secret-change-me-in-production"
+    consent_subject_secret: str = "dev-only-consent-secret-change-me-in-production"  # noqa: S105 - rejected outside dev
     consent_retention_years: int = 0
 
     @property

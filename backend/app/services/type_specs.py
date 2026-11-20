@@ -19,7 +19,7 @@ import re
 
 def T(label, aliases=(), e=(), h=(), a=(), docs=("", "", ""), via="", hidden=False):
     return dict(label=label, aliases=list(aliases), essential=list(e), helpful=list(h),
-                additional=list(a), docs=dict(zip(("essential", "helpful", "additional"), docs)),
+                additional=list(a), docs=dict(zip(("essential", "helpful", "additional"), docs, strict=True)),
                 via=via, hidden=hidden)
 
 SPECS = {
