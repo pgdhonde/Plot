@@ -23,8 +23,30 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // An alarm reminder (flutter_local_notifications full-screen intent)
+    // opens Tijori with this action. Only then may it show over the lock
+    // screen and turn the screen on (ADR-016); never for ordinary use.
+    private fun allowOverLockScreen(intent: Intent?) {
+        val alarm = intent?.action == "SELECT_NOTIFICATION"
+        setShowWhenLocked(alarm)
+        setTurnScreenOn(alarm)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        allowOverLockScreen(intent)
+    }
+
+    override fun onStop() {
+        // Once Tijori is out of sight, it never shows over the lock screen.
+        setShowWhenLocked(false)
+        setTurnScreenOn(false)
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        allowOverLockScreen(intent)
         // Android 13+: no snapshot of Tijori in the recent-apps list.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             setRecentsScreenshotEnabled(false)
