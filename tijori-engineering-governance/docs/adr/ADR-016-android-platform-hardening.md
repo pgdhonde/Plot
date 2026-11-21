@@ -59,3 +59,11 @@ minSdk changes.
 
 ## Independent approvals and date
 Product owner approval 2026-11-20. Real-device test pending.
+
+## Addendum (2026-11-21): minimum lowered to Android 9 (API 28) for now
+A tester's phone runs Android 9, which could not install the Android 10
+build. The minimum is lowered to Android 9 (API 28) temporarily, at the
+product owner's request, and is planned to return to Android 10 (API 29)
+later. Android 9 has received no security patches since early 2022; this is
+accepted as a temporary risk during testing. Android backup stays off, and
+lock-screen display stays limited to reminders. Both work on Android 9.

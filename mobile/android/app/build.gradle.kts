@@ -35,8 +35,9 @@ android {
         applicationId = "ai.tijori.tijori"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        // Android 10+ only (ADR-016): older versions get no security updates.
-        minSdk = 29
+        // Android 9+ for now (ADR-016 addendum, 2026-11-21): testers on
+        // Android 9. Planned to go back to Android 10 (29) later.
+        minSdk = 28
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
