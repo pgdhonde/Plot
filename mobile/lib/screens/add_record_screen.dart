@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../core/bill_parser.dart';
 import '../core/connected_information_registry.dart';
 import '../core/features.dart';
+import '../core/record_whose.dart';
 import '../core/property_document_parser.dart';
 import '../core/readiness.dart';
 import '../core/secret_guard.dart';
@@ -513,6 +514,8 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
   Widget _whoseCard() => WhoseCard(
         value: _whose,
         myName: context.read<AppState>().displayName,
+        family: familyWhoseChoices(context.read<AppState>().contacts,
+            context.read<AppState>().userId ?? ''),
         enabled: !_saving,
         onChanged: (v) => setState(() => _whose = v),
       );

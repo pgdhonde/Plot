@@ -4,10 +4,14 @@ import 'package:provider/provider.dart';
 import '../core/features.dart';
 import '../core/connected_information_registry.dart';
 import '../core/life_pillars.dart';
+import '../core/record_tags.dart';
+import '../core/record_whose.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/active_filters.dart';
 import '../widgets/home_widgets.dart' show showAddRecordPicker;
+import '../widgets/record_form.dart' show belongsToField;
 import '../widgets/tijori_ui.dart';
 import 'category_detail_screen.dart';
 import 'search_screen.dart';
@@ -30,12 +34,96 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
   /// The chosen pillar's id; null shows all of them.
   String? _pillar;
 
+  /// The chosen person's key; null shows everyone's records.
+  String? _person;
+
+  /// The chosen tag's [tagKey]; null shows every tag.
+  String? _tag;
+
+  /// Each record's "Belongs to" value, read on this device and kept in
+  /// memory ('' when unset). Keyed by record id.
+  final Map<String, String> _belongs = {};
+
+  /// Each record's tags, read the same way.
+  final Map<String, List<String>> _tagsOf = {};
+
+  /// The record objects [_belongs] was read from; a reloaded or edited
+  /// record is a new object and is read again.
+  final Map<String, Record> _readFrom = {};
+  bool _reading = false;
+
+  /// Some record couldn't be opened here (e.g. a browser not linked yet).
+  bool _cannotRead = false;
+
+  /// Reads whose each record is, one small detail at a time.
+  Future<void> _readWhose(List<Record> all) async {
+    if (_reading) return;
+    _reading = true;
+    final state = context.read<AppState>();
+    try {
+      for (final r in all) {
+        if (!mounted) return;
+        if (identical(_readFrom[r.id], r)) continue;
+        final who = await state.readRecordField(r, belongsToField);
+        final tags = await state.readRecordField(r, tagsField);
+        if (!mounted) return;
+        setState(() {
+          _readFrom[r.id] = r;
+          if (who == null) {
+            _cannotRead = true;
+          } else {
+            _belongs[r.id] = who;
+          }
+          if (tags != null) _tagsOf[r.id] = parseTags(tags);
+        });
+      }
+    } finally {
+      _reading = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final cats = state.visibleCategories;
     if (cats.isEmpty) {
       return const Center(child: CircularProgressIndicator());
+    }
+    final all = [...state.records, ...state.sharedInFamily];
+    if (all.any((r) => !identical(_readFrom[r.id], r)) && !_reading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _readWhose(all));
+    }
+    final resolver = WhoseResolver(
+      myUserId: state.userId ?? '',
+      myName: state.displayName,
+      contacts: state.contacts,
+    );
+    final personOf = {
+      for (final r in all)
+        r.id: resolver.resolve(
+          ownerUserId: r.ownerUserId,
+          ownerName: r.ownerName,
+          belongsTo: _belongs[r.id] ?? '',
+        ),
+    };
+    final people = whoseChoices(resolver, personOf.values);
+    final person = people.where((p) => p.key == _person).firstOrNull;
+    final tags = allTags([for (final r in all) _tagsOf[r.id] ?? const []]);
+    final tag = tags.where((t) => tagKey(t) == _tag).firstOrNull;
+    bool tagged(Record r) =>
+        tag == null ||
+        (_tagsOf[r.id] ?? const []).any((t) => tagKey(t) == _tag);
+    // Records shown on the tiles: everyone's, or only the chosen person's
+    // and/or only those with the chosen tag.
+    final mine = [
+      for (final r in all)
+        if ((person == null || personOf[r.id] == person) && tagged(r)) r,
+    ];
+    final narrowed = person != null || tag != null;
+    final perCategory = <String, int>{};
+    for (final r in mine) {
+      final id = shownCategory(r.category);
+      perCategory[id] = (perCategory[id] ?? 0) + 1;
     }
     final q = _query.trim().toLowerCase();
     final scores = {
@@ -65,17 +153,19 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
     List<Category> categoriesOf(LifePillar p) => [
           for (final id in p.categoryIds)
             if (byId[id] case final c?)
-              if (q.isEmpty || c.name.toLowerCase().contains(q)) c,
+              if ((q.isEmpty || c.name.toLowerCase().contains(q)) &&
+                  // With a person or tag chosen, only categories with
+                  // matching records.
+                  (!narrowed || (perCategory[c.id] ?? 0) > 0))
+                c,
         ];
     final shownCount =
         visible.fold<int>(0, (n, p) => n + categoriesOf(p).length);
     final shownIds = {
       for (final p in visible) ...categoriesOf(p).map((c) => c.id),
     };
-    final recordCount = [
-      ...state.records,
-      ...state.sharedInFamily,
-    ].where((r) => shownIds.contains(r.category)).length;
+    final recordCount =
+        mine.where((r) => shownIds.contains(shownCategory(r.category))).length;
     final wide = MediaQuery.sizeOf(context).width >= 760;
 
     final actions = [
@@ -144,9 +234,20 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
         ),
         const SizedBox(height: 6),
         Text(
-          selected?.description.isNotEmpty == true
-              ? selected!.description
-              : 'Everything your family needs, organised in one place.',
+          narrowed
+              ? '${[
+                  if (person != null)
+                    person.isMe
+                        ? 'Everything in your name'
+                        : 'Everything that belongs to ${person.label}',
+                  if (tag != null)
+                    person == null
+                        ? 'Everything tagged "$tag"'
+                        : 'tagged "$tag"',
+                ].join(', ')}.'
+              : selected?.description.isNotEmpty == true
+                  ? selected!.description
+                  : 'Everything your family needs, organised in one place.',
           style: const TextStyle(color: TijoriTheme.muted, fontSize: 13.5),
         ),
       ],
@@ -204,19 +305,81 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
                 ),
               ),
               const SizedBox(height: 14),
-              TextField(
-                onChanged: (v) => setState(() => _query = v),
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.search),
-                  hintText: 'Search categories…',
-                  isDense: true,
-                ),
+              Builder(builder: (context) {
+                final searchBox = TextField(
+                  onChanged: (v) => setState(() => _query = v),
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.search),
+                    hintText: 'Search categories…',
+                    isDense: true,
+                  ),
+                );
+                final whose = _WhoseDropdown(
+                  people: people,
+                  value: person?.key,
+                  enabled: !_cannotRead,
+                  onChanged: (k) => setState(() => _person = k),
+                );
+                final tagBox = _TagDropdown(
+                  tags: tags,
+                  value: tag == null ? null : tagKey(tag),
+                  enabled: !_cannotRead,
+                  onChanged: (k) => setState(() => _tag = k),
+                );
+                return wide
+                    ? Row(children: [
+                        Expanded(flex: 3, child: searchBox),
+                        const SizedBox(width: 10),
+                        Expanded(flex: 2, child: whose),
+                        const SizedBox(width: 10),
+                        Expanded(flex: 2, child: tagBox),
+                      ])
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          searchBox,
+                          const SizedBox(height: 10),
+                          Row(children: [
+                            Expanded(child: whose),
+                            const SizedBox(width: 8),
+                            Expanded(child: tagBox),
+                          ]),
+                        ],
+                      );
+              }),
+              ActiveFilters(
+                filters: [
+                  if (person != null)
+                    ActiveFilter('Family: ${person.label}',
+                        () => setState(() => _person = null)),
+                  if (tag != null)
+                    ActiveFilter(
+                        'Tag: $tag', () => setState(() => _tag = null)),
+                ],
+                onClearAll: () => setState(() {
+                  _person = null;
+                  _tag = null;
+                }),
               ),
-              if (shownCount == 0)
+              if (_cannotRead)
                 const Padding(
-                  padding: EdgeInsets.only(top: 22),
-                  child: Text('No categories match.',
-                      style: TextStyle(color: TijoriTheme.muted)),
+                  padding: EdgeInsets.only(top: 6),
+                  child: Text('Link this device to filter by person.',
+                      style:
+                          TextStyle(color: TijoriTheme.muted, fontSize: 12.5)),
+                ),
+              if (shownCount == 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: 22),
+                  child: Text(
+                      person != null && tag == null && q.isEmpty
+                          ? (person.isMe
+                              ? 'Nothing is in your name yet.'
+                              : 'Nothing belongs to ${person.label} yet.')
+                          : narrowed && q.isEmpty
+                              ? 'No records match these filters.'
+                              : 'No categories match.',
+                      style: const TextStyle(color: TijoriTheme.muted)),
                 ),
               for (final p in visible)
                 if (categoriesOf(p).isNotEmpty) ...[
@@ -241,7 +404,13 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
                     ),
                     children: [
                       for (final c in categoriesOf(p))
-                        _CategoryTile(category: c, score: scores[c.id]),
+                        _CategoryTile(
+                          category: c,
+                          score: narrowed ? null : scores[c.id],
+                          count: narrowed ? perCategory[c.id] ?? 0 : null,
+                          person: person,
+                          tag: tag,
+                        ),
                     ],
                   ),
                 ],
@@ -293,23 +462,112 @@ class _PillarChip extends StatelessWidget {
   }
 }
 
+/// "Whose: Everyone / Me (Pournima) / Asha (Spouse) …" on Kya Hai.
+class _WhoseDropdown extends StatelessWidget {
+  const _WhoseDropdown({
+    required this.people,
+    required this.value,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final List<WhosePerson> people;
+  final String? value;
+  final bool enabled;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return DropdownButtonFormField<String?>(
+      key: const Key('kya-hai-whose'),
+      // ignore: deprecated_member_use
+      value: value,
+      isExpanded: true,
+      decoration: const InputDecoration(
+        isDense: true,
+        labelText: 'Whose',
+        prefixIcon: Icon(Icons.person_outline),
+      ),
+      items: [
+        const DropdownMenuItem<String?>(value: null, child: Text('Everyone')),
+        for (final p in people)
+          DropdownMenuItem<String?>(
+            value: p.key,
+            child: Text(p.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: enabled ? onChanged : null,
+    );
+  }
+}
+
+/// "Tag: Any tag / Monetise / Renew …" on Kya Hai.
+class _TagDropdown extends StatelessWidget {
+  const _TagDropdown({
+    required this.tags,
+    required this.value,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final List<String> tags;
+  final String? value;
+  final bool enabled;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return DropdownButtonFormField<String?>(
+      key: const Key('kya-hai-tag'),
+      // ignore: deprecated_member_use
+      value: value,
+      isExpanded: true,
+      decoration: const InputDecoration(
+        isDense: true,
+        labelText: 'Tag',
+        prefixIcon: Icon(Icons.sell_outlined),
+      ),
+      items: [
+        const DropdownMenuItem<String?>(value: null, child: Text('Any tag')),
+        for (final t in tags)
+          DropdownMenuItem<String?>(
+            value: tagKey(t),
+            child: Text(t, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: enabled && tags.isNotEmpty ? onChanged : null,
+    );
+  }
+}
+
 class _CategoryTile extends StatelessWidget {
-  const _CategoryTile({required this.category, this.score});
+  const _CategoryTile(
+      {required this.category,
+      this.score,
+      this.count,
+      this.person,
+      this.tag});
   final Category category;
 
   /// Readiness of this category, when it has records.
   final int? score;
 
+  /// The chosen person's records here; null counts my own as before.
+  final int? count;
+  final WhosePerson? person;
+  final String? tag;
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    final count = state.recordsForCategory(category.id).length;
+    final count = this.count ?? state.recordsForCategory(category.id).length;
     return Surface(
       radius: 18,
       padding: const EdgeInsets.all(15),
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute(
-            builder: (_) => CategoryDetailScreen(category: category)),
+            builder: (_) => CategoryDetailScreen(
+                category: category, initialPerson: person, initialTag: tag)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -339,7 +597,7 @@ class _CategoryTile extends StatelessWidget {
                     '${score == null || !readinessEnabled ? '' : ' · $score% ready'}',
             style: const TextStyle(color: Color(0xFF939CAD), fontSize: 11.5),
           ),
-          if (readinessEnabled) ...[
+          if (readinessEnabled && this.count == null) ...[
             const SizedBox(height: 8),
             ProgressTrack(value: (score ?? 0) / 100, height: 5),
           ],

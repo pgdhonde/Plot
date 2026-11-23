@@ -36,6 +36,7 @@ import '../models/record_link_models.dart';
 import '../core/family_plan.dart';
 
 import '../core/readiness.dart';
+import '../core/record_tags.dart';
 
 import '../core/push_service.dart';
 
@@ -1340,6 +1341,7 @@ SecretKey? _userRootKey;// ignore: unused_field
 
     records = [];
     sharedInFamily = [];
+    _fieldCache.clear();
     plan = FamilyPlan();
     // Decrypted task, instruction and contact text must not outlive the
     // session.
@@ -1435,6 +1437,7 @@ SecretKey? _userRootKey;// ignore: unused_field
 
     records = [];
     sharedInFamily = [];
+    _fieldCache.clear();
     plan = FamilyPlan();
     // Decrypted task, instruction and contact text must not outlive the
     // session.
@@ -1636,6 +1639,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     activeFamily = family;
     records = [];
     sharedInFamily = [];
+    _fieldCache.clear();
     plan = FamilyPlan();
     notifyListeners();
     await loadRecords();
@@ -1902,6 +1906,46 @@ SecretKey? _userRootKey;// ignore: unused_field
     }
     return output;
   }
+
+  /// One detail of each record, read on this device for filters (e.g. whose
+  /// a record is). Kept in memory only and cleared on lock, sign-out and
+  /// family switch. The nonce spots a value that was edited since.
+  final Map<String, (String, String)> _fieldCache = {};
+
+  /// [record]'s [fieldKey] value ('' when it has none), or null when this
+  /// device can't open it.
+  Future<String?> readRecordField(Record record, String fieldKey) async {
+    final field =
+        record.fields.where((f) => f.fieldKey == fieldKey).firstOrNull;
+    if (field == null || field.wrappedDek.isEmpty) return '';
+    final cacheKey = '${record.id}|$fieldKey';
+    final cached = _fieldCache[cacheKey];
+    if (cached != null && cached.$1 == field.nonce) return cached.$2;
+    try {
+      final (keyPair, _) = _identity();
+      final senders = await _ownerSenders(
+          record.ownerUserId, record.ownerPublicKey,
+          name: record.ownerName);
+      final value = (await crypto.decryptField(
+        recordId: record.id,
+        field: field,
+        recipientKeyPair: keyPair,
+        senders: senders,
+      ))
+          .trim();
+      _fieldCache[cacheKey] = (field.nonce, value);
+      return value;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Every tag used on records in the active family that this device can
+  /// open, for suggestions and filters. Read on this device only.
+  Future<List<String>> familyTags() async => allTags([
+        for (final r in [...records, ...sharedInFamily])
+          parseTags(await readRecordField(r, tagsField)),
+      ]);
 
   /// A vendor delivery's fields, for review in the inbox. Vendors have no
   /// registered key, so these are shown as unverified.
@@ -2877,6 +2921,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     }
     locked = true;
     revealAllowed = false;
+    _fieldCache.clear();
     _wentAway = null;
     _userRootKey = null;
     _accountKeyPair = null;

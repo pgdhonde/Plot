@@ -4,12 +4,16 @@ import 'package:provider/provider.dart';
 import '../core/features.dart';
 import '../core/connected_information_registry.dart';
 import '../core/life_pillars.dart';
+import '../core/record_tags.dart';
+import '../core/record_whose.dart';
 import '../models/models.dart';
 import '../models/share_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/active_filters.dart';
 import '../widgets/activity_widgets.dart';
 import '../widgets/record_form.dart';
+import '../widgets/record_tags_card.dart' show TagPill;
 import '../widgets/share_widgets.dart';
 import '../widgets/tijori_ui.dart';
 import 'add_record_screen.dart';
@@ -21,8 +25,18 @@ const _attentionBelow = 50;
 /// its value, readiness, what to do next and who does it. Names and values
 /// are decrypted on this device only.
 class CategoryDetailScreen extends StatefulWidget {
-  const CategoryDetailScreen({super.key, required this.category});
+  const CategoryDetailScreen(
+      {super.key,
+      required this.category,
+      this.initialPerson,
+      this.initialTag});
   final Category category;
+
+  /// Opens already filtered to this person (from Kya Hai's filter).
+  final WhosePerson? initialPerson;
+
+  /// Opens already filtered to this tag (from Kya Hai's filter).
+  final String? initialTag;
 
   @override
   State<CategoryDetailScreen> createState() => _CategoryDetailScreenState();
@@ -30,7 +44,19 @@ class CategoryDetailScreen extends StatefulWidget {
 
 class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
   final _search = TextEditingController();
-  String _whose = _all;
+
+  /// [_all] or a [WhosePerson.key].
+  late String _whose = widget.initialPerson?.key ?? _all;
+
+  /// Each record's "Belongs to" value, read on this device ('' when unset).
+  final _belongs = <String, String>{};
+
+  /// Each record's tags, read on this device.
+  final _tags = <String, List<String>>{};
+
+  /// The chosen tag's [tagKey]; null shows every record.
+  late String? _tag =
+      widget.initialTag == null ? null : tagKey(widget.initialTag!);
   String _attention = _all;
   String _sort = _sortAttention;
 
@@ -64,6 +90,19 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
   Future<void> _load() async {
     final state = context.read<AppState>();
     final own = state.recordsForCategory(widget.category.id);
+    // Whose each record is first (one small detail each, usually already
+    // read by Kya Hai), so the person filter is right straight away.
+    for (final r in [...own, ...state.sharedForCategory(widget.category.id)]) {
+      if (!mounted) return;
+      final who = await state.readRecordField(r, belongsToField);
+      final tags = await state.readRecordField(r, tagsField);
+      if (mounted) {
+        setState(() {
+          if (who != null) _belongs[r.id] = who;
+          if (tags != null) _tags[r.id] = parseTags(tags);
+        });
+      }
+    }
     for (final r in own) {
       if (!mounted) return;
       try {
@@ -96,6 +135,7 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
   void _reset() => setState(() {
         _search.clear();
         _whose = _all;
+        _tag = null;
         _attention = _all;
         _sort = _sortAttention;
       });
@@ -107,14 +147,44 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
     final pillar = lifePillars
         .where((p) => p.categoryIds.contains(category.id))
         .firstOrNull;
+    final resolver = WhoseResolver(
+      myUserId: state.userId ?? '',
+      myName: state.displayName,
+      contacts: state.contacts,
+    );
     final views = [
       for (final r in state.recordsForCategory(category.id))
-        _view(state, r, shared: false),
+        _view(state, r, resolver, shared: false),
       for (final r in state.sharedForCategory(category.id))
-        _view(state, r, shared: true),
+        _view(state, r, resolver, shared: true),
     ];
-    final whoseOptions = {for (final v in views) v.whose}.toList()..sort();
-    if (_whose != _all && !whoseOptions.contains(_whose)) _whose = _all;
+    // People with records here, plus the one chosen on Kya Hai (kept while
+    // the records are still being read).
+    final people = <String, String>{
+      for (final v in views) v.person.key: v.person.label,
+      if (widget.initialPerson case final p?) p.key: p.label,
+    };
+    final whoseOptions = people.keys.toList()
+      ..sort((a, b) => a == 'me'
+          ? -1
+          : b == 'me'
+              ? 1
+              : people[a]!.toLowerCase().compareTo(people[b]!.toLowerCase()));
+    if (_whose != _all && !people.containsKey(_whose)) _whose = _all;
+
+    // This category's tags, with how many records carry each.
+    final tagCounts = <String, int>{};
+    final tagNames = <String, String>{};
+    for (final v in views) {
+      for (final t in v.tags) {
+        tagCounts[tagKey(t)] = (tagCounts[tagKey(t)] ?? 0) + 1;
+        tagNames.putIfAbsent(tagKey(t), () => t);
+      }
+    }
+    if (widget.initialTag case final t? when !tagNames.containsKey(tagKey(t))) {
+      tagNames[tagKey(t)] = t; // still being read
+    }
+    final tagList = tagNames.keys.toList()..sort();
 
     final query = _search.text.trim().toLowerCase();
     final shown = [
@@ -122,8 +192,10 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
         if ((query.isEmpty ||
                 v.title.toLowerCase().contains(query) ||
                 v.whose.toLowerCase().contains(query) ||
+                v.tags.any((t) => tagKey(t).contains(query)) ||
                 v.record.subtype.toLowerCase().contains(query)) &&
-            (_whose == _all || v.whose == _whose) &&
+            (_whose == _all || v.person.key == _whose) &&
+            (_tag == null || v.tags.any((t) => tagKey(t) == _tag)) &&
             (_attention == _all || (_attention == _needs) == v.needsAttention))
           v,
     ]..sort(switch (_sort) {
@@ -137,6 +209,7 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
     final attention = views.where((v) => v.needsAttention).length;
     final filtered = query.isNotEmpty ||
         _whose != _all ||
+        _tag != null ||
         _attention != _all ||
         _sort != _sortAttention;
     final wide = MediaQuery.sizeOf(context).width >= 760;
@@ -162,6 +235,7 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
       label: 'Whose',
       value: _whose,
       options: [_all, ...whoseOptions],
+      labels: people,
       onChanged: (v) => setState(() => _whose = v),
     );
     final attentionFilter = _Filter(
@@ -184,6 +258,35 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
       onPressed: filtered ? _reset : null,
       child: const Text('Reset'),
     );
+    // "Tags: [All] [Monetise · 2] [Sell · 1]": tap one to show only those.
+    final tagRow = tagList.isEmpty
+        ? null
+        : Wrap(
+            key: const Key('category-tags'),
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text('Tags',
+                  style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13,
+                      color: TijoriTheme.muted)),
+              const SizedBox(width: 2),
+              ChoiceChip(
+                label: const Text('All'),
+                selected: _tag == null,
+                onSelected: (_) => setState(() => _tag = null),
+              ),
+              for (final k in tagList)
+                ChoiceChip(
+                  avatar: const Icon(Icons.sell_outlined, size: 14),
+                  label: Text('${tagNames[k]} · ${tagCounts[k] ?? 0}'),
+                  selected: _tag == k,
+                  onSelected: (on) => setState(() => _tag = on ? k : null),
+                ),
+            ],
+          );
 
     return Scaffold(
       appBar: AppBar(
@@ -315,6 +418,21 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
                       ],
                     ),
                   ],
+                  if (tagRow != null) ...[
+                    const SizedBox(height: 12),
+                    tagRow,
+                  ],
+                  ActiveFilters(
+                    filters: [
+                      if (_whose != _all && people[_whose] != null)
+                        ActiveFilter('Family: ${people[_whose]}',
+                            () => setState(() => _whose = _all)),
+                      if (_tag != null && tagNames[_tag] != null)
+                        ActiveFilter('Tag: ${tagNames[_tag]}',
+                            () => setState(() => _tag = null)),
+                    ],
+                    onClearAll: _reset,
+                  ),
                 ],
                 const SizedBox(height: 16),
                 if (views.isEmpty)
@@ -351,20 +469,23 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
     );
   }
 
-  _RecordView _view(AppState state, Record r, {required bool shared}) {
+  _RecordView _view(AppState state, Record r, WhoseResolver resolver,
+      {required bool shared}) {
     final values = _values[r.id];
+    final person = resolver.resolve(
+      ownerUserId: r.ownerUserId,
+      ownerName: r.ownerName,
+      belongsTo: _belongs[r.id] ?? values?[belongsToField] ?? '',
+    );
     final readiness = state.readiness.forRecord(r);
     final open = [
       for (final a in state.activities)
         if (a.recordId == r.id && !a.isDone) a,
     ]..sort(
         (a, b) => (a.due ?? DateTime(9999)).compareTo(b.due ?? DateTime(9999)));
-    final belongsTo = values?[belongsToField]?.trim() ?? '';
-    final whose = belongsTo.isNotEmpty
-        ? belongsTo
-        : shared
-            ? (r.ownerName.isEmpty ? 'Shared with you' : r.ownerName)
-            : (state.displayName.isEmpty ? 'You' : state.displayName);
+    final whose = person.isMe
+        ? (state.displayName.isEmpty ? 'You' : state.displayName)
+        : person.label;
     String? value;
     for (final f in valueFieldsByCategory[r.category] ?? const <String>[]) {
       value = formatAmount(values?[f]);
@@ -377,6 +498,8 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
       record: r,
       title: r.title.isEmpty ? widget.category.name : r.title,
       whose: whose,
+      person: person,
+      tags: _tags[r.id] ?? parseTags(values?[tagsField]),
       value: value,
       score: readiness.score,
       gaps: readiness.missing.length,
@@ -443,6 +566,8 @@ class _RecordView {
     required this.record,
     required this.title,
     required this.whose,
+    required this.person,
+    required this.tags,
     required this.value,
     required this.score,
     required this.gaps,
@@ -458,6 +583,12 @@ class _RecordView {
   final Record record;
   final String title;
   final String whose;
+
+  /// Whose it is, for the filter (same people as Kya Hai's filter).
+  final WhosePerson person;
+
+  /// The record's own tags.
+  final List<String> tags;
   final String? value;
   final int score;
   final int gaps;
@@ -478,12 +609,16 @@ class _Filter extends StatelessWidget {
     required this.value,
     required this.options,
     required this.onChanged,
+    this.labels = const {},
   });
 
   final String label;
   final String value;
   final List<String> options;
   final ValueChanged<String> onChanged;
+
+  /// What to show for an option, when it differs from the option itself.
+  final Map<String, String> labels;
 
   @override
   Widget build(BuildContext context) {
@@ -497,7 +632,8 @@ class _Filter extends StatelessWidget {
         for (final o in options)
           DropdownMenuItem(
             value: o,
-            child: Text(o, maxLines: 1, overflow: TextOverflow.ellipsis),
+            child: Text(labels[o] ?? o,
+                maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
       ],
       onChanged: (v) => onChanged(v ?? _CategoryDetailScreenState._all),
@@ -619,6 +755,14 @@ class _RecordCard extends StatelessWidget {
                 color: scoreColor,
                 backgroundColor: const Color(0xFFEDEFF5),
               ),
+            ),
+          ],
+          if (v.tags.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [for (final t in v.tags) TagPill(t)],
             ),
           ],
           if (v.needsAttention || v.openTasks > 0 || v.shared) ...[

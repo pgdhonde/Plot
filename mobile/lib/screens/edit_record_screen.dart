@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../core/connected_information_registry.dart';
 import '../core/features.dart';
 import '../core/readiness.dart';
+import '../core/record_whose.dart';
 import '../core/secret_guard.dart';
 import '../models/models.dart';
 import '../models/record_link_models.dart';
@@ -474,8 +475,10 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
   List<Widget> _whoseCard() => [
         if (!_locked.contains(belongsToField))
           WhoseCard(
-            value: whoseOptions.contains(_whose) ? _whose : 'Someone else',
+            value: _whose,
             myName: context.read<AppState>().displayName,
+            family: familyWhoseChoices(context.read<AppState>().contacts,
+                context.read<AppState>().userId ?? ''),
             enabled: !_saving,
             onChanged: (v) => setState(() => _whose = v),
           ),

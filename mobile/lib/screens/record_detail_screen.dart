@@ -5,6 +5,7 @@ import '../core/features.dart';
 import '../core/connected_information_registry.dart';
 import '../core/family_worlds.dart';
 import '../core/readiness.dart';
+import '../core/record_tags.dart';
 import '../models/models.dart';
 import '../models/record_link_models.dart';
 import '../state/app_state.dart';
@@ -15,6 +16,7 @@ import '../widgets/category_experience.dart';
 import '../widgets/connected_information_section.dart';
 import '../widgets/flow_widgets.dart';
 import '../widgets/record_form.dart';
+import '../widgets/record_tags_card.dart';
 import '../widgets/typed_record_form.dart';
 import '../widgets/share_widgets.dart';
 import '../widgets/shared_files.dart';
@@ -69,7 +71,9 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
     if (values == null) return;
     final result = await Navigator.of(context).push<RecordEditResult>(
       MaterialPageRoute(
-        builder: (_) => EditRecordScreen(record: _record, values: values),
+        // Tags have their own card; the edit form leaves them as they are.
+        builder: (_) =>
+            EditRecordScreen(record: _record, values: withoutTags(values)),
       ),
     );
     if (result == null || !mounted) return;
@@ -157,6 +161,18 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
     });
   }
 
+  /// Saves the record's tags (encrypted like any detail).
+  Future<void> _saveTags(List<String> tags) async {
+    try {
+      await _saveDetails({tagsField: joinTags(tags)});
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text("Couldn't save the tags: $e")));
+      }
+    }
+  }
+
   void _goTo(RecordSpot spot) => switch (spot) {
         RecordSpot.edit => _edit(),
         RecordSpot.documents => _show(_Tab.documents),
@@ -187,6 +203,11 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
     final side = (width - (width >= 1100 ? 1180 : 760)) / 2;
     final gutter = side > 16 ? side : 16.0;
     final whose = _decrypted?[belongsToField];
+    final tags = parseTags(_decrypted?[tagsField]);
+    // Only the record's owner edits it, tags included, once it's open here.
+    final canTag =
+        r.ownerUserId == state.userId && (_decrypted?.isNotEmpty ?? false);
+    final shownValues = _decrypted == null ? null : withoutTags(_decrypted!);
 
     final open =
         state.activities.where((x) => x.recordId == r.id && !x.isDone).length;
@@ -194,12 +215,15 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
         Padding(padding: const EdgeInsets.only(bottom: 22), child: child);
     final content = switch (_tab) {
       _Tab.overview => [
+          if (canTag || tags.isNotEmpty)
+            gap(RecordTagsCard(
+                tags: tags, canEdit: canTag, onChanged: _saveTags)),
           // Property, Pets and Investments get their own living page; its
           // "Tijori noticed" card takes the completeness card's place.
-          if (CategoryExperience.supports(r.category) && _decrypted != null)
+          if (CategoryExperience.supports(r.category) && shownValues != null)
             gap(CategoryExperience(
               record: r,
-              values: _decrypted!,
+              values: shownValues,
               readiness: readiness,
               onSave: _saveDetails,
               onGo: _goTo,
@@ -211,7 +235,7 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
               onConnect: () => _show(_Tab.documents),
             )),
           gap(_DetailsCard(
-            values: _decrypted,
+            values: shownValues,
             onEdit: _edit,
             category: categoryLabel,
             type: r.subtype,

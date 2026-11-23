@@ -815,6 +815,7 @@ class WhoseCard extends StatelessWidget {
     required this.onChanged,
     this.enabled = true,
     this.myName = '',
+    this.family = const {},
   });
 
   final String value;
@@ -825,11 +826,23 @@ class WhoseCard extends StatelessWidget {
   /// Only the label changes; the stored value stays "Me".
   final String myName;
 
+  /// Family members by name → their relationship ('' if none). Choosing one
+  /// saves their name, so Kya Hai can show what belongs to whom.
+  final Map<String, String> family;
+
+  List<String> get _options => [
+        whoseOptions.first,
+        ...family.keys,
+        ...whoseOptions.skip(1),
+      ];
+
   String _label(String option) {
     final first = myName.trim().split(RegExp(r'\s+')).first;
-    return option == whoseOptions.first && first.isNotEmpty
-        ? '$option ($first)'
-        : option;
+    if (option == whoseOptions.first) {
+      return first.isNotEmpty ? '$option ($first)' : option;
+    }
+    final relation = family[option] ?? '';
+    return relation.isEmpty ? option : '$option ($relation)';
   }
 
   @override
@@ -848,10 +861,12 @@ class WhoseCard extends StatelessWidget {
           spacing: 8,
           runSpacing: 4,
           children: [
-            for (final option in whoseOptions)
+            for (final option in _options)
               ChoiceChip(
                 label: Text(_label(option)),
-                selected: value == option,
+                selected: _options.contains(value)
+                    ? value == option
+                    : option == whoseOptions.last,
                 onSelected: enabled ? (_) => onChanged(option) : null,
               ),
           ],
