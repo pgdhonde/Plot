@@ -164,6 +164,13 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       const SizedBox(height: 16),
                     ],
+                    if (state.sessionExpired && !_register) ...[
+                      const Text(
+                        'Your sign-in has ended. Please sign in again.',
+                        style: TextStyle(color: TijoriTheme.muted),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     if (state.webSessionEnded) ...[
                       const Text(
                         'Your web sign-in ended after 12 hours. Please sign '

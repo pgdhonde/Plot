@@ -96,6 +96,8 @@ class AppState extends ChangeNotifier {
     api.onDeviceRemoved = () => unawaited(_onDeviceRemoved());
     api.onWebSessionEnded = () => unawaited(_endWebSession());
     api.onPasswordChanged = () => unawaited(_onPasswordChanged());
+    api.onSessionExpired = () => unawaited(_onSessionExpired());
+    api.onTokensRenewed = (access, refresh) => store.saveTokens(access, refresh);
     // The door sounds choice is per device and needed before sign-in.
     unawaited(this.doorSounds.load(store));
   }
@@ -536,6 +538,7 @@ SecretKey? _userRootKey;// ignore: unused_field
 
 
     api.setToken(access);
+    api.setRefreshToken(refresh);
 
 
 
@@ -1004,6 +1007,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     email = (me['email'] ?? '') as String;
     store.scopeToUser(userId);
     await store.saveUserIdForEmail(email, userId!);
+    sessionExpired = false;
     if (AppPlatform.isWeb) {
       webSignedInAt ??= DateTime.now();
       webLastActivity = DateTime.now();
@@ -3088,6 +3092,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     final refresh = (res['refresh_token'] ?? '') as String;
     if (access.isEmpty) return;
     api.setToken(access);
+    api.setRefreshToken(refresh);
     await store.saveTokens(access, refresh);
   }
 
@@ -3733,6 +3738,24 @@ SecretKey? _userRootKey;// ignore: unused_field
     await logout();
     passwordChangedElsewhere = true;
     notifyListeners();
+  }
+
+  /// The sign-in could not be renewed (after 30 days, or refused): signed
+  /// out here. The keys on this device stay, so signing in again opens
+  /// everything without a backup code.
+  bool sessionExpired = false;
+  bool _expiring = false;
+
+  Future<void> _onSessionExpired() async {
+    if (!authenticated || _expiring) return;
+    _expiring = true;
+    try {
+      await logout();
+      sessionExpired = true;
+      notifyListeners();
+    } finally {
+      _expiring = false;
+    }
   }
 
   // ---------------------------------------------------------------------------
