@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy · Tijori.ai</title>
+<meta name="description" content="How Tijori.ai collects, uses, stores and protects personal data, and how you can control it.">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#111F44">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23263A74'/%3E%3Cpath d='M20 28v-6a12 12 0 0124 0v6' fill='none' stroke='%23fff' stroke-width='5'/%3E%3Crect x='14' y='28' width='36' height='24' rx='5' fill='%23fff'/%3E%3Ccircle cx='32' cy='40' r='4' fill='%23263A74'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --brand: #1C2435;
+    --ink: #20283A;
+    --muted: #5F6878;
+    --bg: #F7F8FA;
+    --line: #E6E9F0;
+    --accent: #4B60E3;
+    --accent-ink: #3754BF;
+    --soft: #EFF2FF;
+    --hero-1: #111F44;
+    --hero-2: #263A74;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", sans-serif;
+    color: var(--ink); background: var(--bg); line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent-ink); }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 0 20px; }
+
+  header.top { position: sticky; top: 0; z-index: 10; background: rgba(17, 31, 68, 0.95); color: #fff; }
+  header.top .bar { max-width: 1080px; margin: 0 auto; padding: 0 20px; display: flex; align-items: center; gap: 16px; height: 64px; }
+  .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 19px; text-decoration: none; color: #fff; }
+  .logo svg { width: 30px; height: 30px; }
+  .top nav { margin-left: auto; display: flex; gap: 10px; }
+  .top nav a { color: #fff; text-decoration: none; font-weight: 600; font-size: 15px; padding: 8px 12px; border-radius: 10px; }
+  .top nav a:hover { background: rgba(255,255,255,0.1); }
+  .top nav a.solid { background: #fff; color: var(--hero-1); }
+  a:focus-visible { outline: 3px solid #FFD0B3; outline-offset: 2px; }
+
+  .hero { background: linear-gradient(135deg, var(--hero-1), var(--hero-2)); color: #fff; padding: 48px 0 40px; }
+  .hero h1 { margin: 0 0 8px; font-size: clamp(30px, 4.5vw, 44px); line-height: 1.15; }
+  .hero p { margin: 0; color: #DCE1F5; }
+
+  main { padding: 32px 0 56px; }
+  .summary { background: #fff; border: 1px solid var(--line); border-left: 5px solid var(--accent); border-radius: 16px; padding: 20px 24px; margin-bottom: 28px; }
+  .summary h2 { margin-top: 0; }
+  .toc { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 18px 24px; margin-bottom: 36px; }
+  .toc strong { color: var(--brand); }
+  .toc ol { margin: 8px 0 0; padding-left: 20px; columns: 2; column-gap: 32px; }
+  .toc li { break-inside: avoid; }
+  h2 { color: var(--brand); font-size: clamp(22px, 3vw, 28px); line-height: 1.25; margin: 44px 0 12px; scroll-margin-top: 80px; }
+  h3 { color: var(--brand); font-size: 19px; margin: 28px 0 8px; scroll-margin-top: 80px; }
+  p, li { font-size: 16.5px; }
+  ul { padding-left: 22px; }
+  li { margin: 4px 0; }
+
+  .table { overflow-x: auto; margin: 14px 0 8px; border: 1px solid var(--line); border-radius: 14px; background: #fff; }
+  table { border-collapse: collapse; width: 100%; min-width: 560px; font-size: 15.5px; }
+  th, td { text-align: left; vertical-align: top; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  th { background: var(--soft); color: var(--brand); font-weight: 700; }
+  tr:last-child td { border-bottom: 0; }
+  td:first-child { font-weight: 600; color: var(--brand); }
+
+  .contact { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 18px 24px; }
+
+  footer { border-top: 1px solid var(--line); padding: 28px 0 40px; color: var(--muted); font-size: 14.5px; }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 10px 24px; }
+  footer a { color: var(--ink); font-weight: 600; text-decoration: none; }
+
+  @media (max-width: 640px) {
+    .top nav a:not(.solid) { display: none; }
+    .toc ol { columns: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  @media print {
+    header.top, footer, .toc { display: none; }
+    .hero { background: none; color: #000; padding: 0; }
+    .hero p { color: #000; }
+    body { background: #fff; }
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="bar">
+    <a class="logo" href="/" aria-label="Tijori.ai home">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4B60E3"/><path d="M20 28v-6a12 12 0 0124 0v6" fill="none" stroke="#fff" stroke-width="5"/><rect x="14" y="28" width="36" height="24" rx="5" fill="#fff"/><circle cx="32" cy="40" r="4" fill="#4B60E3"/></svg>
+      Tijori.ai
+    </a>
+    <nav aria-label="Main">
+      <a href="https://app.tijori.in/">Sign in on the web</a>
+      <a class="solid" href="https://play.google.com/store/apps/details?id=ai.tijori.tijori">Get the app</a>
+    </nav>
+  </div>
+</header>
+
+<div class="hero">
+  <div class="wrap">
+    <h1>Privacy Policy</h1>
+    <p>Operated by Strategy Shastra Innovations Private Limited (brand: Tijori.ai) · Version 1.0 · Last revised 30 November 2026</p>
+  </div>
+</div>
+
+<main>
+  <div class="wrap">
+
+    <section class="summary" aria-labelledby="short">
+      <h2 id="short">In short</h2>
+      <ul>
+        <li>Tijori.ai is a digital vault for family documents and information. It is intended for people aged 18 and over, in India.</li>
+        <li>Your documents are encrypted on your device before they are uploaded. We cannot access them, and we cannot recover them for you.</li>
+        <li>Some details about your vault (record titles, categories, upload dates and file sizes) are not encrypted.</li>
+        <li>Our app and database are hosted on Render, and our database is in Singapore. Your data is stored outside India.</li>
+        <li>Our hosting provider takes backups automatically. Data you delete can stay in a backup for up to seven days.</li>
+        <li>We keep security logs and send app notifications.</li>
+        <li>We do not sell your Personal Data, show advertising, use analytics tools, or use your documents to train AI.</li>
+        <li>You can withdraw consent, and access, correct or delete your data, and contact our Grievance Officer, at any time.</li>
+      </ul>
+    </section>
+
+    <nav class="toc" aria-label="Contents">
+      <strong>Contents</strong>
+      <ol>
+        <li><a href="#notice">Notice</a></li>
+        <li><a href="#collect">How we collect and use your data</a></li>
+        <li><a href="#not">What we do not do</a></li>
+        <li><a href="#web">Website and web app</a></li>
+        <li><a href="#sharing">Sharing records with other people</a></li>
+        <li><a href="#choices">Your choices and access</a></li>
+        <li><a href="#transfer">Accountability and onward transfer</a></li>
+        <li><a href="#retention">Retention and deletion</a></li>
+        <li><a href="#security">Security</a></li>
+        <li><a href="#recourse">Recourse and enforcement</a></li>
+        <li><a href="#additional">Additional terms</a></li>
+        <li><a href="#contact">Contact us</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="notice">Notice</h2>
+    <p>Strategy Shastra Innovations Private Limited (“Tijori.ai”, “we”, “us”) provides this Privacy Policy to describe how we collect, use, transfer, store, secure and protect Personal Data in connection with the Tijori.ai mobile apps, web app and website (together, the “Service”). “Personal Data” means any data about an individual who is identifiable by or in relation to that data. This policy also describes how you can access and control your Personal Data, and how to complain.</p>
+    <p>We are a “body corporate” under the Information Technology Act, 2000 (the “IT Act”) and a “Data Fiduciary” under the Digital Personal Data Protection Act, 2023 (the “DPDP Act”). The IT Act and the Information Technology (Reasonable Security Practices and Procedures and Sensitive Personal Data or Information) Rules, 2011 (the “SPDI Rules”) apply to us now. The DPDP Act and the Digital Personal Data Protection Rules, 2025 (the “DPDP Rules”) will apply as each provision comes into force. Nothing in this policy limits any right you have under law.</p>
+    <p>The Service is intended for people in India. This policy should be read with our Terms of Service. Accepting the Terms and consenting to a use of your data are separate steps.</p>
+
+    <h2 id="collect">How we collect and use your data</h2>
+    <p>Tijori.ai processes three kinds of user data to deliver the Service: (i) Vault Data, (ii) Vault Details and (iii) Administrative Data.</p>
+
+    <h3>(i) Vault Data</h3>
+    <p>Vault Data is the content of the documents and records you store: files, photos, and the information you enter in records. It may include Personal Data about you and about other people, such as financial, health, identity and family information. Vault Data is encrypted on your device, using a key that stays under your control, before it is uploaded. Tijori.ai cannot access Vault Data. You can add, change and delete Vault Data at any time.</p>
+
+    <h3>(ii) Vault Details</h3>
+    <p>Vault Details are the information needed to display and organise your vault: record titles and types, categories, file sizes and upload dates, task titles and who they are assigned to, your family's name, the names, email addresses and relationships of people you add, and the names of your devices. Vault Details are not encrypted; the contents of your records and files, including file names, are encrypted. Record titles and categories can reveal what a record is, for example “Will” or “Medical report”. Use neutral record titles if this matters to you. We use Vault Details to display, organise and retrieve your records, and we keep them until you delete them.</p>
+
+    <h3>(iii) Administrative Data</h3>
+    <p>Administrative Data is the information we hold about your account and your use of the Service.</p>
+    <div class="table">
+      <table>
+        <thead>
+          <tr><th scope="col">Administrative Data</th><th scope="col">Includes</th><th scope="col">Why we use it</th><th scope="col">Basis</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Account and sign-in</td><td>Email address, name, and password (the password is stored only in hashed form, never in readable form), and the one-time codes sent to your email when you sign up, reset your password or recover your account</td><td>To create and secure your account and sign you in</td><td>Your consent</td></tr>
+          <tr><td>Sharing records</td><td>Invitations, who shared with whom, which records, permissions and changes</td><td>To run the sharing you choose</td><td>Your consent</td></tr>
+          <tr><td>Local sorting results</td><td>The category assigned to a document</td><td>To organise your documents</td><td>Your separate, optional consent</td></tr>
+          <tr><td>App notification data</td><td>Device token and notification settings</td><td>To send app notifications to your device</td><td>Your consent</td></tr>
+          <tr><td>Security logs</td><td>IP address, timestamps, login attempts and access events</td><td>To protect the Service, investigate incidents and meet security and legal requirements, including those of CERT-In</td><td>Legal obligation</td></tr>
+          <tr><td>Consent records</td><td>The purpose, notice version, your choice, the time and any withdrawal</td><td>To record and honour your choices and show compliance</td><td>Legal obligation</td></tr>
+          <tr><td>Support messages</td><td>What you send us and our replies</td><td>To help you and handle privacy requests</td><td>Your consent</td></tr>
+          <tr><td>Marketing preferences</td><td>Your opt-in or opt-out</td><td>To send promotional messages only if you opt in</td><td>Your optional consent</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="not">What we do not do</h2>
+    <ul>
+      <li>We do not sell your Personal Data.</li>
+      <li>We do not show advertising or build advertising profiles.</li>
+      <li>We do not use analytics, crash-reporting or tracking tools.</li>
+      <li>We do not use your Vault Data to train AI and do not send it to any AI service.</li>
+      <li>We do not currently take payments or collect payment details. If we introduce paid plans, we will update this policy first.</li>
+    </ul>
+
+    <h2 id="web">Website and web app</h2>
+    <p>The web app uses only technologies that are strictly necessary to keep you signed in and secure. We do not use cookies or similar technologies for analytics or advertising.</p>
+
+    <h2 id="sharing">Sharing records with other people</h2>
+    <p>You can share selected records with people you choose. A recipient needs a Tijori.ai account and must accept your invitation. View is the default.</p>
+    <p>You can change or remove a recipient’s access at any time. This ends access through the Service. We have no control over copies a recipient has downloaded, printed, photographed or shared, and we cannot remove them. If you delete your account, your shares end. Recipients can also decline an invitation and remove a share from their own account.</p>
+    <p>Before you upload or share information about another person, make sure you are entitled to. Being a relative, or holding a document, does not by itself give you that entitlement. If you are not a user but believe your Personal Data has been uploaded, contact our Grievance Officer.</p>
+
+    <h2 id="choices">Your choices and access</h2>
+    <p>Here is how to exercise your rights to access and control your Personal Data.</p>
+
+    <h3>Consent</h3>
+    <p>We ask for your consent before we process your Personal Data, one purpose at a time, using a box you tick yourself. Nothing is pre-ticked. Accepting the Terms of Service is separate from consenting to the use of your data. Where the SPDI Rules treat data as sensitive, such as passwords and financial information, we tell you before we collect it why we collect it, who receives it, and our name and address. You can decline to give it or withdraw your consent, in which case a feature that depends on it may stop working.</p>
+    <p>You can withdraw consent at any time in Privacy &amp; Data Controls in the app, or by writing to our Grievance Officer. Withdrawing is as easy as giving consent. It does not affect processing carried out before you withdrew, and it does not delete your vault. The core consent for running your account can be withdrawn only by deleting your account.</p>
+
+    <h3>Marketing preferences</h3>
+    <p>We send promotional messages only if you opt in. You can change your choice in Privacy &amp; Data Controls or by contacting us, and we stop within 24 hours. Service messages, such as sign-up codes and security alerts, are not marketing and continue while you have an account.</p>
+
+    <h3>Accessing, correcting and deleting your Personal Data</h3>
+    <p>You can view, correct and delete your records and delete your account in the app at any time. For any other request, contact our Grievance Officer. We verify your identity before acting. We cannot correct the contents of your encrypted documents ourselves. You can edit and re-upload them.</p>
+
+    <h3>Your rights</h3>
+    <p>Subject to applicable law, you have the right to:</p>
+    <ul>
+      <li>obtain a summary of the Personal Data we process about you and our processing of it;</li>
+      <li>correct, complete and update your Personal Data;</li>
+      <li>ask for erasure of your Personal Data;</li>
+      <li>withdraw your consent;</li>
+      <li>have your grievance redressed.</li>
+    </ul>
+    <p>We resolve grievances within one month of receiving them. On request, we will provide this policy in English or in any language listed in the Eighth Schedule to the Constitution of India.</p>
+
+    <h2 id="transfer">Accountability and onward transfer</h2>
+
+    <h3>Information sharing</h3>
+    <p>Except as described below, we do not share your Personal Data with third parties unless you have consented. We use service providers for the following:</p>
+    <ul>
+      <li><strong>Hosting and database:</strong> Render.</li>
+      <li><strong>Email codes and messages:</strong> Google (Gmail), to send sign-up, password reset and recovery codes to your email address.</li>
+      <li><strong>App notifications:</strong> Google Firebase Cloud Messaging (and Apple’s push service on iPhone), using your device’s notification token.</li>
+      <li><strong>Bank branch lookup:</strong> if you tap “Look up” next to an IFSC code in a bank record, your device sends only that code directly to Razorpay’s public IFSC directory (ifsc.razorpay.com) to fill in the bank and branch name. No other details from your record are sent, and it does not pass through our servers.</li>
+      <li><strong>App distribution:</strong> the Google Play Store and the Apple App Store, under their own policies. We do not send them your Vault Data.</li>
+    </ul>
+    <p>We do not currently verify mobile numbers by SMS. If we start, we will update this policy first.</p>
+    <p>To protect the confidentiality and security of your Personal Data, we have data processing terms in place with service providers that handle it. They may use it only to provide services to us. We remain responsible for Personal Data processed on our behalf.</p>
+    <p>We disclose Sensitive Personal Data or Information to a third party only with your prior consent, except where a Government agency is lawfully entitled to it. We cannot disclose the contents of your Vault Data, because we cannot read it.</p>
+    <p>We may provide Personal Data to a third party in connection with a merger, acquisition or transfer of the Service. That party must either keep honouring this policy or, if it proposes a material change affecting data collected earlier, tell you and ask for your consent first.</p>
+
+    <h3>International transfer and storage</h3>
+    <p>Our app and database are hosted on Render, and our database is located in Singapore. This means your Personal Data, including encrypted Vault Data, Vault Details and Administrative Data, is stored outside India. Render and our other providers may also access or process it from other countries where they operate. We make this transfer to provide the Service you have asked for, and we use providers that are required to protect your data.</p>
+
+    <h2 id="retention">Retention and deletion</h2>
+    <p>We keep Personal Data only for as long as we need it for the purposes in this policy, or as long as the law requires.</p>
+    <div class="table">
+      <table>
+        <thead>
+          <tr><th scope="col">Data</th><th scope="col">How long we keep it</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Vault Data, Vault Details, profile and preferences</td><td>Until you delete them or delete your account</td></tr>
+          <tr><td>Backups</td><td>Our hosting provider keeps continuous backups of our database. Data you delete stays in them until they age out, up to seven days after deletion.</td></tr>
+          <tr><td>App notification token</td><td>Until you turn off notifications or delete your account</td></tr>
+          <tr><td>Security logs</td><td>While your account exists, and for one year after your account is deleted, then deleted. We keep them longer only where the law requires it, or while an investigation or legal claim needs them.</td></tr>
+          <tr><td>Consent and withdrawal records</td><td>While your account exists, and for one year after your account is deleted, then deleted, unless the law requires longer.</td></tr>
+          <tr><td>Email address after account deletion</td><td>Not kept in readable form. Consent records hold only a one-way code made from it, for the same one-year period.</td></tr>
+          <tr><td>Marketing opt-out</td><td>A hashed entry, so we keep honouring your opt-out</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Backups</h3>
+    <p>Our hosting provider, Render, backs up our database automatically so that we can recover the Service after a failure. The backups are continuous, so the database can be restored to any moment within the provider’s recovery window, i.e. up to seven days. A database export created in the provider’s dashboard is also kept for up to seven days. When you delete data, it is removed from the live Service straight away, but it stays in these backups until they age out. We use backups only to recover the Service. If we restore one, we delete again anything you had already deleted.</p>
+
+    <h3>Deletion of vault records and accounts</h3>
+    <p>You may delete individual vault records or request deletion of your Tijori.ai account using the deletion controls made available through the Service. When you delete an individual record, it is removed from active storage in accordance with the Service’s deletion process. Account deletion initiates the deletion of the associated encrypted vault data and other information eligible for deletion, subject to any retention required or permitted by applicable law.</p>
+    <p>Deletion of encrypted vault data does not necessarily mean that every item of information associated with your account is deleted at the same moment. Certain account, consent or security logs may be retained for the periods described in this Policy where necessary for security, dispute resolution, legal compliance or accounting purposes. We will not retain personal data for longer than is necessary for the applicable purpose, subject to applicable legal requirements.</p>
+    <p>If you can no longer use the app, you can ask us to delete your account by writing to <a href="mailto:founder@tijori.ai?subject=Account%20deletion%20request">founder@tijori.ai</a> from the email address of your account.</p>
+    <p><strong>Copies outside the Service.</strong> Deletion does not remove copies held outside the Service by you or by people you shared records with.</p>
+
+    <h2 id="security">Security</h2>
+    <p>The security of your Personal Data is important to us. Your Vault Data is never sent to our servers without first being encrypted on your device. The key is generated on your device and stays under your control. We do not hold your key and have no master key or administrator override. No internet or electronic transmission and no system is ever fully secure. Risks remain, including lost or infected devices, stolen credentials and software faults. Vault Details are not encrypted, as explained above.</p>
+    <p>If you lose access to all your devices <strong>and</strong> you have no unused backup codes, your encrypted data cannot be recovered, by you or by us. Make your backup codes in <strong>More → Recovery</strong> in the app and keep your Emergency Kit somewhere safe. Resetting your password does not restore access to encrypted data on a new device.</p>
+    <p>Please keep your device, password and backup codes secure, never share them, and check sharing permissions before you grant access. If you have questions about security, contact us.</p>
+
+    <h2 id="recourse">Recourse and enforcement</h2>
+    <p>You may contact us about our practices or to make a complaint. Our Grievance Officer is:</p>
+    <div class="contact">
+      <strong>Prashant Dhonde</strong><br>
+      Data Protection Officer and Grievance Officer<br>
+      Strategy Shastra Innovations Private Limited (Tijori.ai)<br>
+      Email: <a href="mailto:founder@tijori.ai">founder@tijori.ai</a>
+    </div>
+    <p>We resolve grievances within one month of receiving them. Please do not send your password, backup codes or unnecessary copies of documents.</p>
+
+    <h2 id="additional">Additional terms</h2>
+
+    <h3>Minimum age</h3>
+    <p>The Service is not directed to, and is not intended to be used by, anyone under the age of 18. We do not offer child accounts and do not knowingly collect Personal Data from anyone under 18. If you become aware that someone under 18 has given us Personal Data, please contact us. If we become aware that someone under 18 has given us Personal Data, we will take steps to delete it. You may store records about your own children in your own vault, such as a birth certificate, if you are entitled to. That is Vault Data, which we cannot access.</p>
+
+    <h3>Updates to this Privacy Policy</h3>
+    <p>We may update this policy from time to time and will make the current version available in the app and on our website, with the “Last revised” date. If we make a material change, we will tell you in the app or by email before it takes effect. Where the law requires fresh consent, we will ask for it first. A new feature that uses your Personal Data in a new way will have its own notice and consent before it launches.</p>
+
+    <h2 id="contact">Contact us</h2>
+    <p>Email: <a href="mailto:founder@tijori.ai">founder@tijori.ai</a></p>
+
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a href="/">Home</a>
+    <a href="mailto:founder@tijori.ai">founder@tijori.ai</a>
+    <span>&copy; 2026 Strategy Shastra Innovations Private Limited (Tijori.ai)</span>
+  </div>
+</footer>
+
+</body>
+</html>
