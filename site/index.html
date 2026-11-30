@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tijori.ai: your family's important information, safe and ready</title>
+<meta name="description" content="Tijori keeps your family's insurance, property, bank accounts, investments, medical records and documents in one place, encrypted on your phone.">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#111F44">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23263A74'/%3E%3Cpath d='M20 28v-6a12 12 0 0124 0v6' fill='none' stroke='%23fff' stroke-width='5'/%3E%3Crect x='14' y='28' width='36' height='24' rx='5' fill='%23fff'/%3E%3Ccircle cx='32' cy='40' r='4' fill='%23263A74'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --brand: #1C2435;
+    --ink: #20283A;
+    --muted: #5F6878;
+    --bg: #F7F8FA;
+    --line: #E6E9F0;
+    --accent: #4B60E3;
+    --accent-ink: #3754BF;
+    --soft: #EFF2FF;
+    --hero-1: #111F44;
+    --hero-2: #263A74;
+    --hero-3: #4A519A;
+    --card: #FFFFFF;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", sans-serif;
+    color: var(--ink);
+    background: var(--bg);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+
+  /* Top bar */
+  header.top {
+    position: sticky; top: 0; z-index: 10;
+    background: rgba(17, 31, 68, 0.92);
+    backdrop-filter: saturate(140%) blur(8px);
+    color: #fff;
+  }
+  header.top .wrap { display: flex; align-items: center; gap: 16px; height: 64px; }
+  .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 19px; text-decoration: none; letter-spacing: 0.2px; }
+  .logo svg { width: 30px; height: 30px; }
+  .top nav { margin-left: auto; display: flex; gap: 10px; align-items: center; }
+  .top nav a { text-decoration: none; font-weight: 600; font-size: 15px; padding: 8px 12px; border-radius: 10px; }
+  .top nav a.ghost:hover { background: rgba(255,255,255,0.1); }
+  .top nav a.solid { background: #fff; color: var(--hero-1); }
+
+  /* Hero */
+  .hero {
+    background: linear-gradient(135deg, var(--hero-1), var(--hero-2) 55%, var(--hero-3));
+    color: #fff;
+    padding: 72px 0 84px;
+  }
+  .hero h1 { font-size: clamp(32px, 5vw, 52px); line-height: 1.12; margin: 0 0 20px; max-width: 760px; letter-spacing: -0.5px; }
+  .hero h1 em { font-style: italic; color: #C9D1FF; font-weight: 700; }
+  .hero p.lead { font-size: clamp(17px, 2vw, 20px); max-width: 680px; color: #DCE1F5; margin: 0 0 32px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 10px;
+    padding: 14px 22px; border-radius: 14px;
+    font-weight: 700; font-size: 16px; text-decoration: none;
+    transition: transform .15s ease, box-shadow .15s ease;
+  }
+  .btn:hover { transform: translateY(-1px); }
+  .btn:focus-visible, .top nav a:focus-visible { outline: 3px solid #FFD0B3; outline-offset: 2px; }
+  .btn.play { background: #fff; color: var(--hero-1); box-shadow: 0 8px 24px rgba(0,0,0,0.2); }
+  .btn.play svg { width: 22px; height: 22px; }
+  .btn.web { border: 2px solid rgba(255,255,255,0.55); color: #fff; }
+  .hero .note { margin-top: 18px; font-size: 14px; color: #B9C2E6; }
+
+  /* Sections */
+  section { padding: 72px 0; }
+  section.alt { background: #fff; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .overline { text-transform: uppercase; letter-spacing: 1.6px; font-size: 13px; font-weight: 700; color: var(--accent-ink); margin: 0 0 8px; }
+  h2 { font-size: clamp(26px, 3.4vw, 36px); line-height: 1.2; margin: 0 0 14px; color: var(--brand); letter-spacing: -0.3px; }
+  .sub { color: var(--muted); max-width: 640px; margin: 0 0 36px; font-size: 17px; }
+
+  .grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 18px;
+    padding: 24px; box-shadow: 0 8px 29px rgba(30, 49, 81, 0.04);
+  }
+  section.alt .card { background: var(--bg); }
+  .card h3 { margin: 14px 0 6px; font-size: 18px; color: var(--brand); }
+  .card p { margin: 0; color: var(--muted); font-size: 15.5px; }
+  .icon {
+    width: 44px; height: 44px; border-radius: 12px; background: var(--soft);
+    display: grid; place-items: center; color: var(--accent-ink);
+  }
+  .icon svg { width: 24px; height: 24px; }
+
+  /* Steps */
+  ol.steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); counter-reset: s; }
+  ol.steps li { counter-increment: s; background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 24px; }
+  ol.steps li::before {
+    content: counter(s); display: grid; place-items: center;
+    width: 36px; height: 36px; border-radius: 50%;
+    background: var(--accent); color: #fff; font-weight: 800; margin-bottom: 12px;
+  }
+  ol.steps strong { display: block; color: var(--brand); font-size: 17px; margin-bottom: 4px; }
+  ol.steps span { color: var(--muted); font-size: 15.5px; }
+
+  /* Planners */
+  .pro {
+    background: linear-gradient(135deg, var(--hero-1), var(--hero-2));
+    color: #fff; border-radius: 24px; padding: 40px;
+    display: flex; flex-wrap: wrap; gap: 24px; align-items: center; justify-content: space-between;
+  }
+  .pro h2 { color: #fff; }
+  .pro p { color: #DCE1F5; margin: 0; max-width: 620px; font-size: 17px; }
+  .pro .btn.play { flex-shrink: 0; }
+
+  footer { padding: 36px 0 48px; color: var(--muted); font-size: 14.5px; }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; }
+  footer nav { display: flex; flex-wrap: wrap; gap: 20px; }
+  footer a { text-decoration: none; font-weight: 600; color: var(--ink); }
+  footer a:hover { color: var(--accent-ink); }
+  footer .copy { margin-left: auto; }
+
+  @media (max-width: 640px) {
+    .top nav a.ghost { display: none; }
+    .hero { padding: 48px 0 60px; }
+    section { padding: 52px 0; }
+    .pro { padding: 28px; }
+    .btn { width: 100%; justify-content: center; }
+    footer .copy { margin-left: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    .btn { transition: none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a class="logo" href="/" aria-label="Tijori.ai home">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4B60E3"/><path d="M20 28v-6a12 12 0 0124 0v6" fill="none" stroke="#fff" stroke-width="5"/><rect x="14" y="28" width="36" height="24" rx="5" fill="#fff"/><circle cx="32" cy="40" r="4" fill="#4B60E3"/></svg>
+      Tijori.ai
+    </a>
+    <nav aria-label="Main">
+      <a class="ghost" href="https://app.tijori.in/">Sign in on the web</a>
+      <a class="solid" href="https://play.google.com/store/apps/details?id=ai.tijori.tijori">Get the app</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="wrap">
+      <h1>Your family's important information. <em>Safe, organised, and ready</em> when it's needed.</h1>
+      <p class="lead">Tijori keeps your family's insurance, property, bank accounts, investments, medical records and documents in one place. Everything is encrypted on your phone, so only you and the people you choose can read it.</p>
+      <div class="cta">
+        <a class="btn play" href="https://play.google.com/store/apps/details?id=ai.tijori.tijori">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#34A853" d="M3.6 1.8 13.8 12 3.6 22.2c-.4-.2-.6-.7-.6-1.2V3c0-.5.2-1 .6-1.2z"/><path fill="#FBBC04" d="m17.2 8.6-3.4 3.4 3.4 3.4 3.9-2.2c.9-.5.9-1.9 0-2.4z"/><path fill="#4285F4" d="M3.6 1.8c.3-.2.8-.2 1.2 0l12.4 6.8-3.4 3.4z"/><path fill="#EA4335" d="M13.8 12l3.4 3.4-12.4 6.8c-.4.2-.9.2-1.2 0z"/></svg>
+          Get it on Google Play
+        </a>
+        <a class="btn web" href="https://app.tijori.in/">Sign in on the web &rarr;</a>
+      </div>
+      <p class="note">New to Tijori? Create your account in the app; then you can also use it on a computer.</p>
+    </div>
+  </section>
+
+  <section id="why">
+    <div class="wrap">
+      <p class="overline">Why families use Tijori</p>
+      <h2>Everything your family needs to know, in one place</h2>
+      <p class="sub">No more searching through drawers, emails and old files when it matters most.</p>
+      <div class="grid">
+        <div class="card">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18M3 12h18M3 17h12"/></svg></div>
+          <h3>Everything in one place</h3>
+          <p>Policies, accounts, property papers, medical details and important contacts, organised by category.</p>
+        </div>
+        <div class="card">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0"/><path d="M16 4.5a3.5 3.5 0 010 7M18 14.5a6.5 6.5 0 013.5 5.5"/></svg></div>
+          <h3>Know what belongs to whom</h3>
+          <p>See at a glance which assets are in whose name, and tag what needs attention: renew, review, sell.</p>
+        </div>
+        <div class="card">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-4.5-7-10.5A4.5 4.5 0 0112 7a4.5 4.5 0 017 3.5C19 16.5 12 21 12 21z"/></svg></div>
+          <h3>Ready for the hard days</h3>
+          <p>Your family knows what exists and where to find it, without searching through drawers and emails.</p>
+        </div>
+        <div class="card">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12v7a1 1 0 001 1h14a1 1 0 001-1v-7"/><path d="M16 6l-4-4-4 4M12 2v13"/></svg></div>
+          <h3>Share only what you choose</h3>
+          <p>Give a family member access to one record, or even one detail, and take it back any time.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="security" class="alt">
+    <div class="wrap">
+      <p class="overline">Private by design</p>
+      <h2>Built so that even we can't read your information</h2>
+      <p class="sub">Your family's details are some of the most sensitive information you have. Tijori is built around that.</p>
+      <div class="grid">
+        <div class="card">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg></div>
+          <h3>Encrypted on your phone</h3>
+          <p>Your details are locked before they leave your device. Our servers store only encrypted data and can't read it.</p>
+        </div>
+        <div class="card">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3M16 7l3 3M14 9l2 2"/></svg></div>
+          <h3>Your keys stay with you</h3>
+          <p>Encryption keys are kept in your phone's secure hardware storage, not on our servers.</p>
+        </div>
+        <div class="card">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></div>
+          <h3>Documents read on your phone</h3>
+          <p>When Tijori reads text from a photo or PDF, it does it on your phone. Your documents aren't sent anywhere to be read.</p>
+        </div>
+        <div class="card">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="14" height="10" rx="1.5"/><path d="M6 18h6"/><rect x="17" y="8" width="5" height="12" rx="1.2"/></svg></div>
+          <h3>You control every device</h3>
+          <p>A computer can only open your information after you approve it from your phone, and you can remove any device instantly.</p>
+        </div>
+        <div class="card">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
+          <h3>Backup codes, not back doors</h3>
+          <p>If you lose your phone, your backup codes get you back in. No one else can, including us.</p>
+        </div>
+        <div class="card">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V5a2 2 0 012-2h9"/></svg></div>
+          <h3>A record of every consent</h3>
+          <p>Whenever you share, Tijori keeps a tamper-evident record of what you agreed to.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <p class="overline">How it works</p>
+      <h2>Get started in minutes</h2>
+      <p class="sub">Start on your phone, add what you know, and bring your family in when you're ready.</p>
+      <ol class="steps">
+        <li><strong>Install Tijori</strong><span>Get it from Google Play and create your account.</span></li>
+        <li><strong>Add your family's information</strong><span>Type it in, or photograph a document and let Tijori fill in the details.</span></li>
+        <li><strong>Invite your family</strong><span>Choose exactly what each person can see.</span></li>
+        <li><strong>Use it on a computer too</strong><span>Open app.tijori.in and link it to your phone with a QR code.</span></li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="planners" style="padding-top: 0">
+    <div class="wrap">
+      <div class="pro">
+        <div>
+          <p class="overline" style="color:#C9D1FF">For financial planners and CAs</p>
+          <h2>Help clients keep records their families can actually use</h2>
+          <p>Complete, organised records for your clients, without you or Tijori ever holding their unencrypted data.</p>
+        </div>
+        <a class="btn play" href="mailto:founder@tijori.ai?subject=Tijori%20for%20planners">Talk to us &rarr;</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <strong style="color: var(--brand)">Tijori.ai</strong>
+    <nav aria-label="Footer">
+      <a href="/privacy.html">Privacy policy</a>
+      <a href="mailto:founder@tijori.ai">founder@tijori.ai</a>
+      <a href="https://app.tijori.in/">Sign in on the web</a>
+    </nav>
+    <span class="copy">&copy; 2026 Tijori.ai</span>
+  </div>
+</footer>
+
+</body>
+</html>
