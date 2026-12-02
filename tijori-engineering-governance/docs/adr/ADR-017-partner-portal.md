@@ -1,0 +1,404 @@
+# ADR-017: Partner app, partner server and Customer Portal
+Status: Proposed | Date: 2026-12-02 | Owners: Pournima | Reviewers: Pournima (product owner); independent security and cryptography review pending
+
+**HIGH RISK:** outside firms get encrypted access to customer documents.
+Adds a second app, a second server, a server-to-server link, new keys and
+signatures, messaging, schema changes on both servers, and changes to
+sharing and consent.
+
+## Context and security/data boundaries
+Today partners can only **send text fields** to a customer through the API
+(`backend/app/api/deliveries.py`): the team creates the partner from the
+command line (API key + allowed categories), the customer gives the partner
+their Tijori ID, the partner encrypts with envelope **v1**, and the customer
+accepts or rejects in the Inbox.
+
+Missing: a partner app or login; files in deliveries; a customer–partner
+connection (anyone holding a Tijori ID can send); document requests; partner
+keys; messaging; DPDP rights requests; IP restrictions on the partner API
+(gap analysis L5).
+
+The product owner supplied a **Customer Portal mockup** (Overview, Partner
+Requests, Shared Documents, Sharing Permissions, Privacy & Consent, Data
+Principal Rights, Partner Contacts & Grievance) and decided:
+- the partner side is a **separate Flutter app** (Android and web) with its
+  **own server**, built by the Tijori team;
+- anything a partner sends enters a vault category **only after the customer
+  approves it**;
+- **messaging is in version 1**.
+
+The Tijori server holds only encrypted data, so **no partner can read
+customer data from any server**. Everything sent to a partner is approved
+and encrypted on the customer's device; everything a partner sends is
+encrypted on the partner's device.
+
+## Options evaluated (including no change)
+**Access model**
+1. No change. Rejected: firms need an app and need to request documents.
+2. Partners read data through an API, or a server decrypts for them.
+   Rejected: breaks zero-knowledge.
+3. One firm key for all staff. Rejected: any staff member could open
+   everything; one compromised device exposes the whole firm.
+4. Per-staff keys only. Rejected: every staff change would need the
+   customer.
+5. **Team keys per service, plus named-staff keys, signed by the firm key.
+   Chosen.** Matches the mockup's "assigned team" and "named professional"
+   scopes; reuses existing cryptography (X25519, HKDF-SHA256, AES-256-GCM,
+   Ed25519; ADR-005/007/013).
+
+**Deployment**
+- A. Partner app on the Tijori server. Fewer moving parts; not chosen by
+  the product owner.
+- B. **Partner app with its own partner server. Chosen.** Keeps firm and
+  staff management, partner logins and partner operations apart from
+  customer infrastructure. Extra risks handled in decisions 2 and 3.
+
+## Decision and rationale
+
+### 1. Architecture
+```
+Customer app ──► TIJORI SERVER ◄── server-to-server link ──► PARTNER SERVER ◄── Partner app
+(Android + app.tijori.in)                                                       (Android + partners.tijori.in)
+```
+- **Customer app** (existing): gains the **Partners** section (Customer
+  Portal, decision 10).
+- **Partner app** ("Tijori Partner"): second Flutter app, Android and web
+  (**partners.tijori.in**); own Play listing (`ai.tijori.partner`), Data
+  safety form and privacy policy section.
+- **Partner server** (**partner-api.tijori.in**): separate backend,
+  database, secrets and encrypted backups.
+- **Shared Dart encryption package**: the **only** encryption code in both
+  apps. Envelope **v2** for all new data, plus Ed25519 signatures. Test
+  vectors (Dart and Python) run in CI for both apps and both servers. Any
+  change to the envelope needs an ADR. The customer app keeps **reading**
+  v1 so existing deliveries still open.
+
+| Lives on the **Tijori server** (source of truth) | Lives on the **Partner server** |
+|---|---|
+| Customer accounts, keys, Tijori IDs | Firms, staff, roles, teams |
+| Connections, consent ledger, shares, wrapped keys | Staff login, TOTP, sessions, approved devices |
+| Deliveries, requests, messages, rights requests (sealed) | Firm verification records (PAN, GST, ICAI / ARN / Bar Council / IRDAI) |
+| Public keys + signatures of firms, teams, staff | Wrapped copies of team keys for staff devices |
+| Customer-facing access log | Staff work lists (Tijori references only, no content) |
+
+The partner server **never stores** wrapped document keys, document or
+message ciphertext, or plaintext; it **streams** them between the partner
+app and the Tijori server.
+
+### 2. Server-to-server link
+- Partner server → Tijori: **mTLS** (both sides present certificates) +
+  **IP allowlist** on Tijori + short-lived signed tokens. Secrets only in
+  each server's secret settings; rotated every 90 days; separate staging and
+  live credentials.
+- Tijori → partner server: **signed webhooks** (HMAC, timestamp, replay
+  check) carrying **IDs only**. The partner server fetches details itself
+  and sends staff push notifications **without content**.
+- Tijori rate-limits the partner server. The customer app works fully if
+  the partner server is down.
+
+### 3. Signed staff actions
+- Each staff member has, on their device, an **X25519 key** (to open shared
+  items) and an **Ed25519 signing key**. Both public keys are **signed by the
+  firm key** and registered on Tijori.
+- **Every partner action** (connect, send, request, message, fetch,
+  download, team change) is **signed on the staff device and verified by
+  Tijori** against the firm-signed staff key. The partner server's
+  credential alone cannot perform any action, so a compromised partner
+  server cannot forge actions or act for another firm.
+- Tijori also checks on every call that the staff member belongs to the
+  firm and the firm to the connection.
+
+### 4. Firms, staff and onboarding
+- A **firm** has **staff** (`admin` / `staff`) grouped into **service teams**
+  (Tax, Investments, Insurance, Legal…).
+- Login on the partner app: email + password + **required TOTP**; 30 minutes
+  idle / 12 hours maximum; each new device or browser approved by a firm
+  admin with a **6-digit code** comparison; app lock (ADR-009) on Android.
+- **Partner and customer accounts are always separate**, even with the same
+  email. Partner tokens cannot call customer routes and vice versa.
+- Onboarding: the firm applies in the partner app (name, kind, PAN, GST,
+  professional ID) → the Tijori team **verifies by hand** and approves
+  (audited) → the firm admin accepts the **Partner Agreement** (consent
+  ledger purpose `partner_agreement`) → the firm publishes its **privacy and
+  grievance contacts** for customers.
+- Categories by firm kind (a firm may only send to or request these):
+
+  | Kind | Categories |
+  |---|---|
+  | CA | Income tax, Investments, Bank accounts, Savings & deposits, Business & ownership, IDs & certificates, Loans |
+  | MFD | Investments, Insurance, IDs & certificates, Bank accounts |
+  | Insurance planner | Insurance, Health records, IDs & certificates |
+  | Lawyer | Legal documents, Legal evidence, Wills & succession, Properties |
+  | Builder (existing API partners) | Properties, Legal documents |
+
+### 5. Keys
+- **Firm key** (Ed25519, signing only): created on the first admin's device;
+  copies wrapped only to admin devices; signs team keys and staff keys.
+- **Team keys** (X25519): one per service team, wrapped to each member's
+  device. The **firm admin adds or removes members without involving the
+  customer**. Removing a member **changes the team key**; an admin device
+  re-wraps existing items to the new key.
+- **Named-staff keys** (X25519): for "named professional only" shares.
+  Nobody else in the firm can open these, admins included.
+- Recovery: firm recovery codes (as ADR-006) and a personal recovery code
+  per staff member.
+- Storage: Android Keystore-backed secure storage; on the web build,
+  browser storage with non-exportable keys where supported.
+- **Customer trust:** at connection the customer app **pins the firm key**
+  and shows its **6-digit fingerprint**, which the customer may confirm with
+  the firm ("Key confirmed"). After that it accepts only team and staff keys
+  **signed by the pinned firm key**. A firm key change stops sharing until
+  the customer reviews it.
+- **Partner trust:** the partner app pins the **customer's key** at
+  connection, shows its fingerprint, and checks it on every send.
+
+### 6. Customer–partner connection
+1. A staff member enters the customer's Tijori ID, or shows a QR code or
+   link.
+2. The customer sees "**ABC & Co. (CA, verified by Tijori)** wants to
+   connect", the categories it may use and its fingerprint: **Accept /
+   Decline / Block**.
+3. On accept: Tijori creates the connection, records `partner_connection` =
+   granted, and both sides pin keys.
+4. **Without a connection a firm cannot send, request or message.** Each
+   firm is a **separate connection and consent**; a firm can never pass a
+   customer's documents to another firm through Tijori.
+5. **Disconnect** ends everything at once (`withdrawn`).
+
+### 7. Partner sends documents → Received documents (approval required)
+- A delivery holds **fields and files** (10 MB per file), sealed on the
+  staff device to the customer's account key (v2), with a suggested
+  **category**, **family** and optionally the **family member** it is for.
+- **Nothing enters the vault until the customer approves.** Until then it
+  waits in **Received documents**: firm, staff member, title, file count,
+  suggested category, date. **Preview** (decrypted on the device), then
+  **Approve** (choose or confirm family and category, within the firm
+  kind's categories) or **Reject**.
+- **The account holder the item is addressed to approves**, including items
+  for a family member.
+- On approval the device saves it as a normal record, re-wraps it to the
+  customer's own keys, and Tijori erases the received copy.
+- Not acted on in **30 days**: erased; the firm is told it expired.
+- Counts toward the customer's storage **only after approval**.
+- Readable by the server: firm, category, time, file count, `title_meta`.
+  The partner app warns: "Visible to Tijori; no names or numbers."
+
+### 8. Partner requests documents → Partner Requests
+1. A staff member creates a request: items (e.g. "Form 16 FY 2025-26", each
+   with a suggested category), the family member it is for, **purpose**
+   (`itr_filing`, `investment_review`, `insurance_servicing`, `kyc`,
+   `loan_application`, `legal_matter`, `other` + text), **specific reason**,
+   **due date**, **access period** (7, 30 or 90 days), **scope** (a service
+   team or a named staff member), and the **firm's privacy notice** (what,
+   why, who, protection). Item names, reason and notes are **sealed to the
+   customer's key**; the server sees only purpose code, counts, categories
+   and dates.
+2. The customer, per item: **chooses an existing record** (selecting fields
+   and files), **uploads new** (saved into the vault in the suggested
+   category first, then shared), or **declines** the item. Optional note to
+   the firm.
+3. **Review screen** (notice `partner-share-1.0`): exactly what, to whom,
+   why, until when; required tick "I have reviewed the purpose and privacy
+   notice"; warning **"ABC & Co. can download copies. Revoking stops access
+   in Tijori but can't delete copies already downloaded."**
+4. On approval the customer's device re-wraps the chosen keys to the
+   **signed team or staff key** (ADR-013 function). Tijori stores the share
+   and wrapped keys and records `partner_share` = granted (firm, scope,
+   purpose, categories, expiry) **in one transaction**; the firm is
+   notified.
+5. Fetching: the partner app requests (signed) → the partner server streams
+   from Tijori **without storing** → the app decrypts. Shown in the
+   **protected viewer**; **download** allowed and logged.
+6. Unanswered requests expire 30 days after the due date.
+
+### 9. Messages, grievances and rights requests (version 1)
+- **Customer ↔ firm threads**: general, service query, privacy concern,
+  **formal grievance**, sharing/access concern; can link to a request or
+  shared document.
+- **End-to-end encrypted**: each message has its own DEK, wrapped to the
+  customer, the firm's team key (or named staff key) and the sender. Stored
+  on Tijori; streamed by the partner server.
+- **Messages to Tijori** (privacy and grievance contact) **are readable by
+  the Tijori team**; the form says so. They go to the Grievance Officer's
+  queue.
+- Every thread has a reference (MSG-xxxxxx) and status (Sent, Received,
+  Responded, Resolved). Formal grievances show the firm's grievance contact
+  and the DPDP response period (to be confirmed by the legal adviser).
+- **Data Principal rights**: Access, Correction, Erasure, Withdraw consent,
+  Nomination. Each request has a reference (DP-xxxxxx) and is addressed to
+  **Tijori** (account and vault; Grievance Officer queue, readable by
+  Tijori) or **a connected firm** (data that firm received; encrypted
+  thread; the firm handles it as an **independent data fiduciary**).
+  "Withdraw consent" links straight to revoking the share or connection, or
+  to marketing withdrawal.
+- Limits: 20 messages per day per customer per firm; Block and Report apply.
+
+### 10. Customer Portal (customer app)
+Web (app.tijori.in): menu entry **Partners**, laid out as the mockup.
+
+| Tab | Contents |
+|---|---|
+| **Overview** | Counts (requests waiting, received waiting, shared, active permissions); service tiles; recent activity |
+| **Received documents** | Deliveries waiting for approval; preview; Approve into a category, or Reject; history |
+| **Partner Requests** | Waiting requests; review and respond; history |
+| **Shared Documents** | What was shared, with which team or person, scope, expiry; **Revoke**; access log ("opened / downloaded by Priya, 3 Dec 10:42", from Tijori's own log) |
+| **Sharing Permissions** | Per firm: **team access on/off** (off = Tijori stops serving at once; revoke deletes the wrapped keys), named-staff shares, expiry; connected firms with Disconnect and Block |
+| **Privacy & Consent** | Partner notices; communication preferences (linked to "Your consents") |
+| **Data Principal Rights** | Request form and history |
+| **Partner Contacts & Grievance** | Firm directory (people, contacts, privacy and grievance contacts); messages and grievances |
+
+- Phone: More → **Partners**, same sections as a list; badges on Received
+  documents and Partner Requests; push notifications without content.
+- Service categories map to vault categories: Tax & Compliance → Income
+  tax; KYC & Account Maintenance → IDs & certificates; Banking → Bank
+  accounts, Savings & deposits; Investments, Insurance and Property → the
+  same-named categories; Other Records → any category the firm kind allows.
+- Shares go to a firm's **team** or a **named staff member**; another firm
+  is always a separate connection.
+
+### 11. Abuse controls and existing API partners
+- Per firm: connection requests per day, 5 open requests per customer, 20
+  items per request, message limits.
+- Customer: Block, Report. Tijori: suspend a firm (all access stops at once,
+  enforced by Tijori).
+- Existing builder API: kept, send only, moved to v2, IP-restricted (closes
+  L5), connection required after a notice period. **No new public API**
+  until phase 3.
+
+### 12. Propagation and consistency
+- **Access and revocation are decided only by Tijori**, so they work even
+  if the partner server is offline.
+- Customer account deletion: connections revoked; wrapped keys, received
+  items, requests and threads deleted on Tijori; webhook to the partner
+  server, which deletes its references and confirms. Consent rows kept
+  (ADR-015).
+- Firm closure or suspension: Tijori deletes the firm's wrapped keys and
+  notifies customers.
+- **Daily consistency check** compares connections, firms and staff on both
+  servers and alerts on any difference.
+
+## Threats, mitigations and residual risk
+| Threat | Mitigation | Residual |
+|---|---|---|
+| Partner server compromised | Stores no keys, ciphertext or plaintext; staff actions signed and verified by Tijori; firm re-checked by Tijori | **Metadata**: firms, staff, verification records, which Tijori IDs each firm serves |
+| Server-to-server credential leaked | Useless without staff signatures; mTLS; IP allowlist; 90-day rotation | — |
+| Forged or replayed webhook | HMAC, timestamp, replay check, IDs only | — |
+| Server swaps a public key | Firm key pinned by the customer; staff/team keys must carry the firm's signature; customer key pinned by the partner app | Customers who never confirm the fingerprint trust the first connection |
+| Staff account takeover | TOTP, device approval with 6-digit code, app lock, short sessions, access log visible to the customer | A stolen approved device opens that person's items until removed |
+| Cross-firm data access (bug) | Firm filter on every partner-server query; Tijori checks firm membership and connection on every call; tests | — |
+| Partner/customer tokens confused | Separate accounts and token types checked on every route; tests | — |
+| Firm misuses or keeps documents | Purpose, scope, expiry, download log, Partner Agreement | **Downloaded copies cannot be taken back**; shown before approval |
+| Malicious code in the partner web build | Own address, strict CSP, no third-party scripts, pinned dependencies, protected build pipeline | Could use keys while the page is open |
+| Envelope mismatch or version drift | One shared Dart package; test vectors in CI on both apps and servers; version marker | — |
+| The two servers drift apart | Tijori decides access; deletion webhooks with confirmation; daily check | Short gaps until the check runs (metadata only) |
+| Staff member leaves | Remove device, change team key, re-wrap | Keeps what was already opened or downloaded |
+| Fake firm | Hand verification, verified badge, Report, suspend | Wrong verification; Partner Agreement as backstop |
+| Spam / harassment | Connection required, limits, Block, Report | — |
+
+## Privacy and metadata exposure impact
+- **Tijori server can see:** which customer is connected to which firm; team
+  or staff scope; request purpose codes, counts, categories and dates;
+  delivery `title_meta`; message participants, types and times; fetch and
+  download log; **messages and rights requests sent to Tijori** (readable).
+- **Partner server can see:** firm, staff and team data, verification
+  records, staff logins, and which Tijori IDs each firm works with.
+- **Neither server can see:** documents, file names, request item names,
+  reasons, notes, or messages to firms.
+- **DPDP roles:** firms are **independent data fiduciaries** for what they
+  receive. Tijori (Strategy Shastra Innovations Pvt Ltd) runs both servers
+  and records consent; the internal split between the two servers is
+  documented.
+- **Needs:** Privacy Policy and Terms sections for partners; a privacy
+  policy for the partner app; the Partner Agreement; new consent purposes
+  `partner_agreement`, `partner_connection`, `partner_share`; grievance
+  response period from the legal adviser.
+
+## Compatibility, migration and recovery
+- **New on Tijori:** `partner_firms` (extends `partners`),
+  `partner_public_keys`, `partner_key_signatures`, `partner_connections`,
+  `partner_requests`, `partner_request_items`, `partner_shares`,
+  `partner_share_wraps`, `partner_access_log`, `delivery_attachments`,
+  `message_threads`, `messages`, `message_wraps`, `rights_requests`,
+  `server_link_credentials`. `partner_deliveries` kept.
+- **New partner server:** `firms`, `staff`, `teams`, `team_members`,
+  `devices`, `team_key_wraps`, `firm_key_wraps`, `sessions`, `totp_secrets`
+  (encrypted), `verifications`, `webhook_events`.
+- Older customer app builds have no Partners section: Tijori holds back
+  requests and messages until a supported build connects (`app_version`);
+  the partner app shows "waiting for the customer to update the app".
+- Existing API partners move to firms and v2 after notice.
+- Recovery: firm and staff recovery codes. If the partner server is lost,
+  customers keep everything; firms re-enrol devices from recovery codes.
+- **HIGH RISK** throughout; each phase has its own feature switch on both
+  servers.
+
+## Performance, scalability and cost impact
+- New: one Render web service and one database for the partner server, plus
+  the web build at partners.tijori.in. Roughly the current backend's monthly
+  cost; check Render's current prices.
+- Delivered files are new storage on Tijori; shares reuse wrapped keys, not
+  file copies. Streaming through the partner server doubles transfer for
+  fetched documents.
+- Partner login codes and notifications add to Gmail SMTP's daily limit; a
+  transactional email provider will be needed as firms grow.
+
+## Tests, monitoring and rollback
+- **Encryption package:** test vectors (Dart and Python) for v2 sealing
+  (fields and files), re-wrapping to team and staff keys, firm signatures on
+  keys, staff action signatures, message encryption.
+- **Tijori server:** no connection → 403; category outside the firm kind
+  refused; unsigned, wrongly signed or replayed staff action refused; a
+  firm-A staff key cannot act for firm B; expired, revoked or paused share →
+  no wrapped keys; revoke and consent row in one transaction; suspended firm
+  refused; limits; access log; deletion clean-up; received items erased
+  after 30 days; partner tokens refused on customer routes and vice versa.
+- **Partner server:** firm separation on every route; TOTP; device approval;
+  team add/remove with key change and re-wrap; webhook signature, timestamp
+  and replay checks; **CI check that no ciphertext, wrapped keys or request
+  bodies appear in its database or logs**.
+- **Cross-server:** revocation honoured with the partner server offline;
+  deletion propagation and confirmation; daily check detects a planted
+  difference.
+- **Customer app:** connect, decline, block; Received documents preview,
+  approve into category, reject; request responses (existing, upload new,
+  decline); review wording; revoke; team on/off; messages; rights requests;
+  key-change prompt.
+- **Partner app:** onboarding, login, connect, send with files, request,
+  protected viewer, logged download, messages.
+- **Monitoring:** alerts on failed partner signatures, `partner.auth_failed`
+  spikes, unusual downloads per firm, suspended-firm attempts, webhook
+  failures, consistency-check differences, message volume spikes.
+- **Rollback:** feature switch per phase on both servers; partner routes
+  return 404; data kept.
+
+## Phases
+1. **Foundation, Received documents and messages:** partner server and
+   partner app (onboarding, verification, TOTP, devices, teams, firm and
+   staff keys with signatures); server-to-server link; connection;
+   deliveries with files (v2); **Received documents** with approval;
+   messages and grievances; rights requests; Customer Portal shell
+   (Overview, Received documents, Contacts & Grievance, Rights, Privacy).
+2. **Requests and sharing:** Partner Requests, Shared Documents, Sharing
+   Permissions, re-wrapping to team and staff keys, access log, expiry and
+   revoke. **Starts only after the independent cryptography review.**
+3. **API integrations and partner billing:** builder API migration, any
+   public API on demand, partner pricing (links to the pricing ADR).
+
+## Independent approvals and date
+Accepted in principle by the product owner on 2026-12-02 (status stays
+Proposed until the reviews below).
+
+Pending:
+- independent security and cryptography review (firm, team and staff keys;
+  signed staff actions; re-wrapping; the server-to-server link; the shared
+  envelope package);
+- separate security review of the partner server and partner app before
+  go-live;
+- legal review (Partner Agreement, DPDP roles, grievance period,
+  "downloaded copies" wording, rights-request routing, partner app privacy
+  policy).
+
+Defaults to confirm before build: categories per firm kind; partners may
+download shared documents (warned and logged); access periods 7/30/90 days
+and 30-day expiry; addresses partners.tijori.in / partner-api.tijori.in and
+package `ai.tijori.partner`; firms verified by hand by the Tijori team.
