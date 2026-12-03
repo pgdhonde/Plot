@@ -40,6 +40,8 @@ MESSAGES = {
     "device_removed": ("Tijori", "A device was removed from your account"),
     "device_linked": ("Tijori", "A new device was linked to your account"),
     "password_changed": ("Tijori", "Your Tijori password was changed"),
+    # Plans (ADR-018): the body is set per reminder (counts only).
+    "plan_ending": ("Tijori", "Your Tijori plan ends soon"),
     "confirm_request": ("Tijori", "A family member wants to confirm it's really you. Open Tijori to check together."),
 }
 

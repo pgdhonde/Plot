@@ -60,6 +60,16 @@ class Settings(BaseSettings):
     trial_days: int = 60
     granted_plan_days: int = 365
 
+    # Google Play Billing (ADR-018 phase 2). The app's package name, and the
+    # service-account JSON with access to it in Play Console (a Render secret
+    # file; never in git). Empty = buying is off.
+    play_package_name: str = "ai.tijori.tijori"
+    play_credentials_file: str = ""
+    # Google's notifications (Pub/Sub push): the push subscription's audience
+    # (this server's notifications URL) and the service account it signs as.
+    play_notifications_audience: str = ""
+    play_notifications_email: str = ""
+
     # Attachments (plaintext size limit; ciphertext is 16 bytes larger)
     attachment_max_bytes: int = 10 * 1024 * 1024
 

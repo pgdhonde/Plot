@@ -115,6 +115,29 @@ Google keeps 15%. Prices are set in Play Console, not in the app.
   Android app"**; there is no payment page and no link to one.
 - No Razorpay for now.
 
+How it works (phase 2):
+- Play subscription ids `tijori_base`, `tijori_premium`,
+  `tijori_super_premium`, each one auto-renewing yearly base plan for
+  India. Play's own payment grace period is 7 days, then account hold.
+- The app passes Google an **account code** with each purchase
+  (`obfuscatedAccountId`: an HMAC of the account id, not the id or
+  email). The server accepts a purchase only if Google returns that code
+  for the signed-in account, and a purchase can never move to another
+  account. Purchase tokens are stored only as SHA-256 fingerprints.
+- The server acknowledges each purchase it accepts; the app completes it
+  only after the server has accepted it.
+- Upgrades take effect at once and charge the prorated difference;
+  downgrades take effect at renewal. The replaced subscription is marked
+  `replaced`.
+- Google's notifications are accepted only with a Google-signed token for
+  our push subscription's audience and service account. They say only
+  *which* subscription changed; its state is always fetched from Google.
+- A Play plan is kept for 3 days past its expiry in case a renewal
+  notification is late; the app also re-sends its subscriptions to the
+  server at every start ("restore").
+- Cancelling and changing the payment method happen in Google Play; the app
+  explains where (Account → Your plan → Manage subscription).
+
 Consequence: a user who only uses the web (or, later, iOS) cannot
 subscribe. Accepted for launch (Play, India only).
 

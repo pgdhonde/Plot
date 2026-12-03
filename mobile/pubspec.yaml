@@ -32,6 +32,8 @@ dependencies:
   printing: 5.15.1 # system print / save-as-PDF dialog for the Emergency Kit
   qr: 3.0.2 # draws the device-link QR code (ADR-007); already locked via pdf
   mobile_scanner: 7.4.2 # scans the device-link QR code (ADR-007), Android/iOS
+  in_app_purchase: 3.3.1 # Google Play subscriptions (ADR-018 phase 2); flutter.dev official
+  in_app_purchase_android: 0.5.5 # its Android part: upgrade/downgrade options
 
 dev_dependencies:
   flutter_test:

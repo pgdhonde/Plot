@@ -216,6 +216,9 @@ class PlanStatus {
     this.source,
     this.endsAt,
     this.storageUsedBytes = 0,
+    this.playAccountId,
+    this.playProductId,
+    this.autoRenewing,
   });
 
   factory PlanStatus.fromJson(Map<String, dynamic> j) => PlanStatus(
@@ -228,6 +231,9 @@ class PlanStatus {
             : DateTime.tryParse(j['ends_at'] as String)?.toLocal(),
         storageUsedBytes:
             ((j['usage'] as Map?)?['storage_bytes'] as num?)?.toInt() ?? 0,
+        playAccountId: j['play_account_id'] as String?,
+        playProductId: j['play_product_id'] as String?,
+        autoRenewing: j['auto_renewing'] as bool?,
       );
 
   /// false: no limits apply (pricing isn't switched on on the server).
@@ -241,6 +247,15 @@ class PlanStatus {
   final String? source;
   final DateTime? endsAt;
   final int storageUsedBytes;
+
+  /// Sent to Google with a purchase, so it counts only for this account.
+  final String? playAccountId;
+
+  /// The Play subscription behind the plan, when bought in the app.
+  final String? playProductId;
+  final bool? autoRenewing;
+
+  bool get isPlay => source == 'play';
 
   bool get isTrial => state == 'trial';
   PlanSpec get spec => planById(planId);

@@ -16,6 +16,7 @@ import '../core/door_sounds.dart';
 import '../core/features.dart';
 import '../core/vault_doors.dart';
 import '../core/api_client.dart';
+import '../core/billing_service.dart';
 
 import '../core/app_lock.dart';
 
@@ -93,7 +94,20 @@ class AppState extends ChangeNotifier {
     required this.store,
 
     DoorSounds? doorSounds,
+
+    /// Google Play (ADR-018 phase 2): the Android app passes the real one.
+    PlayStoreGateway? playStore,
   }) : doorSounds = doorSounds ?? DoorSounds() {
+    if (playStore != null) {
+      billing = BillingService(
+        api: api,
+        gateway: playStore,
+        onPlan: (json) {
+          accountPlan = PlanStatus.fromJson(json);
+          notifyListeners();
+        },
+      );
+    }
     api.onDeviceRemoved = () => unawaited(_onDeviceRemoved());
     api.onWebSessionEnded = () => unawaited(_endWebSession());
     api.onPasswordChanged = () => unawaited(_onPasswordChanged());
@@ -1193,6 +1207,20 @@ SecretKey? _userRootKey;// ignore: unused_field
   /// The account's plan; null until loaded, or when the server has no plans.
   PlanStatus? accountPlan;
 
+  /// Buying plans through Google Play; null where Play isn't available
+  /// (the web, or a build without it).
+  BillingService? billing;
+
+  /// Opens Google Play's purchase for [planId].
+  Future<void> buyPlan(String planId) async {
+    final account = accountPlan?.playAccountId ??
+        (await loadAccountPlan())?.playAccountId;
+    if (billing == null || account == null) return;
+    await billing!.buy(planId,
+        accountId: account,
+        currentPlanId: accountPlan?.isPlay == true ? accountPlan!.planId : null);
+  }
+
   Future<PlanStatus?> loadAccountPlan() async {
     try {
       final res = await api.get('/plan') as Map<String, dynamic>;
@@ -1305,7 +1333,9 @@ SecretKey? _userRootKey;// ignore: unused_field
     }
 
     await loadCategories();
-    if (pricingEnabled) unawaited(loadAccountPlan());
+    if (pricingEnabled) {
+      unawaited(loadAccountPlan().then((_) => billing?.start()));
+    }
 
     await loadFamilies();
     await loadBackupCodeStatus(notify: false);

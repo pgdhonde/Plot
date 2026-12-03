@@ -1372,3 +1372,25 @@ class AccountPlan(Base):
     # When the plan ends; None for Free, which never ends.
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class PlayPurchase(Base):
+    """A Google Play subscription bought for an account (ADR-018 phase 2).
+
+    The purchase token itself is never stored, only its SHA-256, so the
+    table can't be used to look up or act on someone's purchase.
+    """
+
+    __tablename__ = "play_purchases"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    product_id: Mapped[str] = mapped_column(String(64))
+    # Google's subscription state, e.g. SUBSCRIPTION_STATE_ACTIVE; "replaced"
+    # when an upgrade or downgrade replaced it.
+    state: Mapped[str] = mapped_column(String(48))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    auto_renewing: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

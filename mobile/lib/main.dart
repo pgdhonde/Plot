@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'core/api_client.dart';
+import 'core/billing_service.dart';
 import 'core/crypto_service.dart';
 import 'core/features.dart';
 import 'core/platform.dart';
@@ -51,6 +53,12 @@ class TijoriApp extends StatelessWidget {
         store: AppPlatform.isWeb
             ? SecureStore(MemorySecureStorage())
             : SecureStore(),
+        // Plans are bought through Google Play in the Android app only.
+        playStore: pricingEnabled &&
+                !AppPlatform.isWeb &&
+                defaultTargetPlatform == TargetPlatform.android
+            ? GooglePlayGateway()
+            : null,
       ),
       child: MaterialApp(
         navigatorKey: _navigatorKey,

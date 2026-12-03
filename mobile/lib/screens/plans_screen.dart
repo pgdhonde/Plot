@@ -65,10 +65,15 @@ class _PlansScreenState extends State<PlansScreen> {
       );
       return;
     }
-    // ADR-018 phase 2 connects Google Play here.
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-      content: Text('Subscriptions open soon in the app.'),
-    ));
+    final state = context.read<AppState>();
+    if (state.billing == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Plans are bought in the Tijori Android app, through '
+            'Google Play.'),
+      ));
+      return;
+    }
+    state.buyPlan(plan.id);
   }
 
   @override
@@ -100,12 +105,13 @@ class _PlansScreenState extends State<PlansScreen> {
 }
 
 /// The button text for [plan] on this platform.
-String _cta(PlanSpec plan, PlanStatus? status, {bool long = false}) {
+String _cta(PlanSpec plan, PlanStatus? status,
+    {bool long = false, String? playPrice}) {
   if (_isCurrent(plan, status)) return 'Your current plan';
   if (plan.isFree) return long ? 'Continue with Free' : 'Choose Free';
   if (AppPlatform.isWeb) return 'Subscribe in the Android app';
   return long
-      ? 'Start with ${plan.name} — ${plan.priceLabel}'
+      ? 'Start with ${plan.name} — ${playPrice ?? plan.priceLabel}'
       : 'Choose ${plan.name}';
 }
 
@@ -247,7 +253,13 @@ class _NarrowPlansState extends State<_NarrowPlans> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Flexible(
-                child: Text(_cta(plan, widget.status, long: true),
+                child: Text(
+                    _cta(plan, widget.status,
+                        long: true,
+                        playPrice: context
+                            .read<AppState>()
+                            .billing
+                            ?.priceFor(plan.id)),
                     style: const TextStyle(
                         fontWeight: FontWeight.w800, fontSize: 16)),
               ),
@@ -264,6 +276,7 @@ class _NarrowPlansState extends State<_NarrowPlans> {
             child: const Text('Continue with Free',
                 style: TextStyle(fontWeight: FontWeight.w700)),
           ),
+        const _BillingPanel(),
         const SizedBox(height: 6),
         const _PrivateLine(),
       ],
@@ -538,6 +551,7 @@ class _WidePlansState extends State<_WidePlans> {
                     ],
                   ),
                 ),
+                const _BillingPanel(),
                 const SizedBox(height: 22),
                 const _TrustStrip(),
               ],
@@ -1092,6 +1106,67 @@ const _months = [
 ];
 
 String _date(DateTime d) => '${d.day} ${_months[d.month - 1]} ${d.year}';
+
+/// On Android: what Google Play is doing, and Restore purchases / Manage
+/// subscription. Nothing on the web.
+class _BillingPanel extends StatelessWidget {
+  const _BillingPanel();
+
+  @override
+  Widget build(BuildContext context) {
+    final billing = context.read<AppState>().billing;
+    if (billing == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: billing,
+      builder: (context, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (billing.busy)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 10),
+              child: LinearProgressIndicator(),
+            ),
+          if (billing.message != null) ...[
+            const SizedBox(height: 8),
+            _ReasonBanner(billing.message!),
+          ],
+          const SizedBox(height: 4),
+          Wrap(
+            alignment: WrapAlignment.center,
+            children: [
+              TextButton(
+                onPressed: billing.busy ? null : billing.restore,
+                child: const Text('Restore purchases'),
+              ),
+              TextButton(
+                onPressed: () => _showManageSubscription(context),
+                child: const Text('Manage subscription'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Cancelling and changing payment happen in Google Play, not in Tijori.
+Future<void> _showManageSubscription(BuildContext context) => showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Manage your subscription'),
+        content: const Text(
+            'Subscriptions are managed in Google Play: open the Play Store, '
+            'tap your profile picture, then Payments & subscriptions → '
+            'Subscriptions → Tijori.ai.\n\n'
+            'If you cancel, your plan keeps working until the end of the year '
+            "you've paid for."),
+        actions: [
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+        ],
+      ),
+    );
 
 class _PrivateLine extends StatelessWidget {
   const _PrivateLine();

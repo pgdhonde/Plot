@@ -69,6 +69,11 @@ def main(argv: list[str] | None = None) -> int:
     erase.add_argument("--email", required=True)
     erase.add_argument("--confirm", required=True, help="the same email again")
 
+    sub.add_parser(
+        "plan-upkeep",
+        help="daily: reminders before trials and plans end (ADR-018; safe to re-run)",
+    )
+
     sub.add_parser("consent-verify", help="check the consent ledger chain (ADR-015)")
     sub.add_parser(
         "consent-purge",
@@ -102,6 +107,11 @@ def main(argv: list[str] | None = None) -> int:
             ok, message = delete_account_by_email(db, args.email, args.confirm)
             print(message, file=sys.stdout if ok else sys.stderr)
             return 0 if ok else 1
+        elif args.command == "plan-upkeep":
+            from app.services.plans import send_plan_reminders
+
+            result = send_plan_reminders(db)
+            print(f"reminders sent {result['sent']}, skipped {result['skipped']}")
         elif args.command == "consent-verify":
             ok, problem = consent_ledger.verify_chain(db)
             print("consent ledger: intact" if ok else f"consent ledger: BROKEN: {problem}")
