@@ -164,7 +164,14 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       const SizedBox(height: 16),
                     ],
-                    if (state.sessionExpired && !_register) ...[
+                    if (state.signedOutIdle && !_register) ...[
+                      const Text(
+                        'You were signed out because Tijori was closed or in '
+                        'the background for 15 minutes. Please sign in again.',
+                        style: TextStyle(color: TijoriTheme.muted),
+                      ),
+                      const SizedBox(height: 16),
+                    ] else if (state.sessionExpired && !_register) ...[
                       const Text(
                         'Your sign-in has ended. Please sign in again.',
                         style: TextStyle(color: TijoriTheme.muted),

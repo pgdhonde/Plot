@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 120
     refresh_token_days: int = 30
+    # App sign-ins (not the web, which has its own 12-hour end) stop working
+    # after this many minutes without contact with the server; the app keeps
+    # them alive while it is open. 0 turns the limit off.
+    phone_idle_minutes: int = 15
 
     # Security policy
     max_failed_logins: int = 5

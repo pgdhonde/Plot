@@ -37,7 +37,8 @@ class ApiClient {
   /// Called with the new pair after a renewal, so they are saved.
   Future<void> Function(String access, String refresh)? onTokensRenewed;
 
-  /// The renewal pass (30 days). Used only to get a new sign-in pass.
+  /// The renewal pass (15 minutes in the app, renewed while it's open; the
+  /// web's ends with its 12 hours). Used only to get a new sign-in pass.
   String? _refreshToken;
 
   /// The renewal under way, shared by every request that needs it.
@@ -115,6 +116,13 @@ class ApiClient {
     } catch (_) {
       return false;
     }
+  }
+
+  /// Renews the sign-in now, while it still works, so it doesn't run out
+  /// while the app is in use. Refused: [onSessionExpired], as usual.
+  Future<bool> renewNow() {
+    if (_accessToken == null) return Future.value(false);
+    return _renewing ??= _doRenew().whenComplete(() => _renewing = null);
   }
 
   /// Gets a new sign-in pass. Several requests failing at once share one

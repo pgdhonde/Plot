@@ -54,11 +54,14 @@ void main() {
 
     test('saved and read back; bad data falls back to recommended', () {
       const c = PasswordChecks(
-          lockOnOpen: false, lockAfterMinutes: 15, askBeforeDelete: false,
+          lockOnOpen: false, lockAfterMinutes: 1, askBeforeDelete: false,
           offered: true);
       final back = PasswordChecks.decode(c.encode());
       expect(back.lockOnOpen, isFalse);
-      expect(back.lockAfterMinutes, 15);
+      expect(back.lockAfterMinutes, 1);
+      // 15 minutes is no longer a choice (it signs out): read as 5.
+      expect(PasswordChecks.decode('{"lock_after_minutes": 15}')
+          .lockAfterMinutes, 5);
       expect(back.askBeforeReveal, isTrue);
       expect(back.askBeforeDelete, isFalse);
       expect(back.offered, isTrue);
@@ -125,16 +128,57 @@ void main() {
     expect(app.locked, isTrue);
     await app.unlock(_password);
 
-    // Switched off: never locks.
+    // Switched off: never locks (within the 15 minutes that sign out).
     await app.savePasswordChecks(const PasswordChecks(lockOnOpen: false));
     app.appPaused(t);
-    app.appResumed(t.add(const Duration(hours: 9)));
+    app.appResumed(t.add(const Duration(minutes: 14)));
     app.screenTurnedOff();
     expect(app.locked, isFalse);
+    expect(app.authenticated, isTrue);
 
     // Settings stay on this device for this account.
     expect(PasswordChecks.decode(await app.store.readPasswordChecks()).lockOnOpen,
         isFalse);
+  });
+
+  test('15 minutes away signs out; signing in again needs no backup code',
+      () async {
+    final (app, _) = await _signedUp();
+    final t = DateTime(2026, 12, 3, 10);
+
+    // Just under: only locked.
+    app.appPaused(t);
+    app.appResumed(t.add(const Duration(minutes: 14, seconds: 59)));
+    expect(app.authenticated, isTrue);
+    expect(app.locked, isTrue);
+
+    // Still locked (screen off) and away 15 minutes: signed out.
+    app.appPaused(t);
+    app.appResumed(t.add(AppState.idleSignOut));
+    await pumpEventQueue();
+    expect(app.authenticated, isFalse);
+    expect(app.signedOutIdle, isTrue);
+    expect(app.debugKeysInMemory, isFalse);
+    expect(app.records, isEmpty);
+
+    // Same phone: the keys are still here, so everything opens again.
+    await app.login(email: 'p@example.com', password: _password);
+    expect(app.authenticated, isTrue);
+    expect(app.cryptoRecoveryRequired, isFalse);
+    expect(app.signedOutIdle, isFalse);
+    expect(await app.decryptRecord(app.records.first), _details);
+
+    // Even with locking switched off, and from the camera's return only if
+    // Tijori itself wasn't left.
+    await app.savePasswordChecks(const PasswordChecks(lockOnOpen: false));
+    await OutsideApp.run(() async => app.appPaused(t));
+    app.appResumed(t.add(const Duration(hours: 1)));
+    await pumpEventQueue();
+    expect(app.authenticated, isTrue);
+    app.appPaused(t);
+    app.appResumed(t.add(const Duration(minutes: 20)));
+    await pumpEventQueue();
+    expect(app.authenticated, isFalse);
   });
 
   test('five wrong passwords sign out', () async {

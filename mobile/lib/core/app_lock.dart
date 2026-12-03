@@ -16,7 +16,8 @@ class PasswordChecks {
   /// the screen turns off.
   final bool lockOnOpen;
 
-  /// 0 (immediately), 1, 5 or 15.
+  /// 0 (immediately), 1 or 5. After 15 minutes away Tijori signs out
+  /// anyway (AppState.idleSignOut), so there's no longer choice.
   final int lockAfterMinutes;
 
   /// Ask before showing a hidden number.
@@ -28,7 +29,7 @@ class PasswordChecks {
   /// The user has seen the offer (after signup, or the card on Home).
   final bool offered;
 
-  static const lockAfterChoices = [0, 1, 5, 15];
+  static const lockAfterChoices = [0, 1, 5];
 
   bool get allOn => lockOnOpen && askBeforeReveal && askBeforeDelete;
 

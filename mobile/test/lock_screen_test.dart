@@ -233,9 +233,11 @@ void main() {
     expect(state.passwordChecks.offered, isTrue);
 
     final checks = calls.where((c) => c == '/auth/check-password').length;
-    await tester.tap(find.text('15 min'));
+    // 15 minutes signs out, so it's no longer a lock choice.
+    expect(find.text('15 min'), findsNothing);
+    await tester.tap(find.text('1 min'));
     await tester.pumpAndSettle();
-    expect(state.passwordChecks.lockAfterMinutes, 15);
+    expect(state.passwordChecks.lockAfterMinutes, 1);
     expect(calls.where((c) => c == '/auth/check-password').length, checks);
   });
 

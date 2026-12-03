@@ -78,6 +78,31 @@ void main() {
     expect(s.renewals, 1);
   });
 
+  test('renewing ahead keeps an open app signed in; refused signs out',
+      () async {
+    final s = _Server();
+    final api = _client(s);
+    final saved = <String>[];
+    api.onTokensRenewed = (a, r) async => saved.addAll([a, r]);
+    expect(await api.renewNow(), isTrue);
+    expect(s.renewBodies.single['refresh_token'], 'old-refresh');
+    expect(saved, ['new-access', 'new-refresh']);
+    expect(await api.renewNow(), isTrue);
+    expect(s.renewBodies.last['refresh_token'], 'new-refresh');
+
+    // 15 minutes without contact: the server refuses.
+    var expired = 0;
+    s.renew = (_) => _json({'detail': 'invalid token'}, 401);
+    api.onSessionExpired = () => expired++;
+    expect(await api.renewNow(), isFalse);
+    expect(expired, 1);
+
+    // Signed out: nothing to renew.
+    api.setToken(null);
+    expect(await api.renewNow(), isFalse);
+    expect(s.renewals, 3);
+  });
+
   test('several requests failing at once share one renewal', () async {
     final s = _Server()..holdRenewal = Completer<void>();
     final api = _client(s);

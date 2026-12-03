@@ -1023,6 +1023,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     store.scopeToUser(userId);
     await store.saveUserIdForEmail(email, userId!);
     sessionExpired = false;
+    signedOutIdle = false;
     if (AppPlatform.isWeb) {
       webSignedInAt ??= DateTime.now();
       webLastActivity = DateTime.now();
@@ -1354,18 +1355,24 @@ SecretKey? _userRootKey;// ignore: unused_field
 
 
 
-  Future<void> logout() async {
+  /// Signs out on this device. [keepAlerts] is for the automatic sign-out
+  /// (15 minutes away, or the sign-in ran out): the person's reminders and
+  /// notifications keep coming until someone signs in here again. Signing
+  /// out by choice clears them.
+  Future<void> logout({bool keepAlerts = false}) async {
     doors.cancel();
     if (AppPlatform.isWeb) {
       await store.wipeCryptoIdentity();
       webTrusted = false;
       webSignedInAt = null;
     }
-    // Reminders show decrypted titles: never leave them for the next user.
-    await reminders.cancelAll().catchError((_) {});
+    if (!keepAlerts || AppPlatform.isWeb) {
+      // Reminders show decrypted titles: never leave them for the next user.
+      await reminders.cancelAll().catchError((_) {});
 
-    // While still signed in: stop this device getting this user's pushes.
-    await push.unregister(api);
+      // While still signed in: stop this device getting this user's pushes.
+      await push.unregister(api);
+    }
 
     api.setToken(null);
 
@@ -2937,24 +2944,58 @@ SecretKey? _userRootKey;// ignore: unused_field
     }
   }
 
-  /// Tijori went to the background.
+  /// Away from the app this long signs out (not only locks), whatever the
+  /// lock settings say. The server ends app sign-ins after the same time
+  /// without contact (TIJORI_PHONE_IDLE_MINUTES), so it doesn't rely on the
+  /// app alone.
+  static const idleSignOut = Duration(minutes: 15);
+
+  /// Set when Tijori signed out after [idleSignOut] away; the sign-in screen
+  /// says so.
+  bool signedOutIdle = false;
+
+  /// Tijori went to the background. Counted even when it's already locked
+  /// (the screen turned off), so long absences still sign out.
   void appPaused(DateTime now) {
     // The web locks on idle time instead (webTick).
     if (AppPlatform.isWeb) return;
-    if (!authenticated || locked || OutsideApp.active) return;
+    if (!authenticated || OutsideApp.active) return;
     _wentAway ??= now;
   }
 
-  /// Tijori is back: lock if it was away long enough.
+  /// Tijori is back: sign out after [idleSignOut] away, otherwise lock if it
+  /// was away long enough.
   void appResumed(DateTime now) {
     final away = _wentAway;
     _wentAway = null;
-    if (away != null &&
-        authenticated &&
-        !locked &&
-        passwordChecks.locksAfter(now.difference(away))) {
+    if (away == null || !authenticated) return;
+    final gone = now.difference(away);
+    if (gone >= idleSignOut) {
+      unawaited(_signOutIdle());
+    } else if (!locked && passwordChecks.locksAfter(gone)) {
       lock();
     }
+  }
+
+  Future<void> _signOutIdle() async {
+    if (!authenticated || _expiring) return;
+    _expiring = true;
+    try {
+      await logout(keepAlerts: true);
+      signedOutIdle = true;
+      notifyListeners();
+    } finally {
+      _expiring = false;
+    }
+  }
+
+  /// While Tijori is open and in use, renews the sign-in now and then so
+  /// the server's 15-minute limit only ends it after time away.
+  Future<void> keepSignInAlive() async {
+    if (AppPlatform.isWeb || !authenticated || locked || _wentAway != null) {
+      return;
+    }
+    await api.renewNow();
   }
 
   /// The screen turned off or the phone/session locked.
@@ -3790,7 +3831,8 @@ SecretKey? _userRootKey;// ignore: unused_field
     notifyListeners();
   }
 
-  /// The sign-in could not be renewed (after 30 days, or refused): signed
+  /// The sign-in could not be renewed (15 minutes without contact, or
+  /// refused): signed
   /// out here. The keys on this device stay, so signing in again opens
   /// everything without a backup code.
   bool sessionExpired = false;
@@ -3800,7 +3842,9 @@ SecretKey? _userRootKey;// ignore: unused_field
     if (!authenticated || _expiring) return;
     _expiring = true;
     try {
-      await logout();
+      // Mostly the server's 15-minute limit: an automatic sign-out, so the
+      // reminders and notifications stay (see logout).
+      await logout(keepAlerts: true);
       sessionExpired = true;
       notifyListeners();
     } finally {

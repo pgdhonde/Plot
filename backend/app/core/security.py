@@ -88,12 +88,22 @@ def create_access_token(
     claims = dict(extra or {})
     if device_id:
         claims["did"] = device_id
-    lifetime = timedelta(minutes=settings.access_token_minutes)
+    lifetime = _app_idle_cap(timedelta(minutes=settings.access_token_minutes), session_end)
     if session_end is not None:
         claims["sx"] = session_end
         left = session_end - int(datetime.now(timezone.utc).timestamp())
         lifetime = min(lifetime, timedelta(seconds=max(left, 0)))
     return _create_token(user_id, "access", lifetime, claims)
+
+
+def _app_idle_cap(lifetime: timedelta, session_end: int | None) -> timedelta:
+    """App sign-ins (no [session_end]; the web has one) last at most
+    phone_idle_minutes. Every renewal starts that time again, so they end
+    only after that long without contact with the server."""
+    minutes = settings.phone_idle_minutes
+    if session_end is not None or minutes <= 0:
+        return lifetime
+    return min(lifetime, timedelta(minutes=minutes))
 
 
 def create_refresh_token(
@@ -102,7 +112,7 @@ def create_refresh_token(
     claims: dict = {}
     if device_id:
         claims["did"] = device_id
-    lifetime = timedelta(days=settings.refresh_token_days)
+    lifetime = _app_idle_cap(timedelta(days=settings.refresh_token_days), session_end)
     if session_end is not None:
         claims["sx"] = session_end
         left = session_end - int(datetime.now(timezone.utc).timestamp())

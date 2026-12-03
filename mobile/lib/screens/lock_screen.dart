@@ -312,7 +312,9 @@ class _PasswordChecksScreenState extends State<PasswordChecksScreen> {
           const SizedBox(height: 14),
           const Text(
             'Always asked: making backup codes, deleting your account and '
-            'changing these settings.',
+            'changing these settings. After 15 minutes away from Tijori, '
+            "you're signed out and sign in again with your email and "
+            'password.',
             style: TextStyle(fontSize: 12.5, color: TijoriTheme.muted),
           ),
         ],
@@ -382,6 +384,7 @@ class _AppLockLayerState extends State<AppLockLayer>
   late final AppState _state = context.read<AppState>();
   StreamSubscription<void>? _screenOff;
   Timer? _webClock;
+  Timer? _keepAlive;
   bool _covered = false;
   bool _wasLocked = false;
 
@@ -398,6 +401,11 @@ class _AppLockLayerState extends State<AppLockLayer>
       _webClock = Timer.periodic(
           const Duration(seconds: 30), (_) => _state.webTick(DateTime.now()));
       HardwareKeyboard.instance.addHandler(_onKey);
+    } else {
+      // The server ends app sign-ins after 15 minutes without contact:
+      // renew while Tijori is open, so only time away signs out.
+      _keepAlive = Timer.periodic(const Duration(minutes: 5),
+          (_) => unawaited(_state.keepSignInAlive()));
     }
   }
 
@@ -441,6 +449,7 @@ class _AppLockLayerState extends State<AppLockLayer>
     WidgetsBinding.instance.removeObserver(this);
     _screenOff?.cancel();
     _webClock?.cancel();
+    _keepAlive?.cancel();
     if (AppPlatform.isWeb) HardwareKeyboard.instance.removeHandler(_onKey);
     _state.removeListener(_onState);
     super.dispose();
