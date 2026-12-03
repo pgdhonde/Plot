@@ -13,8 +13,10 @@ const confirmPeopleEnabled = false;
 /// Plans and pricing (ADR-018 phase 1): Account → Your plan, the plans page,
 /// the trial notice at signup and the upgrade sheet when a plan's limit is
 /// reached. Off until Play Billing (phase 2) is ready. The server's limits
-/// are switched separately (TIJORI_PLANS_ENFORCED).
-const pricingEnabled = false;
+/// are switched separately (TIJORI_PLANS_ENFORCED). Off unless a build
+/// turns it on with --dart-define=TIJORI_PRICING=true (the staging test
+/// build), so release builds stay as they are.
+const pricingEnabled = bool.fromEnvironment('TIJORI_PRICING');
 
 /// Private notes (phone, notes, fee, days) on a person's page. Off for now;
 /// notes already saved stay stored, encrypted, and show again when this is
