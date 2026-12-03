@@ -41,8 +41,17 @@ NOTICES: dict[str, dict[str, str]] = {
         "share-review-1.0": "73031d6592f3ea612a01393bc0b134d0454085ca4c0e0f26323799e8f043158a",
     },
     "terms": {},  # no Terms document yet
+    # The trial notice at signup (ADR-018), with "[date]" where the app shows
+    # the trial's end (trialNoticeCanonical in mobile/lib/models/plan_models.dart).
+    "trial_notice": {
+        "trial-notice-1.0": "e1757e6acc4cc63d25e96f44afa8c84ccd90bc5e26c3db6a2c2cc131656818b0",
+    },
 }
-CURRENT_NOTICE = {"privacy_notice": "privacy-1.0", "share_review": "share-review-1.0"}
+CURRENT_NOTICE = {
+    "privacy_notice": "privacy-1.0",
+    "share_review": "share-review-1.0",
+    "trial_notice": "trial-notice-1.0",
+}
 
 # Purposes (version 1). user_can_withdraw: from "Your consents"; the
 # Privacy Notice and 18+ are withdrawn only by deleting the account.
@@ -64,14 +73,20 @@ PURPOSES: dict[str, dict] = {
         title="Product news and offers by email", notice="privacy_notice",
         user_can_withdraw=True, categories=["email address", "name"],
     ),
+    "trial_notice": dict(
+        title="Free trial and plan limits", notice="trial_notice", user_can_withdraw=False,
+        categories=["plan"],
+    ),
     "sharing_grant": dict(
         title="Sharing a record", notice="share_review", user_can_withdraw=False,
         categories=[],  # the shared record's category, per event
     ),
 }
 # Recorded by the app; sharing_grant is written by the server with the share.
-CLIENT_PURPOSES = {"privacy_notice", "terms", "age_18_plus", "marketing_email"}
+CLIENT_PURPOSES = {"privacy_notice", "terms", "age_18_plus", "marketing_email", "trial_notice"}
 REQUIRED_AT_SIGNUP = {"privacy_notice", "age_18_plus"}
+# Also required while plans are enforced (ADR-018).
+REQUIRED_WITH_PLANS = {"trial_notice"}
 
 ACTIONS = {"granted", "refused", "withdrawn", "superseded"}
 AFFIRMATIVE = {
@@ -286,6 +301,8 @@ def status_for(db: Session, account_id: str) -> list[dict]:
         if purpose == "terms" and current is None:
             continue  # no Terms document yet
         row = latest(db, account_id, purpose)
+        if purpose == "trial_notice" and row is None:
+            continue  # accounts from before plans never saw it
         out.append({
             "purpose_id": purpose,
             "title": spec["title"],

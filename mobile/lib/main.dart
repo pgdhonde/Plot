@@ -5,12 +5,14 @@ import 'package:provider/provider.dart';
 
 import 'core/api_client.dart';
 import 'core/crypto_service.dart';
+import 'core/features.dart';
 import 'core/platform.dart';
 import 'core/reminder_service.dart';
 import 'core/secure_store.dart';
 import 'screens/alarm_screen.dart';
 import 'screens/home_shell.dart';
 import 'screens/lock_screen.dart';
+import 'screens/plans_screen.dart';
 import 'screens/login_screen.dart';
 import 'state/app_state.dart';
 import 'theme.dart';
@@ -83,6 +85,10 @@ class _RootState extends State<_Root> {
   void initState() {
     super.initState();
     final reminders = context.read<AppState>().reminders;
+    // A plan's limit stopped a request (ADR-018): offer an upgrade.
+    if (pricingEnabled) {
+      context.read<AppState>().api.onPlanLimit = _showUpgrade;
+    }
     // An alarm that launched the app (e.g. full screen on a locked phone),
     // and alarms tapped while it is running, open the alarm page — before
     // sign-in if need be.
@@ -90,6 +96,16 @@ class _RootState extends State<_Root> {
       if (alarm != null) _showAlarm(alarm);
     });
     _alarmSub = reminders.alarmOpened.listen(_showAlarm);
+  }
+
+  bool _showingUpgrade = false;
+
+  Future<void> _showUpgrade(String message) async {
+    final navigator = _navigatorKey.currentContext;
+    if (_showingUpgrade || navigator == null) return;
+    _showingUpgrade = true;
+    await showUpgradeSheet(navigator, message);
+    _showingUpgrade = false;
   }
 
   int? _showingAlarm;

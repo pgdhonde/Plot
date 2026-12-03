@@ -49,6 +49,17 @@ class Settings(BaseSettings):
     partner_max_payload_bytes: int = 256 * 1024
     delivery_ttl_days: int = 30
 
+    # Plans (ADR-018). Off: every account works as before, with no limits
+    # (and signup doesn't need the trial notice). On: each family's limits
+    # come from its owner's plan, checked on every create, edit and upload.
+    plans_enforced: bool = False
+    # The day plans start (YYYY-MM-DD). Accounts created before it get Super
+    # Premium for a year from it; later accounts start a trial. Required
+    # when plans_enforced is on.
+    plans_launched_on: str = ""
+    trial_days: int = 60
+    granted_plan_days: int = 365
+
     # Attachments (plaintext size limit; ciphertext is 16 bytes larger)
     attachment_max_bytes: int = 10 * 1024 * 1024
 

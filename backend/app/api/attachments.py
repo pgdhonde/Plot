@@ -41,6 +41,7 @@ from app.schemas import (
     RecordUpdateIn,
     Sealed,
 )
+from app.services import plans
 from app.services.attachment_shares import drop_wraps_for_attachments
 from app.services.audit import record_event
 from app.services.authz import _active_grant, can_write_record, readable_field_scope
@@ -156,6 +157,7 @@ def upload_attachment(
     # The declared size must match the ciphertext, so the UI can trust it.
     if len(content) != body.size_bytes + _GCM_TAG:
         raise HTTPException(status_code=422, detail="size does not match content")
+    plans.check_upload(db, rec, body.size_bytes)
     name = _decode(body.name.ciphertext, "name")
     if len(name) > 1024:
         raise HTTPException(status_code=422, detail="file name too long")
@@ -342,6 +344,7 @@ def upsert_fields(
     ciphertext and every wrapped copy of its DEK are deleted.
     """
     rec = _writable_record(db, user, record_id)
+    plans.check_record_writable(db, rec)
     key = _owner_key(db, user.id)
     keys = {f.field_key for f in body.fields}
     removed = set(body.remove_field_keys) - keys
@@ -392,6 +395,7 @@ def update_record(
 ) -> RecordOut:
     """Rename a record or change its type (plaintext labels only)."""
     rec = _writable_record(db, user, record_id)
+    plans.check_record_writable(db, rec)
     if body.title_meta is not None:
         rec.title_meta = body.title_meta.strip()
     if body.subtype_meta is not None:

@@ -44,6 +44,7 @@ import '../core/reminder_service.dart';
 
 import '../models/activity_models.dart';
 import '../models/consent_models.dart';
+import '../models/plan_models.dart';
 
 import '../models/attachment_models.dart';
 
@@ -1186,6 +1187,24 @@ SecretKey? _userRootKey;// ignore: unused_field
       }));
 
   // ---------------------------------------------------------------------------
+  // Plans (ADR-018)
+  // ---------------------------------------------------------------------------
+
+  /// The account's plan; null until loaded, or when the server has no plans.
+  PlanStatus? accountPlan;
+
+  Future<PlanStatus?> loadAccountPlan() async {
+    try {
+      final res = await api.get('/plan') as Map<String, dynamic>;
+      accountPlan = PlanStatus.fromJson(res);
+      notifyListeners();
+    } catch (_) {
+      // An older server without plans: nothing to show.
+    }
+    return accountPlan;
+  }
+
+  // ---------------------------------------------------------------------------
   // Your consents (ADR-015)
   // ---------------------------------------------------------------------------
 
@@ -1286,6 +1305,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     }
 
     await loadCategories();
+    if (pricingEnabled) unawaited(loadAccountPlan());
 
     await loadFamilies();
     await loadBackupCodeStatus(notify: false);

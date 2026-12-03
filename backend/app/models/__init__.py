@@ -1352,3 +1352,23 @@ class LinkSession(Base):
     device_kind: Mapped[str] = mapped_column(String(24), default="app")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AccountPlan(Base):
+    """An account's plan (ADR-018). Created on first use: a trial for new
+    accounts, a year of Super Premium for accounts made before plans
+    launched. Every change is written to the audit log."""
+
+    __tablename__ = "account_plans"
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    # free | base | premium | super_premium
+    plan: Mapped[str] = mapped_column(String(16))
+    # trial | active | ended (grace comes with ADR-018 phase 3)
+    state: Mapped[str] = mapped_column(String(16))
+    # trial | play | granted
+    source: Mapped[str] = mapped_column(String(16))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    # When the plan ends; None for Free, which never ends.
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

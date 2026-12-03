@@ -142,6 +142,7 @@ from app.services.authz import (
 
 
 
+from app.services import plans
 from app.services.categories import CATEGORY_IDS
 from app.services.keys import require_trusted_key, trusted_key
 
@@ -218,6 +219,7 @@ def create_record(
         raise HTTPException(
             status_code=403, detail="You can't add records to this family."
         )
+    plans.check_new_record(db, body.family_id, body.category)
 
     key = _owner_key(db, user.id)
     if body.id is not None and db.get(Record, body.id) is not None:
@@ -796,6 +798,7 @@ def create_record_link(
             detail="record cannot link to itself",
 
         )
+    plans.check_new_link(db, source, target)
 
 
 

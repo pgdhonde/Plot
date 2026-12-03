@@ -17,6 +17,7 @@ import 'emergency_kit_screen.dart';
 import 'guided_help_screen.dart';
 import 'lock_screen.dart';
 import 'people_screen.dart';
+import 'plans_screen.dart';
 import 'privacy_controls_screen.dart';
 import 'privacy_policy_screen.dart';
 import 'smart_import_screen.dart';
@@ -68,6 +69,17 @@ class MoreScreen extends StatelessWidget {
                           'Family members and trusted contacts you share with'),
                       onTap: () => push(const PeopleScreen()),
                     ),
+                    if (pricingEnabled) ...[
+                      const Divider(),
+                      ListTile(
+                        leading: const Icon(Icons.workspace_premium_outlined),
+                        title: const Text('Your plan'),
+                        subtitle: Text(state.accountPlan?.enforced == true
+                            ? state.accountPlan!.label
+                            : 'Plans and what each includes'),
+                        onTap: () => push(const PlansScreen()),
+                      ),
+                    ],
                     const Divider(),
                     ListTile(
                       leading: const Icon(Icons.health_and_safety_outlined),

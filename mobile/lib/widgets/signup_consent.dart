@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/features.dart';
 import '../models/consent_models.dart';
+import '../models/plan_models.dart';
 import '../screens/privacy_policy_screen.dart';
 import '../theme.dart';
 
@@ -32,8 +33,13 @@ class _SignupConsentSheetState extends State<SignupConsentSheet> {
   bool _terms = false;
   bool _adult = false;
   bool _marketing = false;
+  bool _trial = false;
 
-  bool get _ready => _privacy && _adult && (!termsConsentEnabled || _terms);
+  bool get _ready =>
+      _privacy &&
+      _adult &&
+      (!termsConsentEnabled || _terms) &&
+      (!pricingEnabled || _trial);
 
   void _agree() => Navigator.pop(
         context,
@@ -42,6 +48,7 @@ class _SignupConsentSheetState extends State<SignupConsentSheet> {
           terms: termsConsentEnabled ? _terms : null,
           adult: _adult,
           marketing: _marketing,
+          trial: pricingEnabled ? _trial : null,
         ),
       );
 
@@ -164,6 +171,14 @@ class _SignupConsentSheetState extends State<SignupConsentSheet> {
             text: 'I confirm that I am 18 years of age or older.',
             required: true,
           ),
+          if (pricingEnabled) ...[
+            const SizedBox(height: 10),
+            TrialNoticeCard(
+              endsOn: trialEndFrom(DateTime.now()),
+              value: _trial,
+              onChanged: (v) => setState(() => _trial = v),
+            ),
+          ],
           const SizedBox(height: 10),
           const Text('Optional communication',
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
@@ -331,4 +346,128 @@ class _ConsentBox extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The trial notice (ADR-018), word for word as approved: the server knows
+/// its fingerprint (trialNoticeCanonical).
+class TrialNoticeCard extends StatelessWidget {
+  const TrialNoticeCard({
+    super.key,
+    required this.endsOn,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final DateTime endsOn;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    const amber = Color(0xFF8A5A00);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: const Color(0xFFFFF8E6),
+        shape: RoundedRectangleBorder(
+          side: const BorderSide(color: Color(0xFFF1D58A)),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.card_giftcard_outlined, color: amber, size: 20),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(trialNoticeTitle,
+                        style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                            color: TijoriTheme.ink)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text.rich(
+                TextSpan(
+                  style: _body,
+                  children: [
+                    const TextSpan(text: trialNoticeBodyBeforeDate),
+                    TextSpan(
+                      text: _date(endsOn),
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    const TextSpan(text: trialNoticeBodyAfterDate),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text.rich(
+                TextSpan(
+                  style: _body,
+                  children: [
+                    TextSpan(text: trialNoticeWarning.substring(0, _cut)),
+                    const TextSpan(
+                      text: _strong,
+                      style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFFB3261E)),
+                    ),
+                    TextSpan(
+                        text: trialNoticeWarning
+                            .substring(_cut + _strong.length)),
+                  ],
+                ),
+              ),
+              CheckboxListTile(
+                value: value,
+                onChanged: (v) => onChanged(v ?? false),
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text.rich(TextSpan(children: [
+                  TextSpan(
+                      text: '$trialNoticeCheckbox  ',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
+                  TextSpan(
+                    text: 'REQUIRED',
+                    style: TextStyle(
+                      fontSize: 11,
+                      letterSpacing: 1.1,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFFB3261E),
+                    ),
+                  ),
+                ])),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  static const _strong = 'permanently deleted';
+  static final _cut = trialNoticeWarning.indexOf(_strong);
+
+  static const _months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  static String _date(DateTime d) =>
+      '${d.day} ${_months[d.month - 1]} ${d.year}';
 }

@@ -76,6 +76,7 @@ ADDED_TABLES = [
     "device_lists",
     "link_sessions",
     "attachment_wraps",
+    "account_plans",
 ]
 
 

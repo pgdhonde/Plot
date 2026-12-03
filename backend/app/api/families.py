@@ -34,7 +34,7 @@ from app.schemas import (
     Sealed,
 )
 from app.services.account_deletion import delete_records
-from app.services import consent_ledger
+from app.services import consent_ledger, plans
 from app.services.attachment_shares import drop_record_wraps
 from app.services.audit import record_event
 from app.services.authz import is_family_owner, require_membership, require_owner
@@ -48,6 +48,7 @@ router = APIRouter()
 def create_family(
     body: FamilyIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> FamilyOut:
+    plans.check_new_family(db, user)
     fam = Family(name_meta=body.name_meta, region=body.region)
     db.add(fam)
     db.flush()
@@ -348,6 +349,7 @@ def add_contact(
     ).first()
     if exists is not None:
         raise HTTPException(status_code=409, detail="Already in your people.")
+    plans.check_new_person(db, family_id, body.relation)
     contact = FamilyContact(
         family_id=family_id,
         email=email,

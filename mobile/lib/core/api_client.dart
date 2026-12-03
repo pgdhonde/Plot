@@ -30,6 +30,10 @@ class ApiClient {
   /// refused): the app signs out. The device's keys stay.
   void Function()? onSessionExpired;
 
+  /// Called when a plan's limit stops a request (402, ADR-018), with the
+  /// server's explanation; the app offers an upgrade.
+  void Function(String message)? onPlanLimit;
+
   /// Called with the new pair after a renewal, so they are saved.
   Future<void> Function(String access, String refresh)? onTokensRenewed;
 
@@ -192,6 +196,7 @@ class ApiClient {
           '$detail'.contains('password was changed')) {
         onPasswordChanged?.call();
       }
+      if (res.statusCode == 402) onPlanLimit?.call('$detail');
       throw ApiException(res.statusCode, detail?.toString() ?? 'error');
     }
     return body;

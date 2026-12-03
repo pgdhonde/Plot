@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:cryptography/cryptography.dart';
 
 import '../core/privacy_policy_text.dart';
+import 'plan_models.dart';
 
 /// Version of the Privacy Notice the consents refer to (ADR-015). Change it
 /// whenever the Privacy Notice text changes: the server knows each version's
@@ -40,6 +41,7 @@ class SignupConsent {
     required this.terms,
     required this.adult,
     required this.marketing,
+    this.trial,
   });
 
   final bool privacyNotice;
@@ -48,6 +50,9 @@ class SignupConsent {
   final bool? terms;
   final bool adult;
   final bool marketing;
+
+  /// The trial notice (ADR-018); null when it isn't shown.
+  final bool? trial;
 
   /// purpose → ticked? (the Terms only when its box was shown)
   Map<String, bool> get ticked => {
@@ -69,6 +74,14 @@ class SignupConsent {
           'notice_version': consentNoticeVersion,
           'notice_hash': hash,
           'affirmative_action': on ? 'ticked_checkbox' : 'left_unticked',
+        },
+      if (trial != null)
+        {
+          'purpose': 'trial_notice',
+          'action': trial! ? 'granted' : 'refused',
+          'notice_version': trialNoticeVersion,
+          'notice_hash': await trialNoticeHash(),
+          'affirmative_action': trial! ? 'ticked_checkbox' : 'left_unticked',
         },
     ];
   }

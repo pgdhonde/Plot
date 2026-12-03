@@ -17,6 +17,7 @@ from app.api import (
     instructions,
     linking,
     password_reset,
+    plans,
     privacy,
     records,
     recovery,
@@ -88,6 +89,13 @@ def create_app() -> FastAPI:
         password_reset.router,
         prefix=prefix,
         tags=["auth"],
+    )
+
+    # Plans (ADR-018)
+    app.include_router(
+        plans.router,
+        prefix=prefix,
+        tags=["plans"],
     )
 
     # Zero-knowledge crypto V2

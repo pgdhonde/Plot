@@ -1,0 +1,1158 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../core/platform.dart';
+import '../models/plan_models.dart';
+import '../state/app_state.dart';
+import '../theme.dart';
+
+const _indigo = Color(0xFF4338CA);
+const _indigoSoft = Color(0xFFEEF0FF);
+const _line = Color(0xFFE3E6F0);
+
+/// The plans page (ADR-018): the phone layout on narrow screens, four cards
+/// and a detailed comparison on wide ones (the web). Buying is Play Billing
+/// only, so the web never offers a payment.
+class PlansScreen extends StatefulWidget {
+  const PlansScreen({super.key, this.reason});
+
+  /// Why it was opened, e.g. the limit that was reached.
+  final String? reason;
+
+  @override
+  State<PlansScreen> createState() => _PlansScreenState();
+}
+
+class _PlansScreenState extends State<PlansScreen> {
+  /// The plan the person tapped; until then, [_suggested].
+  String? _picked;
+
+  @override
+  void initState() {
+    super.initState();
+    final state = context.read<AppState>();
+    if (state.accountPlan == null) state.loadAccountPlan();
+  }
+
+  /// Premium, or the plan above a paid one they already have.
+  static String _suggested(PlanStatus? current) {
+    if (current != null && current.enforced && !current.isTrial) {
+      final next = plans.indexWhere((p) => p.id == current.planId) + 1;
+      if (next > 0 && next < plans.length) return plans[next].id;
+    }
+    return recommendedPlanId;
+  }
+
+  void _choose(PlanSpec plan) {
+    if (plan.isFree) {
+      Navigator.of(context).maybePop();
+      return;
+    }
+    if (AppPlatform.isWeb) {
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('${plan.name}: ${plan.priceLabel} a year'),
+          content: const Text(
+              'Subscriptions are bought in the Tijori Android app, through '
+              'Google Play. Once you subscribe there, your plan works here '
+              'too.'),
+          actions: [
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+          ],
+        ),
+      );
+      return;
+    }
+    // ADR-018 phase 2 connects Google Play here.
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      content: Text('Subscriptions open soon in the app.'),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final status = context.watch<AppState>().accountPlan;
+    return Scaffold(
+      backgroundColor: const Color(0xFFF8F9FD),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFFF8F9FD),
+        title: const Text('Plans'),
+      ),
+      body: LayoutBuilder(
+        builder: (context, c) => c.maxWidth >= 900
+            ? _WidePlans(
+                status: status,
+                reason: widget.reason,
+                onChoose: _choose,
+              )
+            : _NarrowPlans(
+                status: status,
+                reason: widget.reason,
+                selected: _picked ?? _suggested(status),
+                onSelect: (id) => setState(() => _picked = id),
+                onChoose: _choose,
+              ),
+      ),
+    );
+  }
+}
+
+/// The button text for [plan] on this platform.
+String _cta(PlanSpec plan, PlanStatus? status, {bool long = false}) {
+  if (_isCurrent(plan, status)) return 'Your current plan';
+  if (plan.isFree) return long ? 'Continue with Free' : 'Choose Free';
+  if (AppPlatform.isWeb) return 'Subscribe in the Android app';
+  return long
+      ? 'Start with ${plan.name} — ${plan.priceLabel}'
+      : 'Choose ${plan.name}';
+}
+
+bool _isCurrent(PlanSpec plan, PlanStatus? status) =>
+    status != null &&
+    status.enforced &&
+    !status.isTrial &&
+    status.planId == plan.id;
+
+// =============================================================================
+// Phone
+// =============================================================================
+
+class _NarrowPlans extends StatefulWidget {
+  const _NarrowPlans({
+    required this.status,
+    required this.reason,
+    required this.selected,
+    required this.onSelect,
+    required this.onChoose,
+  });
+
+  final PlanStatus? status;
+  final String? reason;
+  final String selected;
+  final ValueChanged<String> onSelect;
+  final ValueChanged<PlanSpec> onChoose;
+
+  @override
+  State<_NarrowPlans> createState() => _NarrowPlansState();
+}
+
+class _NarrowPlansState extends State<_NarrowPlans> {
+  bool _all = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final plan = planById(widget.selected);
+    final current = _isCurrent(plan, widget.status);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
+      children: [
+        const _Logo(),
+        const SizedBox(height: 12),
+        const Text('Choose how your family stays prepared',
+            style: TextStyle(
+                fontSize: 26,
+                height: 1.15,
+                fontWeight: FontWeight.w800,
+                color: TijoriTheme.ink)),
+        const SizedBox(height: 8),
+        const Text(
+            'Start with what works for you. You can upgrade anytime as your '
+            "family's needs grow.",
+            style: TextStyle(color: TijoriTheme.muted, fontSize: 14.5)),
+        if (widget.reason != null) ...[
+          const SizedBox(height: 12),
+          _ReasonBanner(widget.reason!),
+        ],
+        if (widget.status?.enforced == true) ...[
+          const SizedBox(height: 12),
+          _CurrentPlanBanner(widget.status!),
+        ],
+        const SizedBox(height: 14),
+        const _FamilyArt(height: 150),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            for (final p in plans) ...[
+              Expanded(
+                child: _PlanTile(
+                  key: ValueKey('plan-tile-${p.id}'),
+                  plan: p,
+                  selected: p.id == widget.selected,
+                  onTap: () => widget.onSelect(p.id),
+                ),
+              ),
+              if (p != plans.last) const SizedBox(width: 8),
+            ],
+          ],
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFC7CCF5)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(plan.title,
+                        style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                            color: _indigo)),
+                  ),
+                  if (plan.id == recommendedPlanId) const _Badge('Recommended'),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(plan.tagline,
+                  style:
+                      const TextStyle(color: TijoriTheme.muted, fontSize: 13)),
+              const SizedBox(height: 8),
+              for (final h in plan.highlights.take(_all ? 99 : 5)) _Check(h),
+              if (_all) ...[
+                const Divider(height: 22),
+                for (final row in _comparisonRows())
+                  _KeyValue(row.label, row.value(plan)),
+              ],
+              Center(
+                child: TextButton.icon(
+                  onPressed: () => setState(() => _all = !_all),
+                  iconAlignment: IconAlignment.end,
+                  icon: Icon(_all ? Icons.expand_less : Icons.expand_more),
+                  label: Text(_all ? 'Show less' : 'See all features'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _Stats(plan),
+        const SizedBox(height: 16),
+        FilledButton(
+          onPressed: current ? null : () => widget.onChoose(plan),
+          style: FilledButton.styleFrom(
+            backgroundColor: _indigo,
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: Text(_cta(plan, widget.status, long: true),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w800, fontSize: 16)),
+              ),
+              if (!current) ...[
+                const SizedBox(width: 8),
+                const Icon(Icons.arrow_forward, size: 20),
+              ],
+            ],
+          ),
+        ),
+        if (!plan.isFree)
+          TextButton(
+            onPressed: () => Navigator.of(context).maybePop(),
+            child: const Text('Continue with Free',
+                style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
+        const SizedBox(height: 6),
+        const _PrivateLine(),
+      ],
+    );
+  }
+}
+
+class _PlanTile extends StatelessWidget {
+  const _PlanTile({
+    super.key,
+    required this.plan,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final PlanSpec plan;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = selected ? Colors.white : TijoriTheme.ink;
+    return Semantics(
+      selected: selected,
+      button: true,
+      label: '${plan.title} plan',
+      child: Material(
+        color: selected ? _indigo : Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 118),
+            padding: const EdgeInsets.fromLTRB(4, 12, 4, 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: selected ? _indigo : _line),
+            ),
+            child: Column(
+              children: [
+                Icon(plan.icon,
+                    color: selected ? Colors.white : _indigo, size: 26),
+                const SizedBox(height: 6),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(plan.priceLabel,
+                      style: TextStyle(
+                          color: fg,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 16)),
+                ),
+                if (!plan.isFree)
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(plan.name,
+                        style: TextStyle(color: fg, fontSize: 12)),
+                  ),
+                if (plan.isFree) ...[
+                  const SizedBox(height: 4),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF1C7),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Text('2 months\npremium access',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF7A5300))),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Stats extends StatelessWidget {
+  const _Stats(this.plan);
+
+  final PlanSpec plan;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget stat(IconData icon, String value, String label) => Expanded(
+          child: Column(
+            children: [
+              Icon(icon, color: _indigo, size: 26),
+              const SizedBox(height: 4),
+              Text(value,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.w800)),
+              Text(label,
+                  style:
+                      const TextStyle(fontSize: 12, color: TijoriTheme.muted)),
+            ],
+          ),
+        );
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF1F3FB),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          stat(Icons.diversity_3_outlined, '${plan.families}',
+              plan.families == 1 ? 'Family' : 'Families'),
+          stat(Icons.people_outline, '${plan.familyMembers}', 'Members'),
+          stat(
+              Icons.storage_outlined,
+              plan.isFree ? '$trialStorageMb MB' : plan.storageLabel,
+              plan.isFree ? 'Trial storage' : 'Storage'),
+          stat(Icons.verified_user_outlined, '${plan.trustedContacts}',
+              'Trusted contacts'),
+        ],
+      ),
+    );
+  }
+}
+
+// =============================================================================
+// Web and wide screens
+// =============================================================================
+
+class _WidePlans extends StatefulWidget {
+  const _WidePlans({
+    required this.status,
+    required this.reason,
+    required this.onChoose,
+  });
+
+  final PlanStatus? status;
+  final String? reason;
+  final ValueChanged<PlanSpec> onChoose;
+
+  @override
+  State<_WidePlans> createState() => _WidePlansState();
+}
+
+class _WidePlansState extends State<_WidePlans> {
+  final _open = <String>{};
+
+  @override
+  Widget build(BuildContext context) {
+    final sections = _sections();
+    final allOpen = _open.length == sections.length;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(28, 8, 28, 36),
+      children: [
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1240),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Row(
+                  children: [
+                    _Logo(),
+                    Spacer(),
+                    Icon(Icons.verified_user_outlined,
+                        size: 18, color: _indigo),
+                    SizedBox(width: 6),
+                    Text('Private by design',
+                        style: TextStyle(color: TijoriTheme.muted)),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Choose the right plan for your family',
+                              style: TextStyle(
+                                  fontSize: 34,
+                                  height: 1.15,
+                                  fontWeight: FontWeight.w800,
+                                  color: TijoriTheme.ink)),
+                          const SizedBox(height: 10),
+                          const Text(
+                              'Organise what matters, keep it secure and pass '
+                              'it on with confidence. You can upgrade anytime '
+                              "as your family's needs grow.",
+                              style: TextStyle(
+                                  color: TijoriTheme.muted, fontSize: 16)),
+                          if (widget.reason != null) ...[
+                            const SizedBox(height: 14),
+                            _ReasonBanner(widget.reason!),
+                          ],
+                          if (widget.status?.enforced == true) ...[
+                            const SizedBox(height: 14),
+                            _CurrentPlanBanner(widget.status!),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 24),
+                    const SizedBox(width: 380, child: _FamilyArt(height: 190)),
+                  ],
+                ),
+                const SizedBox(height: 22),
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final p in plans) ...[
+                        Expanded(
+                          child: _PlanCard(
+                            plan: p,
+                            status: widget.status,
+                            onChoose: () => widget.onChoose(p),
+                          ),
+                        ),
+                        if (p != plans.last) const SizedBox(width: 14),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 26),
+                Container(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: _line),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          const Text('Detailed comparison',
+                              style: TextStyle(
+                                  fontSize: 20, fontWeight: FontWeight.w800)),
+                          const Spacer(),
+                          TextButton.icon(
+                            onPressed: () => setState(() {
+                              if (allOpen) {
+                                _open.clear();
+                              } else {
+                                _open.addAll(sections.map((s) => s.title));
+                              }
+                            }),
+                            iconAlignment: IconAlignment.end,
+                            icon: Icon(allOpen
+                                ? Icons.expand_less
+                                : Icons.expand_more),
+                            label:
+                                Text(allOpen ? 'Collapse all' : 'Expand all'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      for (final s in sections)
+                        _ComparisonSection(
+                          section: s,
+                          open: _open.contains(s.title),
+                          onToggle: () => setState(() {
+                            if (!_open.remove(s.title)) _open.add(s.title);
+                          }),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 22),
+                const _TrustStrip(),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PlanCard extends StatelessWidget {
+  const _PlanCard({
+    required this.plan,
+    required this.status,
+    required this.onChoose,
+  });
+
+  final PlanSpec plan;
+  final PlanStatus? status;
+  final VoidCallback onChoose;
+
+  @override
+  Widget build(BuildContext context) {
+    final featured = plan.id == recommendedPlanId;
+    final current = _isCurrent(plan, status);
+    final header = Row(
+      children: [
+        Icon(plan.icon, color: featured ? Colors.white : _indigo, size: 28),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(plan.title,
+              style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: featured ? Colors.white : TijoriTheme.ink)),
+        ),
+      ],
+    );
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+            color: featured ? _indigo : _line, width: featured ? 2 : 1),
+        boxShadow: featured
+            ? const [
+                BoxShadow(
+                    color: Color(0x264338CA),
+                    blurRadius: 24,
+                    offset: Offset(0, 8)),
+              ]
+            : null,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (featured)
+            Container(
+              padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
+              decoration: const BoxDecoration(
+                color: _indigo,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const _Badge('Recommended', light: true),
+                  const SizedBox(height: 8),
+                  header,
+                ],
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 0),
+              child: header,
+            ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (plan.isFree) ...[
+                    const _Badge('2 months premium access'),
+                    const SizedBox(height: 10),
+                  ],
+                  Text(plan.tagline,
+                      style: const TextStyle(
+                          color: TijoriTheme.muted, fontSize: 13.5)),
+                  const SizedBox(height: 10),
+                  for (final h in plan.highlights) _Check(h),
+                  const Spacer(),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: featured
+                        ? FilledButton(
+                            onPressed: current ? null : onChoose,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: _indigo,
+                              padding: const EdgeInsets.symmetric(vertical: 16),
+                            ),
+                            child: Text(_cta(plan, status),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w800)),
+                          )
+                        : OutlinedButton(
+                            onPressed: current ? null : onChoose,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: _indigo,
+                              side: const BorderSide(color: _indigo),
+                              padding: const EdgeInsets.symmetric(vertical: 16),
+                            ),
+                            child: Text(_cta(plan, status),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w800)),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ComparisonSection extends StatelessWidget {
+  const _ComparisonSection({
+    required this.section,
+    required this.open,
+    required this.onToggle,
+  });
+
+  final _Section section;
+  final bool open;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _line),
+      ),
+      child: Column(
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: onToggle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                children: [
+                  Icon(section.icon, color: _indigo),
+                  const SizedBox(width: 14),
+                  SizedBox(
+                    width: 220,
+                    child: Text(section.title,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w800, fontSize: 15.5)),
+                  ),
+                  Expanded(
+                    child: Text(section.subtitle,
+                        style: const TextStyle(color: TijoriTheme.muted)),
+                  ),
+                  Icon(open ? Icons.expand_less : Icons.expand_more,
+                      color: _indigo),
+                ],
+              ),
+            ),
+          ),
+          if (open)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Table(
+                columnWidths: const {0: FlexColumnWidth(1.4)},
+                defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+                children: [
+                  TableRow(
+                    children: [
+                      const SizedBox(),
+                      for (final p in plans)
+                        _Cell(p.isFree ? 'Free' : p.name, bold: true),
+                    ],
+                  ),
+                  for (final row in section.rows)
+                    TableRow(
+                      decoration: const BoxDecoration(
+                          border: Border(top: BorderSide(color: _line))),
+                      children: [
+                        _Cell(row.label),
+                        for (final p in plans) _Cell(row.value(p)),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Cell extends StatelessWidget {
+  const _Cell(this.text, {this.bold = false});
+
+  final String text;
+  final bool bold;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+        child: Text(text,
+            style: TextStyle(
+                fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
+                fontSize: 13.5,
+                color: text == 'No' ? TijoriTheme.muted : TijoriTheme.ink)),
+      );
+}
+
+class _TrustStrip extends StatelessWidget {
+  const _TrustStrip();
+
+  @override
+  Widget build(BuildContext context) {
+    Widget item(IconData icon, String title, String text) => Expanded(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, color: _indigo, size: 30),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w800, fontSize: 15)),
+                    const SizedBox(height: 4),
+                    Text(text,
+                        style: const TextStyle(
+                            color: TijoriTheme.muted, fontSize: 13)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+    return Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF1F3FB),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          item(
+              Icons.shield_outlined,
+              'Encrypted on device',
+              'Your information stays private with zero-knowledge '
+                  'encryption.'),
+          const SizedBox(width: 20),
+          item(Icons.groups_outlined, 'Selective sharing',
+              'You decide who can see what.'),
+          const SizedBox(width: 20),
+          item(Icons.block, 'No ads or data selling',
+              'Your data is never used for advertising or sold.'),
+        ],
+      ),
+    );
+  }
+}
+
+// =============================================================================
+// Comparison content
+// =============================================================================
+
+class _Row {
+  const _Row(this.label, this.value);
+
+  final String label;
+  final String Function(PlanSpec) value;
+}
+
+class _Section {
+  const _Section(this.icon, this.title, this.subtitle, this.rows);
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final List<_Row> rows;
+}
+
+String _yes(bool on) => on ? 'Yes' : 'No';
+
+/// Free's features that work only during the trial.
+String _trialOr(PlanSpec p, String value) =>
+    p.isFree ? 'During the trial' : value;
+
+List<_Section> _sections() => [
+      _Section(Icons.people_outline, 'Family',
+          'Number of families, family members and trusted contacts', [
+        _Row('Families', (p) => '${p.families}'),
+        _Row('Family members', (p) => '${p.familyMembers}'),
+        _Row('Trusted contacts', (p) => '${p.trustedContacts}'),
+      ]),
+      _Section(Icons.grid_view_outlined, 'Records & categories',
+          'What you can organise', [
+        _Row('Categories', (p) => p.categoriesLabel),
+        _Row(
+            'Records per category',
+            (p) => p.recordsPerCategory == null
+                ? 'Unlimited'
+                : '${p.recordsPerCategory} (after the trial)'),
+      ]),
+      _Section(Icons.verified_user_outlined, 'Privacy & sharing',
+          'Selective sharing, family member access and data control', [
+        _Row('Encrypted on your device', (p) => 'Yes'),
+        _Row('Selective sharing', (p) => _trialOr(p, 'Yes')),
+        _Row('Family member filtering', (p) => _trialOr(p, 'Yes')),
+      ]),
+      _Section(Icons.star_border, 'Smart tools',
+          'Tags, reminders, voice entries, search, family map and linking', [
+        _Row(
+            'Tags per category',
+            (p) => p.isFree
+                ? 'During the trial'
+                : p.tagsPerCategory == 0
+                    ? 'No'
+                    : '${p.tagsPerCategory}'),
+        _Row('Reminders per category',
+            (p) => p.isFree ? 'During the trial' : '${p.remindersPerCategory}'),
+        _Row('Voice entries', (p) => _trialOr(p, _yes(p.voice))),
+        _Row('Search', (p) => _yes(p.search)),
+        _Row('Family map', (p) => 'Yes'),
+        _Row('Linking related records', (p) => p.linkLabel),
+      ]),
+      _Section(Icons.storage_outlined, 'Storage & documents',
+          'Document upload, storage limits and PDF export', [
+        _Row('Document upload',
+            (p) => p.isFree ? 'During the trial' : _yes(p.storageMb > 0)),
+        _Row(
+            'Storage',
+            (p) => p.isFree
+                ? '$trialStorageMb MB during the trial'
+                : p.storageLabel),
+        _Row('Print PDF', (p) => _yes(p.printPdf)),
+      ]),
+    ];
+
+List<_Row> _comparisonRows() => [for (final s in _sections()) ...s.rows];
+
+// =============================================================================
+// Small pieces
+// =============================================================================
+
+class _Logo extends StatelessWidget {
+  const _Logo();
+
+  @override
+  Widget build(BuildContext context) => const Text.rich(
+        TextSpan(
+          style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+          children: [
+            TextSpan(text: 'tijori', style: TextStyle(color: TijoriTheme.ink)),
+            TextSpan(text: '.ai', style: TextStyle(color: _indigo)),
+          ],
+        ),
+      );
+}
+
+/// A simple family illustration (no photos: we use only artwork we own).
+class _FamilyArt extends StatelessWidget {
+  const _FamilyArt({required this.height});
+
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    return ExcludeSemantics(
+      child: Container(
+        height: height,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFEEF0FF), Color(0xFFFFF1E2)],
+          ),
+        ),
+        child: Stack(
+          children: [
+            Positioned(
+              right: 18,
+              top: 8,
+              child: Icon(Icons.park,
+                  size: height * 0.62, color: const Color(0xFF8DB37A)),
+            ),
+            Positioned(
+              left: 18,
+              right: 18,
+              bottom: 10,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Icon(Icons.elderly, size: height * 0.42, color: _indigo),
+                  Icon(Icons.family_restroom,
+                      size: height * 0.5, color: const Color(0xFF6D5BD0)),
+                  Icon(Icons.escalator_warning,
+                      size: height * 0.42, color: const Color(0xFFC0743A)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Badge extends StatelessWidget {
+  const _Badge(this.text, {this.light = false});
+
+  final String text;
+  final bool light;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: light ? Colors.white : _indigoSoft,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(text,
+            style: const TextStyle(
+                color: _indigo, fontWeight: FontWeight.w800, fontSize: 12)),
+      );
+}
+
+class _Check extends StatelessWidget {
+  const _Check(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.check, color: _indigo, size: 18),
+            const SizedBox(width: 10),
+            Expanded(
+                child: Text(text,
+                    style: const TextStyle(fontSize: 13.5, height: 1.35))),
+          ],
+        ),
+      );
+}
+
+class _KeyValue extends StatelessWidget {
+  const _KeyValue(this.label, this.value);
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(label,
+                  style:
+                      const TextStyle(color: TijoriTheme.muted, fontSize: 13)),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(value,
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 13)),
+            ),
+          ],
+        ),
+      );
+}
+
+class _ReasonBanner extends StatelessWidget {
+  const _ReasonBanner(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF8E6),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFF1D58A)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.info_outline, color: Color(0xFF8A5A00)),
+            const SizedBox(width: 10),
+            Expanded(child: Text(text)),
+          ],
+        ),
+      );
+}
+
+class _CurrentPlanBanner extends StatelessWidget {
+  const _CurrentPlanBanner(this.status);
+
+  final PlanStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final ends = status.endsAt;
+    final until = ends == null
+        ? ''
+        : status.isTrial
+            ? ' · trial ends ${_date(ends)}'
+            : ' · until ${_date(ends)}';
+    return Text('Your plan: ${status.label}$until',
+        style: const TextStyle(fontWeight: FontWeight.w700, color: _indigo));
+  }
+}
+
+const _months = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+String _date(DateTime d) => '${d.day} ${_months[d.month - 1]} ${d.year}';
+
+class _PrivateLine extends StatelessWidget {
+  const _PrivateLine();
+
+  @override
+  Widget build(BuildContext context) => const Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.verified_user_outlined, size: 16, color: _indigo),
+          SizedBox(width: 6),
+          Flexible(
+            child: Text('Private by design · Encrypted on your device',
+                style: TextStyle(color: TijoriTheme.muted, fontSize: 12.5)),
+          ),
+        ],
+      );
+}
+
+/// Shown when a plan's limit stops something (ADR-018): the server's
+/// reason and a way to see the plans.
+Future<void> showUpgradeSheet(BuildContext context, String message) {
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (ctx) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 0, 22, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Icon(Icons.workspace_premium_outlined,
+                color: _indigo, size: 36),
+            const SizedBox(height: 10),
+            const Text('Upgrade your plan',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 8),
+            Text(message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: TijoriTheme.muted)),
+            const SizedBox(height: 18),
+            FilledButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => PlansScreen(reason: message)));
+              },
+              style: FilledButton.styleFrom(
+                backgroundColor: _indigo,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+              child: const Text('See plans',
+                  style: TextStyle(fontWeight: FontWeight.w800)),
+            ),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Not now')),
+          ],
+        ),
+      ),
+    ),
+  );
+}
