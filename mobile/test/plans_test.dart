@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -186,6 +187,21 @@ void main() {
     expect(find.text('Trusted contacts'), findsOneWidget);
     expect(find.text('Records per category'), findsOneWidget);
     expect(find.text('3 (after the trial)'), findsOneWidget);
+  });
+
+  testWidgets('the family photo is packed in the app and shown on both layouts',
+      (tester) async {
+    // In the app bundle (pubspec assets), not fetched from anywhere.
+    final bytes = await rootBundle.load('assets/images/plans_family.png');
+    expect(bytes.lengthInBytes, greaterThan(0));
+
+    for (final size in const [Size(412, 1800), Size(1500, 1600)]) {
+      await _pumpPlans(tester, size, plan: _planJson());
+      final photo = find.byKey(const ValueKey('plans-family-photo'));
+      expect(photo, findsOneWidget, reason: '$size');
+      final image = tester.widget<Image>(photo).image as AssetImage;
+      expect(image.assetName, 'assets/images/plans_family.png');
+    }
   });
 
   testWidgets('a plan limit from the server opens the upgrade sheet',

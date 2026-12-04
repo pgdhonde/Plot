@@ -930,50 +930,30 @@ class _Logo extends StatelessWidget {
       );
 }
 
-/// A simple family illustration (no photos: we use only artwork we own).
+/// The family photo at the top of the Plans page (Tijori holds the rights).
+/// Decoration only: screen readers skip it, the page's text says it all.
 class _FamilyArt extends StatelessWidget {
   const _FamilyArt({required this.height});
+
+  static const asset = 'assets/images/plans_family.png';
 
   final double height;
 
   @override
   Widget build(BuildContext context) {
     return ExcludeSemantics(
-      child: Container(
-        height: height,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFFEEF0FF), Color(0xFFFFF1E2)],
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          height: height,
+          color: const Color(0xFFEEF0FF),
+          child: Image.asset(
+            asset,
+            key: const ValueKey('plans-family-photo'),
+            fit: BoxFit.cover,
+            alignment: Alignment.topCenter,
+            filterQuality: FilterQuality.medium,
           ),
-        ),
-        child: Stack(
-          children: [
-            Positioned(
-              right: 18,
-              top: 8,
-              child: Icon(Icons.park,
-                  size: height * 0.62, color: const Color(0xFF8DB37A)),
-            ),
-            Positioned(
-              left: 18,
-              right: 18,
-              bottom: 10,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Icon(Icons.elderly, size: height * 0.42, color: _indigo),
-                  Icon(Icons.family_restroom,
-                      size: height * 0.5, color: const Color(0xFF6D5BD0)),
-                  Icon(Icons.escalator_warning,
-                      size: height * 0.42, color: const Color(0xFFC0743A)),
-                ],
-              ),
-            ),
-          ],
         ),
       ),
     );
