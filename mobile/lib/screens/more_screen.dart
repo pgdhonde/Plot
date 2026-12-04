@@ -13,6 +13,7 @@ import '../widgets/vault_doors_layer.dart';
 import 'delete_account_screen.dart';
 import 'devices_screen.dart';
 import 'link_device_screen.dart';
+import 'partners_screen.dart';
 import 'emergency_kit_screen.dart';
 import 'guided_help_screen.dart';
 import 'lock_screen.dart';
@@ -68,6 +69,16 @@ class MoreScreen extends StatelessWidget {
                           'Family members and trusted contacts you share with'),
                       onTap: () => push(const PeopleScreen()),
                     ),
+                    if (partnerPortalEnabled) ...[
+                      const Divider(),
+                      ListTile(
+                        leading: const Icon(Icons.handshake_outlined),
+                        title: const Text('Partners'),
+                        subtitle: const Text(
+                            'Your CA, advisors and the documents they send'),
+                        onTap: () => push(const PartnersScreen()),
+                      ),
+                    ],
                     const Divider(),
                     ListTile(
                       leading: const Icon(Icons.health_and_safety_outlined),

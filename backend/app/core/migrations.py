@@ -66,6 +66,11 @@ ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("encrypted_signing_private_key", "BLOB"),
         ("signing_private_key_nonce", "BLOB"),
     ],
+    # ADR-017 slice 1.
+    "partner_deliveries": [
+        ("files_expected", "INTEGER NOT NULL DEFAULT 0"),
+        ("reminded_at", "DATETIME"),
+    ],
 }
 
 ADDED_TABLES = [
@@ -76,6 +81,9 @@ ADDED_TABLES = [
     "device_lists",
     "link_sessions",
     "attachment_wraps",
+    # ADR-017 slice 1 (files first: they refer to deliveries).
+    "delivery_attachments",
+    "partner_connections",
 ]
 
 

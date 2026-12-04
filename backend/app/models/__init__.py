@@ -1095,6 +1095,54 @@ class PartnerDelivery(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # ADR-017: files sent with the delivery. While fewer than this have
+    # arrived the delivery is "uploading" and the customer doesn't see it.
+    files_expected: Mapped[int] = mapped_column(Integer, default=0)
+    # When the "will be deleted soon" reminder was sent (once per delivery).
+    reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PartnerConnection(Base):
+    """A customer's answer to a partner who wants to work with them (ADR-017).
+
+    pending → active (accepted) / declined / blocked; active → disconnected.
+    Blocked partners can't deliver or ask again. The consent ledger keeps
+    each decision (purpose ``partner_connection``).
+    """
+
+    __tablename__ = "partner_connections"
+    __table_args__ = (UniqueConstraint("partner_id", "user_id"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    partner_id: Mapped[str] = mapped_column(ForeignKey("partners.id"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DeliveryAttachment(Base):
+    """A file a partner sent with a delivery (ADR-017), sealed on the
+    partner's side to the customer's account key. Name and content are
+    sealed separately, as for record files. Erased when the delivery is
+    accepted, rejected or expires; on accept the customer's device saves its
+    own copy as a normal record file.
+    """
+
+    __tablename__ = "delivery_attachments"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    delivery_id: Mapped[str] = mapped_column(ForeignKey("partner_deliveries.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(32), default="document")
+    mime_type: Mapped[str] = mapped_column(String(100), default="application/octet-stream")
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    name_ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    name_nonce: Mapped[bytes] = mapped_column(LargeBinary)
+    name_wrapped_dek: Mapped[bytes] = mapped_column(LargeBinary)
+    content_ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    content_nonce: Mapped[bytes] = mapped_column(LargeBinary)
+    content_wrapped_dek: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
 # =============================================================================

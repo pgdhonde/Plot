@@ -302,7 +302,8 @@ class _DeliveryCardState extends State<_DeliveryCard> {
   Future<void> _open() async {
     // Decrypted here, on this device, only when the user asks to look.
     final values =
-        await context.read<AppState>().openDeliveryFields(widget.item.fields);
+        await context.read<AppState>().openDeliveryFields(widget.item.fields,
+            deliveryId: widget.item.id);
     if (mounted) setState(() => _preview = values);
   }
 

@@ -78,6 +78,18 @@ class FakeTijoriServer {
   /// phone; only its ID is sent here).
   final inboxAccepts = <Map<String, dynamic>>[];
 
+  /// ADR-017: sealed content of files partners delivered, by
+  /// "<delivery id>/<file id>".
+  final deliveryFiles = <String, Map<String, dynamic>>{};
+
+  /// Partner connections as the server lists them, and the answers the app
+  /// sent: (connection id, action, body).
+  final partnerConnections = <Map<String, dynamic>>[];
+  final partnerDecisions = <(String, String, Map<String, dynamic>)>[];
+
+  /// Records the app deleted.
+  final deletedRecords = <String>[];
+
   /// Device-bound sign-in token handed out by setup (ADR-007).
   static const deviceToken = 'device-token-d1';
 
@@ -281,6 +293,28 @@ class FakeTijoriServer {
           when p.startsWith('/inbox/') && p.endsWith('/accept'):
         inboxAccepts.add(b());
         return _records[b()['record_id']] ?? <String, dynamic>{};
+      case ('GET', final p)
+          when p.startsWith('/inbox/') && p.endsWith('/content'):
+        // /inbox/<delivery>/files/<file>/content
+        final content = deliveryFiles['${seg[1]}/${seg[3]}'];
+        return content == null ? _notFound : {'id': seg[3], 'content': content};
+      case ('GET', '/partners/connections'):
+        return partnerConnections;
+      case ('POST', final p) when p.startsWith('/partners/connections/'):
+        final (id, action) = (seg[2], seg[3]);
+        partnerDecisions.add((id, action, b()));
+        final c = partnerConnections.firstWhere((c) => c['id'] == id);
+        c['status'] = switch (action) {
+          'accept' => 'active',
+          'decline' => 'declined',
+          'block' => 'blocked',
+          _ => 'disconnected',
+        };
+        return c;
+      case ('DELETE', final p) when p.startsWith('/records/'):
+        deletedRecords.add(seg[1]);
+        _records.remove(seg[1]);
+        return _noContent;
       case ('POST', '/devices/link-sessions'):
         linkSession = {
           'session_id': 'ls1',

@@ -18,6 +18,7 @@ import 'inbox_screen.dart';
 import 'link_device_screen.dart';
 import 'lock_screen.dart';
 import 'more_screen.dart';
+import 'partners_screen.dart';
 import 'recover_device_screen.dart';
 import 'readiness_screen.dart';
 import 'search_screen.dart';
@@ -72,7 +73,18 @@ class _HomeShellState extends State<HomeShell> {
     // Push tapped: shares and deliveries both land in the Inbox.
     _subs.add(state.push.opened.listen((kind) {
       if (!mounted) return;
-      if (kind == 'shared' || kind == 'delivery') {
+      if (partnerPortalEnabled &&
+          (kind == 'delivery' ||
+              kind == 'delivery_expiring' ||
+              kind == 'partner_connection')) {
+        // ADR-017: partner documents and requests live in Partners.
+        Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) =>
+              PartnersScreen(initialTab: kind == 'partner_connection' ? 2 : 1),
+        ));
+      } else if (kind == 'shared' ||
+          kind == 'delivery' ||
+          kind == 'delivery_expiring') {
         Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const InboxScreen()),
         );

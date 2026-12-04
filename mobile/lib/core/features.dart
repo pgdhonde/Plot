@@ -10,6 +10,11 @@
 /// that warning still opens the confirm screen to clear it.
 const confirmPeopleEnabled = false;
 
+/// Partners (ADR-017 slice 1): More â†’ Partners, where partner firms' requests
+/// to connect and the documents they send are approved or rejected. Off
+/// until ADR-017 is reviewed and the privacy policy mentions partners.
+const partnerPortalEnabled = false;
+
 /// Private notes (phone, notes, fee, days) on a person's page. Off for now;
 /// notes already saved stay stored, encrypted, and show again when this is
 /// turned back on.

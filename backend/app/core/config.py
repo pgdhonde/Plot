@@ -48,6 +48,14 @@ class Settings(BaseSettings):
     partner_max_fields: int = 40
     partner_max_payload_bytes: int = 256 * 1024
     delivery_ttl_days: int = 30
+    # ADR-017 slice 1. Files per delivery, and the reminder sent this many
+    # days before a waiting delivery is erased.
+    delivery_max_files: int = 10
+    delivery_reminder_days: int = 5
+    # When on, a partner can deliver only to customers who accepted its
+    # connection request. Off at first so existing partners keep working; a
+    # blocked partner is refused either way.
+    partner_connection_required: bool = False
 
     # Attachments (plaintext size limit; ciphertext is 16 bytes larger)
     attachment_max_bytes: int = 10 * 1024 * 1024

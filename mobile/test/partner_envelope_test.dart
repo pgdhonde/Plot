@@ -50,4 +50,81 @@ void main() {
       throwsA(isA<EnvelopeException>()),
     );
   });
+
+  // ADR-017: envelope v2 sealed by backend/tools/partner_send.py (seal_v2,
+  // with fixed keys and nonces). Bound to the delivery and file, so it only
+  // opens at the place it was sealed for.
+  group('partner delivery, envelope v2', () {
+    const deliveryId = '0123456789abcdef0123456789abcdef';
+    const fileId = 'fedcba9876543210fedcba9876543210';
+    final recipient = SimpleKeyPairData(
+      base64Decode('ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoM='),
+      publicKey: SimplePublicKey(
+        base64Decode('fZwkMWU5glwYluV/KBl3Rnk85gy+461H2p0HuF+lXio='),
+        type: KeyPairType.x25519,
+      ),
+      type: KeyPairType.x25519,
+    );
+    const field = SealedBytes(
+      ciphertext: 'Y8/2Qy41+ZK/pI7cSsgBiQTfktmJ+cwBd/dDcqcALQ==',
+      nonce: 'CQkJCQkJCQkJCQkJ',
+      wrappedDek: 'AhO+T+rq8gTH/TNY/JwAchiB0XQngSgifsZ0839/6XttCgoKCgoKCgoKCgoK'
+          'TcPB9vg/avy8dOvZNkuPW7UFgaUNgt6x6d0gmXO34TCOfUeT3btMCi3aGQHJRR6m',
+    );
+    const name = SealedBytes(
+      ciphertext: 'vfSMIBQPCdYlnIkNyvnh/IZzuSG0OU4+rcFA+EPUnvmw',
+      nonce: 'CwsLCwsLCwsLCwsL',
+      wrappedDek: 'AlfbSzWfI65eFG5OJRIFZwRyJQY0jBUMFHU9DJM9BNQhDAwMDAwMDAwMDAwM'
+          'N/NXEOrWlAuIZO7Nr/r0cWqZkPxjD6wcMrC9BsqkwlJht66pw9bhKiVhIgR/CePu',
+    );
+    const content = SealedBytes(
+      ciphertext: 'HqIUyEO+LFIGzsfMTHOGdqfmFZ5zbAKvXnxK+RY=',
+      nonce: 'DQ0NDQ0NDQ0NDQ0N',
+      wrappedDek: 'AnOy2LdqqbU2YAMryPXYvuOjrk47On/Umt6B9zR6NKpoDg4ODg4ODg4ODg4O'
+          'uivFLDRg0pPE73GCFraVTSVc9FrKxMZ41KdCuLFs8IVzt6H12WoTTZ/QxSETJYdE',
+    );
+
+    Future<String> open(SealedBytes s, String? context) async =>
+        utf8.decode(await CryptoService().openUnverifiedDelivery(
+          sealed: s,
+          recipientKeyPair: recipient,
+          context: context,
+        ));
+
+    test('field, file name and content open at their place', () async {
+      expect(
+        await open(field,
+            SealContext.deliveryField(deliveryId, 'Acknowledgement no.')),
+        '123456789012345',
+      );
+      expect(
+        await open(name, SealContext.deliveryFile(deliveryId, fileId, 'name')),
+        'ITR-V 2025-26.pdf',
+      );
+      expect(
+        await open(
+            content, SealContext.deliveryFile(deliveryId, fileId, 'content')),
+        '%PDF-1.4 test',
+      );
+    });
+
+    test('a value moved elsewhere does not open', () async {
+      await expectLater(
+        open(field, SealContext.deliveryField(deliveryId, 'Other field')),
+        throwsA(anything),
+      );
+      await expectLater(
+        open(name, SealContext.deliveryFile(deliveryId, fileId, 'content')),
+        throwsA(anything),
+      );
+      await expectLater(
+        open(field,
+            SealContext.deliveryField('f' * 32, 'Acknowledgement no.')),
+        throwsA(anything),
+      );
+      // v2 needs to know its place.
+      await expectLater(
+          open(field, null), throwsA(isA<EnvelopeException>()));
+    });
+  });
 }

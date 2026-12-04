@@ -417,16 +417,35 @@ class CryptoService {
   /// A value a vendor delivered to the inbox. Vendors have no registered key,
   /// so the sender can't be checked: the app shows it as unverified and, on
   /// accept, re-seals it as the user's own v2 value.
+  ///
+  /// v1 (no context) and v2 (ADR-017: bound to [context], e.g.
+  /// [SealContext.deliveryField]) both open. A v2 value only opens at the
+  /// place it was sealed for, so the server can't move a value from one
+  /// delivery or file to another.
   Future<Uint8List> openUnverifiedDelivery({
     required SealedBytes sealed,
     required SimpleKeyPair recipientKeyPair,
+    String? context,
   }) async {
     final raw = base64Decode(sealed.wrappedDek);
-    if (raw.length != _wrapV1Length) {
-      throw const EnvelopeException('Unsupported delivery format');
+    if (raw.length == _wrapV1Length) {
+      final dek = await _openWrapV1(raw, recipientKeyPair);
+      return _openData(sealed, dek, null);
     }
-    final dek = await _openWrapV1(raw, recipientKeyPair);
-    return _openData(sealed, dek, null);
+    if (raw.length == _wrapV1Length + 1 && raw[0] == _wrapV2 && context != null) {
+      // The partner's one-time key is the sender: any sender is accepted
+      // (unverified), but it is still bound into the wrap.
+      final (dek, _) = await _unwrapDek(
+        wrapped: sealed.wrappedDek,
+        context: context,
+        recipientKeyPair: recipientKeyPair,
+        senders: [
+          SimplePublicKey(raw.sublist(1, 33), type: KeyPairType.x25519),
+        ],
+      );
+      return _openData(sealed, dek, _dataAad(context));
+    }
+    throw const EnvelopeException('Unsupported delivery format');
   }
 
   /// Sharing: unwrap a value's DEK with this account's key and wrap the same
@@ -1028,6 +1047,14 @@ abstract final class SealContext {
 
   static String flowStep(String flowId, int step) =>
       'flow:${_e(flowId)}|step:$step';
+
+  /// A field a partner sealed for a delivery (ADR-017).
+  static String deliveryField(String deliveryId, String fieldKey) =>
+      'dlv:${_e(deliveryId)}|fld:${_e(fieldKey)}';
+
+  /// A file a partner sealed for a delivery; [part] is "name" or "content".
+  static String deliveryFile(String deliveryId, String fileId, String part) =>
+      'dlv:${_e(deliveryId)}|file:${_e(fileId)}|${_e(part)}';
 
   /// The root key sent to a device being linked (ADR-007).
   static String link(String sessionId, String deviceId) =>

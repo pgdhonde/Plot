@@ -746,17 +746,79 @@ class SealedField(BaseModel):
 
 
 class DeliveryIn(BaseModel):
+    # Chosen by the partner (32 hex characters) so envelope v2 can bind each
+    # value to this delivery before it is sent (ADR-017). Optional for v1.
+    id: ClientId | None = None
     tijori_id: str = Field(min_length=6, max_length=32)
     category: str = Field(min_length=1, max_length=40)
     subtype_meta: str = Field(default="", max_length=80)
     # Shown in the inbox before the user decrypts; must not contain secrets.
     title_meta: str = Field(default="", max_length=120)
-    fields: list[SealedField] = Field(min_length=1)
+    fields: list[SealedField] = Field(default=[])
+    # Files sent afterwards, one per request (ADR-017). The customer sees the
+    # delivery only once all of them have arrived.
+    files_expected: int = Field(default=0, ge=0, le=50)
 
 
 class DeliveryReceipt(BaseModel):
     id: str
     status: str
+    files_expected: int = 0
+    files_received: int = 0
+
+
+class DeliveryFileIn(BaseModel):
+    """One file of a delivery, sealed by the partner to the customer's key:
+    name and content separately, each with its own DEK (ADR-017)."""
+
+    id: ClientId | None = None
+    kind: str = Field(default="document", max_length=32)
+    mime_type: str = Field(max_length=100)
+    size_bytes: int = Field(ge=0)
+    name: "Sealed"
+    content: "Sealed"
+
+
+class DeliveryFileOut(BaseModel):
+    id: str
+    kind: str
+    mime_type: str
+    size_bytes: int
+    name: "Sealed"
+
+
+class DeliveryFileContentOut(BaseModel):
+    id: str
+    content: "Sealed"
+
+
+class PartnerConnectIn(BaseModel):
+    tijori_id: str = Field(min_length=6, max_length=32)
+
+
+class PartnerConnectOut(BaseModel):
+    status: str
+
+
+class PartnerConnectionOut(BaseModel):
+    """A partner as the customer sees it in Partners → Connections."""
+
+    id: str
+    partner_id: str
+    partner_name: str
+    partner_kind: str
+    categories: list[str]
+    status: str
+    requested_at: str
+    decided_at: str | None = None
+
+
+class PartnerConnectionDecisionIn(BaseModel):
+    """The notice the customer saw (ADR-015): version and the fingerprint of
+    its exact text."""
+
+    notice_version: str = Field(max_length=40)
+    notice_hash: str | None = Field(default=None, max_length=64)
 
 
 class RecipientKeyOut(BaseModel):
@@ -776,6 +838,11 @@ class InboxItemOut(BaseModel):
     created_at: str
     expires_at: str
     fields: list[SealedField] = []
+    # ADR-017
+    partner_id: str = ""
+    partner_categories: list[str] = []
+    connected: bool = False
+    files: list[DeliveryFileOut] = []
 
 
 class InboxAcceptIn(BaseModel):
