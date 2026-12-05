@@ -913,13 +913,14 @@ def grace_start_text(from_plan: str | None, deletion: datetime, risk: dict) -> s
 
 
 def grace_reminder_text(deletion: datetime, days: int, risk: dict) -> str:
-    when = "tomorrow" if days == 1 else f"in {days} days"
+    when = ("tomorrow" if days == 1 else f"in {days} days" if days > 1
+            else "within a day")
     return (f"{_counts(**risk)} will be permanently deleted {when}, on {_day(deletion)}. "
             "Subscribe in the app to keep them, or download your data first.")
 
 
 def _dispatch_once(db: Session, user_id: str, kind: str, sent_on: str, *,
-                   ever: bool) -> bool:
+                   ever: bool, at: datetime | None = None) -> bool:
     """Record that a notice is going out. False when it already went (today,
     or ever when [ever])."""
     from sqlalchemy.exc import IntegrityError
@@ -929,7 +930,8 @@ def _dispatch_once(db: Session, user_id: str, kind: str, sent_on: str, *,
     if ever and db.scalars(select(ReminderDispatch.id).where(
             ReminderDispatch.user_id == user_id, ReminderDispatch.kind == kind)).first():
         return False
-    db.add(ReminderDispatch(user_id=user_id, kind=kind, sent_on=sent_on))
+    db.add(ReminderDispatch(user_id=user_id, kind=kind, sent_on=sent_on,
+                            created_at=at or _now()))
     try:
         db.commit()
     except IntegrityError:
@@ -997,14 +999,34 @@ def send_grace_notices(db: Session, *, at: datetime | None = None) -> dict[str, 
             record_event(db, None, "plan.grace_notice", {"user_id": owner.id})
             result["sent"] += 1
             result["sent"] += _tell_others(db, owner, out, deletion, today)
+        # 7 days and 1 day before; each once per grace period, and late
+        # rather than never if a day's run was missed. The deletion job
+        # waits until the last one has gone (final_warning_sent_at).
         days = (deletion.date() - now.date()).days
-        if days in GRACE_REMINDER_DAYS and _dispatch_once(
-                db, owner.id, f"grace_end_{days}", today, ever=False):
+        step = next((d for d in sorted(GRACE_REMINDER_DAYS) if days <= d), None)
+        if step is not None and _dispatch_once(
+                db, owner.id, final_warning_kind(deletion, step), today, ever=True, at=now):
             _tell(db, owner, "Your Tijori records will be deleted soon",
                   grace_reminder_text(deletion, days, risk))
             record_event(db, None, "plan.grace_reminder", {"user_id": owner.id, "days": days})
             result["sent"] += 1
     return result
+
+
+def final_warning_kind(deletion: datetime, days: int = 1) -> str:
+    """The reminder's dispatch kind: one per grace period and step."""
+    return f"ge{days}_{_aware(deletion).date().isoformat()}"
+
+
+def final_warning_sent_at(db: Session, user_id: str, deletion: datetime) -> datetime | None:
+    """When the last reminder before [deletion] went out, if it has."""
+    from app.models import ReminderDispatch
+
+    sent = db.scalars(select(ReminderDispatch.created_at).where(
+        ReminderDispatch.user_id == user_id,
+        ReminderDispatch.kind == final_warning_kind(deletion, min(GRACE_REMINDER_DAYS)),
+    )).first()
+    return _aware(sent)
 
 
 def _tell_others(db: Session, owner: User, out: Outside, deletion: datetime,

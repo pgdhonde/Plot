@@ -87,7 +87,8 @@ account hold, and a voluntary move to a lower plan.
   - family members whose records are affected;
   - people a to-be-deleted record is shared with.
 - **Reminders before deletion:** 7 and 1 days before the deletion date, by
-  push and email.
+  push and email; each once, and sent late rather than never if a day's
+  run was missed.
 - **Choosing what to keep:** during the grace period, **only the family
   owner** picks which records to keep, **only from the categories the new
   plan includes**, up to its limits (e.g. on Free, up to 3 each from Bank
@@ -106,8 +107,17 @@ account hold, and a voluntary move to a lower plan.
 - **Deletion:** a daily server job (`python -m app.cli plan-upkeep`, run
   alongside `partner-upkeep`) deletes the records and files still outside
   the plan after the grace period.
-  - Before deleting, it checks the plan again; for Play plans it asks
-    Google again, and skips the account if Google can't be reached.
+  - Before deleting, it checks the plan again.
+  - **Play accounts:** the server keeps only fingerprints of purchase
+    tokens, so it can't ask Google itself. An account with Play
+    subscriptions is deleted only when every one of them is in a final
+    state as Google last reported it (expired, cancelled before payment, or
+    replaced). Anything else (on hold, paused, in Play's payment grace, or
+    not yet updated) is skipped until Google's notifications or the app's
+    restore update it. (Approved 6 Dec 2026.)
+  - It waits until the reminder 1 day before the deletion date has gone
+    out, at least 20 hours earlier. If the daily job missed a day, the
+    reminder goes out late and deletion waits.
   - Each account is deleted in its own transaction, using the same code as
     account deletion.
   - It writes an audit entry with counts only and sends a final notice.
@@ -209,7 +219,7 @@ when the server refuses something over a limit.
 |---|---|
 | A fake or replayed purchase unlocks a plan | Server-side verification with Google; purchase tokens are single-use per account; refunds and chargebacks put the account into grace |
 | Data deleted by mistake | 30-day grace, reminders and a final notice; dry runs in staging; a test for every path into grace; per-run counts logged; the job stops if more than a set share of accounts would be affected in one run |
-| A clock fault or Google outage triggers deletion | Grace starts only from a confirmed expiry; the job skips accounts whose plan check failed |
+| A clock fault or Google outage triggers deletion | Grace starts only from a confirmed expiry; Play accounts wait until every subscription is in a final state Google reported; deletion waits for the final reminder to have gone out at least 20 hours earlier |
 | A user is surprised by deletion | Signup notice, reminders with counts, downgrade warning, grace banner with date, Download my data |
 | Limits bypassed by a modified app | Limits enforced by the server only |
 | Deletion leaks what was deleted | Audit entries, email and push carry counts only |

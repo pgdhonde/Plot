@@ -120,6 +120,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"reminders sent {result['sent']}, skipped {result['skipped']}")
             notices = send_grace_notices(db)
             print(f"accounts in grace {in_grace}, grace notices sent {notices['sent']}")
+            from app.services import plan_deletion
+
+            run = plan_deletion.run(db)
+            print(f"deletion ({run.mode}): due {run.due}, accounts deleted "
+                  f"{run.deleted_accounts}, records {run.records}, files {run.files}, "
+                  f"stopped {run.stopped}, skipped {run.skipped}")
+            if run.stopped:
+                return 3
         elif args.command == "consent-verify":
             ok, problem = consent_ledger.verify_chain(db)
             print("consent ledger: intact" if ok else f"consent ledger: BROKEN: {problem}")

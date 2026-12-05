@@ -66,6 +66,13 @@ class Settings(BaseSettings):
     # ADR-018 phase 3: days that records outside a shrunk plan stay
     # view-only before they're deleted.
     plan_grace_days: int = 30
+    # ADR-018 phase 3b: the deletion job. "off" (default) | "dry_run" (count
+    # and log only) | "on" (delete). Anything else counts as off.
+    plan_deletion: str = "off"
+    # Stop switch: a run that would affect more than this share of accounts
+    # with a plan, or more than this many records, deletes nothing.
+    plan_deletion_max_share: float = 0.05
+    plan_deletion_max_records: int = 2000
 
     # Google Play Billing (ADR-018 phase 2). The app's package name, and the
     # service-account JSON with access to it in Play Console (a Render secret

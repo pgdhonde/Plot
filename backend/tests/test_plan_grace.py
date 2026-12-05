@@ -293,7 +293,10 @@ def test_notices_go_once_with_counts_only(client, owner, plans_on, sent):
         assert plans.send_grace_notices(_db(client), at=at)["sent"] == 1
         assert {who for who, _ in sent} == {owner["id"], owner["email"]}
     kinds = {d.kind for d in _db(client).scalars(select(ReminderDispatch))}
-    assert {"grace_end_7", "grace_end_1"} <= kinds
+    assert {plans.final_warning_kind(deletion, 7), plans.final_warning_kind(deletion, 1)} <= kinds
+    # Once each, even if the job runs again on later days.
+    sent.clear()
+    assert plans.send_grace_notices(_db(client), at=deletion)["sent"] == 0
 
 
 def test_grace_ends_when_nothing_is_left_outside(client, owner, plans_on):
