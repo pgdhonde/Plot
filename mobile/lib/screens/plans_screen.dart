@@ -14,10 +14,14 @@ const _line = Color(0xFFE3E6F0);
 /// and a detailed comparison on wide ones (the web). Buying is Play Billing
 /// only, so the web never offers a payment.
 class PlansScreen extends StatefulWidget {
-  const PlansScreen({super.key, this.reason});
+  const PlansScreen({super.key, this.reason, this.atSignup = false});
 
   /// Why it was opened, e.g. the limit that was reached.
   final String? reason;
+
+  /// Right after sign-up: "Choose your plan". No back arrow; it closes when
+  /// they continue with the free trial or a bought plan is confirmed.
+  final bool atSignup;
 
   @override
   State<PlansScreen> createState() => _PlansScreenState();
@@ -26,6 +30,7 @@ class PlansScreen extends StatefulWidget {
 class _PlansScreenState extends State<PlansScreen> {
   /// The plan the person tapped; until then, [_suggested].
   String? _picked;
+  bool _closed = false;
 
   @override
   void initState() {
@@ -33,6 +38,21 @@ class _PlansScreenState extends State<PlansScreen> {
     final state = context.read<AppState>();
     if (state.accountPlan == null) state.loadAccountPlan();
   }
+
+  /// Leaves the page: at sign-up past the blocked back button.
+  void _leave() {
+    if (_closed) return;
+    if (widget.atSignup) {
+      _closed = true;
+      Navigator.of(context).pop();
+    } else {
+      Navigator.of(context).maybePop();
+    }
+  }
+
+  /// At sign-up, a paid plan confirmed by the server moves them on.
+  static bool _paid(PlanStatus? s) =>
+      s != null && s.enforced && !s.isTrial && s.isPlay && !s.spec.isFree;
 
   /// Premium, or the plan above a paid one they already have.
   static String _suggested(PlanStatus? current) {
@@ -45,7 +65,7 @@ class _PlansScreenState extends State<PlansScreen> {
 
   void _choose(PlanSpec plan) {
     if (plan.isFree) {
-      Navigator.of(context).maybePop();
+      _leave();
       return;
     }
     if (AppPlatform.isWeb) {
@@ -79,35 +99,47 @@ class _PlansScreenState extends State<PlansScreen> {
   @override
   Widget build(BuildContext context) {
     final status = context.watch<AppState>().accountPlan;
-    return Scaffold(
+    if (widget.atSignup && _paid(status) && !_closed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _leave();
+      });
+    }
+    final page = Scaffold(
       backgroundColor: const Color(0xFFF8F9FD),
       appBar: AppBar(
         backgroundColor: const Color(0xFFF8F9FD),
-        title: const Text('Plans'),
+        automaticallyImplyLeading: !widget.atSignup,
+        title: Text(widget.atSignup ? 'Choose your plan' : 'Plans'),
       ),
       body: LayoutBuilder(
         builder: (context, c) => c.maxWidth >= 900
             ? _WidePlans(
                 status: status,
                 reason: widget.reason,
+                atSignup: widget.atSignup,
                 onChoose: _choose,
               )
             : _NarrowPlans(
                 status: status,
                 reason: widget.reason,
+                atSignup: widget.atSignup,
                 selected: _picked ?? _suggested(status),
                 onSelect: (id) => setState(() => _picked = id),
                 onChoose: _choose,
               ),
       ),
     );
+    // At sign-up the back button doesn't skip the choice; the free trial is
+    // one tap away on the page.
+    return widget.atSignup ? PopScope(canPop: false, child: page) : page;
   }
 }
 
 /// The button text for [plan] on this platform.
 String _cta(PlanSpec plan, PlanStatus? status,
-    {bool long = false, String? playPrice}) {
+    {bool long = false, String? playPrice, bool atSignup = false}) {
   if (_isCurrent(plan, status)) return 'Your current plan';
+  if (plan.isFree && atSignup) return _continueTrial;
   if (plan.isFree) return long ? 'Continue with Free' : 'Choose Free';
   if (AppPlatform.isWeb) return 'Subscribe in the Android app';
   return long
@@ -129,6 +161,7 @@ class _NarrowPlans extends StatefulWidget {
   const _NarrowPlans({
     required this.status,
     required this.reason,
+    required this.atSignup,
     required this.selected,
     required this.onSelect,
     required this.onChoose,
@@ -136,6 +169,7 @@ class _NarrowPlans extends StatefulWidget {
 
   final PlanStatus? status;
   final String? reason;
+  final bool atSignup;
   final String selected;
   final ValueChanged<String> onSelect;
   final ValueChanged<PlanSpec> onChoose;
@@ -167,11 +201,15 @@ class _NarrowPlansState extends State<_NarrowPlans> {
             'Start with what works for you. You can upgrade anytime as your '
             "family's needs grow.",
             style: TextStyle(color: TijoriTheme.muted, fontSize: 14.5)),
+        if (widget.atSignup) ...[
+          const SizedBox(height: 12),
+          const _SignupNote(),
+        ],
         if (widget.reason != null) ...[
           const SizedBox(height: 12),
           _ReasonBanner(widget.reason!),
         ],
-        if (widget.status?.enforced == true) ...[
+        if (widget.status?.enforced == true && !widget.atSignup) ...[
           const SizedBox(height: 12),
           _CurrentPlanBanner(widget.status!),
         ],
@@ -256,6 +294,7 @@ class _NarrowPlansState extends State<_NarrowPlans> {
                 child: Text(
                     _cta(plan, widget.status,
                         long: true,
+                        atSignup: widget.atSignup,
                         playPrice: context
                             .read<AppState>()
                             .billing
@@ -272,9 +311,9 @@ class _NarrowPlansState extends State<_NarrowPlans> {
         ),
         if (!plan.isFree)
           TextButton(
-            onPressed: () => Navigator.of(context).maybePop(),
-            child: const Text('Continue with Free',
-                style: TextStyle(fontWeight: FontWeight.w700)),
+            onPressed: () => widget.onChoose(planById('free')),
+            child: Text(widget.atSignup ? _continueTrial : 'Continue with Free',
+                style: const TextStyle(fontWeight: FontWeight.w700)),
           ),
         const _BillingPanel(),
         const SizedBox(height: 6),
@@ -413,11 +452,13 @@ class _WidePlans extends StatefulWidget {
   const _WidePlans({
     required this.status,
     required this.reason,
+    required this.atSignup,
     required this.onChoose,
   });
 
   final PlanStatus? status;
   final String? reason;
+  final bool atSignup;
   final ValueChanged<PlanSpec> onChoose;
 
   @override
@@ -472,11 +513,16 @@ class _WidePlansState extends State<_WidePlans> {
                               "as your family's needs grow.",
                               style: TextStyle(
                                   color: TijoriTheme.muted, fontSize: 16)),
+                          if (widget.atSignup) ...[
+                            const SizedBox(height: 14),
+                            const _SignupNote(),
+                          ],
                           if (widget.reason != null) ...[
                             const SizedBox(height: 14),
                             _ReasonBanner(widget.reason!),
                           ],
-                          if (widget.status?.enforced == true) ...[
+                          if (widget.status?.enforced == true &&
+                              !widget.atSignup) ...[
                             const SizedBox(height: 14),
                             _CurrentPlanBanner(widget.status!),
                           ],
@@ -497,6 +543,7 @@ class _WidePlansState extends State<_WidePlans> {
                           child: _PlanCard(
                             plan: p,
                             status: widget.status,
+                            atSignup: widget.atSignup,
                             onChoose: () => widget.onChoose(p),
                           ),
                         ),
@@ -567,11 +614,13 @@ class _PlanCard extends StatelessWidget {
   const _PlanCard({
     required this.plan,
     required this.status,
+    required this.atSignup,
     required this.onChoose,
   });
 
   final PlanSpec plan;
   final PlanStatus? status;
+  final bool atSignup;
   final VoidCallback onChoose;
 
   @override
@@ -656,7 +705,8 @@ class _PlanCard extends StatelessWidget {
                               backgroundColor: _indigo,
                               padding: const EdgeInsets.symmetric(vertical: 16),
                             ),
-                            child: Text(_cta(plan, status),
+                            child: Text(
+                                _cta(plan, status, atSignup: atSignup),
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
                                     fontWeight: FontWeight.w800)),
@@ -668,7 +718,8 @@ class _PlanCard extends StatelessWidget {
                               side: const BorderSide(color: _indigo),
                               padding: const EdgeInsets.symmetric(vertical: 16),
                             ),
-                            child: Text(_cta(plan, status),
+                            child: Text(
+                                _cta(plan, status, atSignup: atSignup),
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
                                     fontWeight: FontWeight.w800)),
@@ -1023,6 +1074,34 @@ class _KeyValue extends StatelessWidget {
                   textAlign: TextAlign.end,
                   style: const TextStyle(
                       fontWeight: FontWeight.w700, fontSize: 13)),
+            ),
+          ],
+        ),
+      );
+}
+
+const _continueTrial = 'Continue with free trial';
+
+/// At sign-up: the trial has already started, so choosing now is optional.
+class _SignupNote extends StatelessWidget {
+  const _SignupNote();
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: _indigoSoft,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: const Row(
+          children: [
+            Icon(Icons.celebration_outlined, color: _indigo),
+            SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                  'Your account is ready and your 2-month free trial has '
+                  'started. Choose a plan now, or continue with the free '
+                  'trial and decide before it ends.'),
             ),
           ],
         ),

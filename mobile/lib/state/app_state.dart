@@ -337,8 +337,10 @@ SecretKey? _userRootKey;// ignore: unused_field
       await _bindDeviceStorageToUser();
       await _setupCryptoIdentity();
       await _afterAuth();
-      // The home screen opens the Emergency Kit once (ADR-006).
+      // The home screen opens the Emergency Kit once (ADR-006), after the
+      // plans in the app (ADR-018; the web can't buy, so it skips them).
       pendingEmergencyKit = authenticated;
+      pendingSignupPlan = authenticated && pricingEnabled && !AppPlatform.isWeb;
       unawaited(push.register(api));
     });
     // Signed in: the doors open on the app. Failed: no doors.
@@ -1436,6 +1438,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     cryptoRecoveryRequired = false;
     backupCodes = null;
     pendingEmergencyKit = false;
+    pendingSignupPlan = false;
     _signupPassword = null;
     _pendingEnrolment = null;
     locked = false;
@@ -2707,6 +2710,17 @@ SecretKey? _userRootKey;// ignore: unused_field
 
   /// True right after signup: the home screen opens the Emergency Kit once.
   bool pendingEmergencyKit = false;
+
+  /// True right after signup in the app: "Choose your plan" opens once,
+  /// before the Emergency Kit. Memory only: if the app is closed, they stay
+  /// on the free trial and choose later in More → Your plan.
+  bool pendingSignupPlan = false;
+
+  void finishSignupPlan() {
+    if (!pendingSignupPlan) return;
+    pendingSignupPlan = false;
+    notifyListeners();
+  }
 
   /// The password typed at signup, in memory only (see [startSignup]).
   String? _signupPassword;

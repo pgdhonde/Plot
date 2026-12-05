@@ -18,6 +18,7 @@ import 'inbox_screen.dart';
 import 'link_device_screen.dart';
 import 'lock_screen.dart';
 import 'more_screen.dart';
+import 'plans_screen.dart';
 import 'recover_device_screen.dart';
 import 'readiness_screen.dart';
 import 'search_screen.dart';
@@ -42,20 +43,28 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     final state = context.read<AppState>();
-    // Right after signup: offer the Emergency Kit once (ADR-006).
+    // Right after signup: choose a plan (ADR-018, in the app), then the
+    // Emergency Kit once (ADR-006).
     if (state.pendingEmergencyKit) {
-      void offer() {
+      Future<void> offer() async {
         if (!mounted || !state.pendingEmergencyKit) return;
         // Wait for the vault doors to finish opening first.
         if (state.doors.busy) {
           void whenOpen() {
             if (state.doors.busy) return;
             state.doors.removeListener(whenOpen);
-            offer();
+            unawaited(offer());
           }
 
           state.doors.addListener(whenOpen);
           return;
+        }
+        if (state.pendingSignupPlan) {
+          await Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => const PlansScreen(atSignup: true),
+          ));
+          state.finishSignupPlan();
+          if (!mounted || !state.pendingEmergencyKit) return;
         }
         final pw = state.signupPassword;
         // Shown once, saved or not; afterwards the banner reminds them.
@@ -63,7 +72,7 @@ class _HomeShellState extends State<HomeShell> {
         openEmergencyKit(context, password: pw, atSignup: true);
       }
 
-      WidgetsBinding.instance.addPostFrameCallback((_) => offer());
+      WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(offer()));
     }
     // Push arrived while the app is open: show it like a normal notification.
     _subs.add(state.push.foreground.listen(
