@@ -332,17 +332,23 @@ SecretKey? _userRootKey;// ignore: unused_field
         if (consents != null) 'consents': consents,
       });
       if (consents != null) await store.savePendingConsents(null);
+      // The home screen opens the plans (ADR-018, in the app; the web can't
+      // buy) and then the Emergency Kit (ADR-006) once. Set before signing
+      // in: the home screen opens at the first change after sign-in and
+      // looks only then. Cleared below if sign-up fails.
+      pendingEmergencyKit = true;
+      pendingSignupPlan = pricingEnabled && !AppPlatform.isWeb;
       await _onTokens(res as Map<String, dynamic>);
       doors.hold();
       await _bindDeviceStorageToUser();
       await _setupCryptoIdentity();
       await _afterAuth();
-      // The home screen opens the Emergency Kit once (ADR-006), after the
-      // plans in the app (ADR-018; the web can't buy, so it skips them).
-      pendingEmergencyKit = authenticated;
-      pendingSignupPlan = authenticated && pricingEnabled && !AppPlatform.isWeb;
       unawaited(push.register(api));
     });
+    if (!authenticated) {
+      pendingEmergencyKit = false;
+      pendingSignupPlan = false;
+    }
     // Signed in: the doors open on the app. Failed: no doors.
     if (authenticated && error == null) {
       doors.open();

@@ -59,6 +59,13 @@ class _HomeShellState extends State<HomeShell> {
           state.doors.addListener(whenOpen);
           return;
         }
+        // The home screen opens under the sign-up code screen, which closes
+        // once the account is ready; open nothing on top of it before then.
+        if (ModalRoute.of(context)?.isCurrent == false) {
+          Future<void>.delayed(
+              const Duration(milliseconds: 200), () => unawaited(offer()));
+          return;
+        }
         if (state.pendingSignupPlan) {
           await Navigator.of(context).push(MaterialPageRoute<void>(
             builder: (_) => const PlansScreen(atSignup: true),

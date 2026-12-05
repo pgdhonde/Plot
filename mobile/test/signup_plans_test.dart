@@ -161,14 +161,19 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 /// Scrolls the plans page to the free trial button.
-Future<void> _toTrial(WidgetTester tester) => tester.scrollUntilVisible(
-      find.text('Continue with free trial'),
-      200,
-      scrollable: find
-          .descendant(
-              of: find.byType(PlansScreen), matching: find.byType(Scrollable))
-          .first,
-    );
+Future<void> _toTrial(WidgetTester tester) async {
+  final button = find.text('Continue with free trial');
+  await tester.scrollUntilVisible(
+    button,
+    200,
+    scrollable: find
+        .descendant(
+            of: find.byType(PlansScreen), matching: find.byType(Scrollable))
+        .first,
+  );
+  await tester.ensureVisible(button);
+  await tester.pumpAndSettle();
+}
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
@@ -279,6 +284,51 @@ void main() {
         findsOneWidget);
   });
 
+  testWidgets('nothing opens on top of the sign-up code screen',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final (state, _) = _setup();
+    state.authenticated = false;
+    final nav = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(ChangeNotifierProvider.value(
+      value: state,
+      child: MaterialApp(
+        navigatorKey: nav,
+        theme: TijoriTheme.build(),
+        home: Consumer<AppState>(
+          builder: (_, s, __) =>
+              s.authenticated ? const HomeShell() : const Text('sign-in'),
+        ),
+      ),
+    ));
+    // The code screen is open over the sign-in screen.
+    nav.currentState!.push(MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('Enter your code'))));
+    await tester.pumpAndSettle();
+
+    // The account is ready: the home screen opens underneath.
+    state
+      ..pendingEmergencyKit = true
+      ..pendingSignupPlan = true
+      ..authenticated = true;
+    state.notifyListeners();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(PlansScreen), findsNothing);
+
+    // The code screen closes; then the plans open.
+    nav.currentState!.popUntil((r) => r.isFirst);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlansScreen), findsOneWidget);
+  });
+
   testWidgets('without the plan step, the Emergency Kit opens straight away',
       (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
@@ -320,12 +370,43 @@ void main() {
       );
       session = await app.verifySignupCode(session, 'email', '123456');
       session = await app.verifySignupCode(session, 'mobile', '654321');
+      // The home screen opens at the first change after sign-in and looks
+      // only then: both steps must already be set at that moment.
+      (bool, bool)? atFirstSignedIn;
+      app.addListener(() {
+        if (app.authenticated && atFirstSignedIn == null) {
+          atFirstSignedIn = (app.pendingSignupPlan, app.pendingEmergencyKit);
+        }
+      });
       await app.completeSignup(session);
       expect(app.authenticated, isTrue);
+      expect(atFirstSignedIn, (pricingEnabled && !web, true));
       expect(app.pendingEmergencyKit, isTrue);
       expect(app.pendingSignupPlan, pricingEnabled && !web);
     });
   }
+
+  test('a failed sign-up leaves no steps waiting', () async {
+    final server = FakeTijoriServer(friendPublicKey: '');
+    final app = AppState(
+      api: ApiClient(baseUrl: 'http://test', client: server.client),
+      crypto: CryptoService(),
+      store: SecureStore(),
+    );
+    var session = await app.startSignup(
+      displayName: 'Pournima',
+      email: 'p@example.com',
+      mobile: '+919800000000',
+      password: 'Correct-Horse-Battery-42',
+    );
+    session = await app.verifySignupCode(session, 'email', '123456');
+    session = await app.verifySignupCode(session, 'mobile', '654321');
+    server.offline = true; // creating the account fails
+    await app.completeSignup(session);
+    expect(app.authenticated, isFalse);
+    expect(app.pendingEmergencyKit, isFalse);
+    expect(app.pendingSignupPlan, isFalse);
+  });
 
   test('signing out forgets the plan step', () async {
     final (state, _) = _setup();
