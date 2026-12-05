@@ -65,7 +65,11 @@ class _PlansScreenState extends State<PlansScreen> {
 
   void _choose(PlanSpec plan) {
     if (plan.isFree) {
-      _leave();
+      if (widget.atSignup) {
+        _leave();
+      } else if (_onPaidPlan(context.read<AppState>().accountPlan)) {
+        _showManageSubscription(context);
+      }
       return;
     }
     if (AppPlatform.isWeb) {
@@ -140,7 +144,11 @@ String _cta(PlanSpec plan, PlanStatus? status,
     {bool long = false, String? playPrice, bool atSignup = false}) {
   if (_isCurrent(plan, status)) return 'Your current plan';
   if (plan.isFree && atSignup) return _continueTrial;
-  if (plan.isFree) return long ? 'Continue with Free' : 'Choose Free';
+  // Outside sign-up, Free isn't something to "continue with": a paid plan
+  // moves to Free by cancelling in Google Play; otherwise they're on it.
+  if (plan.isFree && _onPaidPlan(status)) return 'Manage subscription';
+  if (plan.isFree && status?.isTrial == true) return "You're on the free trial";
+  if (plan.isFree) return 'Your current plan';
   if (AppPlatform.isWeb) return 'Subscribe in the Android app';
   return long
       ? 'Start with ${plan.name} — ${playPrice ?? plan.priceLabel}'
@@ -152,6 +160,18 @@ bool _isCurrent(PlanSpec plan, PlanStatus? status) =>
     status.enforced &&
     !status.isTrial &&
     status.planId == plan.id;
+
+/// A paid plan (not the trial, not Free).
+bool _onPaidPlan(PlanStatus? s) =>
+    s != null && s.enforced && !s.isTrial && !s.spec.isFree;
+
+/// Whether the plan's button does anything. Outside sign-up, Free does only
+/// for a paid plan (it explains how to cancel in Google Play).
+bool _canChoose(PlanSpec plan, PlanStatus? status, {required bool atSignup}) {
+  if (_isCurrent(plan, status)) return false;
+  if (plan.isFree && !atSignup) return _onPaidPlan(status);
+  return true;
+}
 
 // =============================================================================
 // Phone
@@ -184,12 +204,11 @@ class _NarrowPlansState extends State<_NarrowPlans> {
   @override
   Widget build(BuildContext context) {
     final plan = planById(widget.selected);
-    final current = _isCurrent(plan, widget.status);
+    final canChoose =
+        _canChoose(plan, widget.status, atSignup: widget.atSignup);
     return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
+      padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
       children: [
-        const _Logo(),
-        const SizedBox(height: 12),
         const Text('Choose how your family stays prepared',
             style: TextStyle(
                 fontSize: 26,
@@ -278,9 +297,15 @@ class _NarrowPlansState extends State<_NarrowPlans> {
         ),
         const SizedBox(height: 12),
         _Stats(plan),
+        if (plan.isFree && !widget.atSignup && _onPaidPlan(widget.status)) ...[
+          const SizedBox(height: 12),
+          const _ReasonBanner(
+              'To move to Free, cancel your subscription in Google Play. '
+              'Your plan stays until the end of the year you paid for.'),
+        ],
         const SizedBox(height: 16),
         FilledButton(
-          onPressed: current ? null : () => widget.onChoose(plan),
+          onPressed: canChoose ? () => widget.onChoose(plan) : null,
           style: FilledButton.styleFrom(
             backgroundColor: _indigo,
             padding: const EdgeInsets.symmetric(vertical: 16),
@@ -302,18 +327,19 @@ class _NarrowPlansState extends State<_NarrowPlans> {
                     style: const TextStyle(
                         fontWeight: FontWeight.w800, fontSize: 16)),
               ),
-              if (!current) ...[
+              if (canChoose) ...[
                 const SizedBox(width: 8),
                 const Icon(Icons.arrow_forward, size: 20),
               ],
             ],
           ),
         ),
-        if (!plan.isFree)
+        // Only at sign-up: elsewhere the back arrow leaves without buying.
+        if (widget.atSignup && !plan.isFree)
           TextButton(
             onPressed: () => widget.onChoose(planById('free')),
-            child: Text(widget.atSignup ? _continueTrial : 'Continue with Free',
-                style: const TextStyle(fontWeight: FontWeight.w700)),
+            child: const Text(_continueTrial,
+                style: TextStyle(fontWeight: FontWeight.w700)),
           ),
         const _BillingPanel(),
         const SizedBox(height: 6),
@@ -626,7 +652,7 @@ class _PlanCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final featured = plan.id == recommendedPlanId;
-    final current = _isCurrent(plan, status);
+    final canChoose = _canChoose(plan, status, atSignup: atSignup);
     final header = Row(
       children: [
         Icon(plan.icon, color: featured ? Colors.white : _indigo, size: 28),
@@ -700,7 +726,7 @@ class _PlanCard extends StatelessWidget {
                     width: double.infinity,
                     child: featured
                         ? FilledButton(
-                            onPressed: current ? null : onChoose,
+                            onPressed: canChoose ? onChoose : null,
                             style: FilledButton.styleFrom(
                               backgroundColor: _indigo,
                               padding: const EdgeInsets.symmetric(vertical: 16),
@@ -712,7 +738,7 @@ class _PlanCard extends StatelessWidget {
                                     fontWeight: FontWeight.w800)),
                           )
                         : OutlinedButton(
-                            onPressed: current ? null : onChoose,
+                            onPressed: canChoose ? onChoose : null,
                             style: OutlinedButton.styleFrom(
                               foregroundColor: _indigo,
                               side: const BorderSide(color: _indigo),

@@ -154,6 +154,41 @@ void main() {
     expect(find.text('Unlimited'), findsWidgets);
   });
 
+  testWidgets('phone: no logo line, and no "continue with Free" outside sign-up',
+      (tester) async {
+    await _pumpPlans(tester, const Size(412, 1800), plan: _planJson());
+    expect(find.text('tijori.ai', findRichText: true), findsNothing);
+    expect(find.textContaining('Continue with'), findsNothing);
+
+    // On the trial, Free is where they already are: nothing to press.
+    await tester.tap(find.byKey(const ValueKey('plan-tile-free')));
+    await tester.pumpAndSettle();
+    final button = tester.widget<FilledButton>(find.ancestor(
+        of: find.text("You're on the free trial"),
+        matching: find.byType(FilledButton)));
+    expect(button.onPressed, isNull);
+    expect(find.byType(PlansScreen), findsOneWidget);
+  });
+
+  testWidgets('phone: on a paid plan, Free explains cancelling in Google Play',
+      (tester) async {
+    await _pumpPlans(tester, const Size(412, 1800),
+        plan: _planJson(plan: 'base', state: 'active'));
+    await tester.tap(find.byKey(const ValueKey('plan-tile-free')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('To move to Free, cancel your subscription'),
+        findsOneWidget);
+    final manage = find.widgetWithText(FilledButton, 'Manage subscription');
+    await tester.ensureVisible(manage);
+    await tester.tap(manage);
+    await tester.pumpAndSettle();
+    expect(find.text('Manage your subscription'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    // Still on the page: nothing was changed.
+    expect(find.byType(PlansScreen), findsOneWidget);
+  });
+
   testWidgets('phone: the current paid plan is not offered again',
       (tester) async {
     await _pumpPlans(tester, const Size(412, 1800),
@@ -171,6 +206,8 @@ void main() {
   testWidgets('wide: four cards and the detailed comparison', (tester) async {
     await _pumpPlans(tester, const Size(1500, 1600), plan: _planJson());
     expect(find.text('Choose the right plan for your family'), findsOneWidget);
+    // The website keeps its logo line.
+    expect(find.text('tijori.ai', findRichText: true), findsOneWidget);
     for (final title in [
       'Free',
       '₹99 – Base',
