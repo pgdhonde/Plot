@@ -34,6 +34,39 @@ def my_plan(user: User = Depends(get_current_user), db: Session = Depends(get_db
     return out
 
 
+@router.get("/plan/grace")
+def grace(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    """For "Choose what to keep" (ADR-018 phase 3): the owner's records and
+    files by id, and what the plan keeps. 409 when nothing is waiting."""
+    out = plans.grace_view(db, user)
+    db.commit()
+    return out
+
+
+class KeepIn(BaseModel):
+    records: list[str] = Field(default_factory=list, max_length=5000)
+    files: list[str] = Field(default_factory=list, max_length=10000)
+
+
+@router.put("/plan/keep")
+def keep(body: KeepIn, user: User = Depends(get_current_user),
+         db: Session = Depends(get_db)) -> dict:
+    """Replace the records and files the owner keeps during the grace
+    period. The server checks them against the plan."""
+    out = plans.set_keep_choices(db, user, body.records, body.files)
+    db.commit()
+    return out
+
+
+@router.get("/plan/preview")
+def preview(plan: str, user: User = Depends(get_current_user),
+            db: Session = Depends(get_db)) -> dict:
+    """What moving to [plan] would delete, for the downgrade warning."""
+    out = plans.downgrade_preview(db, user, plan)
+    db.commit()
+    return out
+
+
 class PlayPurchaseIn(BaseModel):
     product_id: str = Field(max_length=64)
     purchase_token: str = Field(min_length=10, max_length=4096)

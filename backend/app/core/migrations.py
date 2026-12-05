@@ -66,6 +66,11 @@ ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("encrypted_signing_private_key", "BLOB"),
         ("signing_private_key_nonce", "BLOB"),
     ],
+    # ADR-018 phase 3: the grace period.
+    "account_plans": [
+        ("grace_ends_at", "DATETIME"),
+        ("grace_from_plan", "VARCHAR(16)"),
+    ],
 }
 
 ADDED_TABLES = [
@@ -78,6 +83,7 @@ ADDED_TABLES = [
     "attachment_wraps",
     "account_plans",
     "play_purchases",
+    "plan_keep_choices",
 ]
 
 

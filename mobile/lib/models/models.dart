@@ -98,7 +98,12 @@ class Record {
     required this.fields,
     this.ownerName = '',
     this.ownerPublicKey = '',
+    this.viewOnly = false,
   });
+
+  /// Outside the family owner's plan (ADR-018): it can be opened, downloaded
+  /// and deleted, not changed.
+  final bool viewOnly;
 
   final String id;
   final String familyId;
@@ -124,6 +129,7 @@ class Record {
         ownerUserId: j['owner_user_id'] as String,
         ownerName: (j['owner_name'] ?? '') as String,
         ownerPublicKey: (j['owner_public_key'] ?? '') as String,
+        viewOnly: j['view_only'] as bool? ?? false,
         fields: (j['fields'] as List)
             .map((f) => EncryptedField.fromJson(f as Map<String, dynamic>))
             .toList(),

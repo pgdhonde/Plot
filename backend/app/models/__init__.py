@@ -1364,7 +1364,8 @@ class AccountPlan(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
     # free | base | premium | super_premium
     plan: Mapped[str] = mapped_column(String(16))
-    # trial | active | ended (grace comes with ADR-018 phase 3)
+    # trial | active | grace | ended. "grace": the plan ended and records or
+    # files are outside Free (ADR-018 phase 3).
     state: Mapped[str] = mapped_column(String(16))
     # trial | play | granted
     source: Mapped[str] = mapped_column(String(16))
@@ -1372,6 +1373,29 @@ class AccountPlan(Base):
     # When the plan ends; None for Free, which never ends.
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    # ADR-018 phase 3: while set, records and files outside the plan are
+    # view-only and are deleted on this date unless the plan grows back.
+    # Set on any shrink (end or downgrade) that leaves something outside.
+    grace_ends_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # The plan before it shrank ("trial" for a trial), for the app's banner.
+    grace_from_plan: Mapped[str | None] = mapped_column(String(16), nullable=True)
+
+
+class PlanKeepChoice(Base):
+    """A record or file the family owner chose to keep during a plan's grace
+    period (ADR-018 phase 3). Ids only, never content. Ids that no longer
+    exist are ignored, so this table has no foreign keys to records or files."""
+
+    __tablename__ = "plan_keep_choices"
+    __table_args__ = (UniqueConstraint("owner_user_id", "kind", "target_id"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    owner_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(8))  # record | file
+    target_id: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
 class PlayPurchase(Base):

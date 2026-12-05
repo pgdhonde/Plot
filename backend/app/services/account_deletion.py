@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from app.models import (
     AccountCryptoProfile,
     AccountPlan,
+    PlanKeepChoice,
     PlayPurchase,
     Activity,
     CheckinAnswer,
@@ -260,6 +261,7 @@ def delete_account(db: Session, user: User) -> dict[str, int]:
         CheckinAnswer,
     ):
         db.execute(delete(model).where(model.user_id == user_id))
+    db.execute(delete(PlanKeepChoice).where(PlanKeepChoice.owner_user_id == user_id))
     db.execute(delete(SignupVerification).where(SignupVerification.email == email))
     db.delete(user)
     db.commit()

@@ -71,7 +71,8 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser(
         "plan-upkeep",
-        help="daily: reminders before trials and plans end (ADR-018; safe to re-run)",
+        help="daily: end plans that are over, grace periods and reminders "
+        "(ADR-018; safe to re-run)",
     )
 
     sub.add_parser("consent-verify", help="check the consent ledger chain (ADR-015)")
@@ -108,10 +109,17 @@ def main(argv: list[str] | None = None) -> int:
             print(message, file=sys.stdout if ok else sys.stderr)
             return 0 if ok else 1
         elif args.command == "plan-upkeep":
-            from app.services.plans import send_plan_reminders
+            from app.services.plans import (
+                move_plans_on,
+                send_grace_notices,
+                send_plan_reminders,
+            )
 
+            in_grace = move_plans_on(db)
             result = send_plan_reminders(db)
             print(f"reminders sent {result['sent']}, skipped {result['skipped']}")
+            notices = send_grace_notices(db)
+            print(f"accounts in grace {in_grace}, grace notices sent {notices['sent']}")
         elif args.command == "consent-verify":
             ok, problem = consent_ledger.verify_chain(db)
             print("consent ledger: intact" if ok else f"consent ledger: BROKEN: {problem}")

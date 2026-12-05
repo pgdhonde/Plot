@@ -399,6 +399,9 @@ class RecordOut(BaseModel):
     owner_public_key: str = ""
 
     fields: list[RecordFieldOut] = []
+    # Outside the family owner's plan (ADR-018): it can be opened, downloaded
+    # and deleted, not changed. Deleted when the grace period ends.
+    view_only: bool = False
 
 
 class LinkIn(BaseModel):

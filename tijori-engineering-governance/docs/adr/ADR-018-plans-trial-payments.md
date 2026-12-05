@@ -59,46 +59,80 @@ record's category and each file's size, so **no encryption change is
 needed** and no content is read.
 
 ### 4. When a plan shrinks
-This covers the trial ending, a paid plan not renewing, a refund, and a
-voluntary move to a lower plan.
+This covers the trial ending, a paid plan not renewing, a refund, an
+account hold, and a voluntary move to a lower plan.
 
 - **Reminders:** 7, 3 and 1 days before the trial ends or a renewal is
-  due, by push and email, and again when the grace period starts. Each one
-  asks the user to **subscribe** (a **Subscribe** button opening the Play
-  purchase) and **warns what will be deleted**, e.g. "If you don't
-  subscribe by 12 Mar, 37 records in 9 categories and 180 MB of documents
-  will be permanently deleted." Counts only; never record titles or
+  due, by push and email. Each one asks the user to **subscribe** (a
+  **Subscribe** button opening the Play purchase) and **warns what will be
+  deleted**, e.g. "If you don't subscribe by 12 Mar, 37 records in 9
+  categories and 180 MB of documents will be permanently deleted." The
+  counts compare against the plan the account is moving to and include
+  only what is over its limits. Counts only; never record titles or
   content in email or push.
-- **Voluntary downgrade:** before it takes effect, a warning screen lists
-  exactly which categories, how many records and how much storage will be
-  deleted; the user must confirm.
-- **Grace period: 30 days.** Records and files outside the new plan become
+- **Voluntary downgrade:** before a lower plan is bought in the app, a
+  warning screen lists exactly which categories, how many records and how
+  much storage will be deleted; the user must confirm. A cancellation made
+  inside Google Play can't be intercepted; the reminders cover it.
+- **Grace period: 30 days.** Grace starts only from a confirmed end: the
+  trial's own end date, or Google reporting that a Play subscription has
+  expired, been refunded or put on hold (Play's own 7-day payment grace
+  comes first). The account's plan record gets the state `grace` and a
+  deletion date. Records and files outside the new plan become
   **view-only**: they can be opened, downloaded and deleted, not added to
-  or edited. A banner shows the deletion date.
-- **Choosing what to keep:** during the grace period the user picks which
-  records to keep, **only from the categories the new plan includes**, up
-  to its limits (e.g. on Free, up to 3 each from Bank accounts, Insurance
-  and Properties). Records in categories the plan doesn't include cannot
-  be kept. If the user doesn't pick, the **oldest** records are kept.
-- **Shared records:** people a to-be-deleted record is shared with are
-  warned when the grace period starts; the share ends when the record is
-  deleted.
+  or edited. The app marks them view-only, and a banner shows the
+  deletion date.
+- **Notices when grace starts** (counts only):
+  - the family owner;
+  - family members whose records are affected;
+  - people a to-be-deleted record is shared with.
+- **Reminders before deletion:** 7 and 1 days before the deletion date, by
+  push and email.
+- **Choosing what to keep:** during the grace period, **only the family
+  owner** picks which records to keep, **only from the categories the new
+  plan includes**, up to its limits (e.g. on Free, up to 3 each from Bank
+  accounts, Insurance and Properties). Records in categories the plan
+  doesn't include cannot be kept. If the owner doesn't pick, the
+  **oldest** records are kept. The server checks every choice against the
+  plan and only ever sees record ids.
+- **Documents:**
+  - On a plan with storage (e.g. Base, 100 MB), the owner also picks which
+    documents to keep, up to the plan's storage. If they don't pick, the
+    oldest are kept.
+  - **Free has no storage, so every uploaded document is deleted,
+    including those on kept records.**
+- **Families and people are never deleted.** Over a limit, nothing new can
+  be added. Each family keeps its own record limits.
 - **Deletion:** a daily server job (`python -m app.cli plan-upkeep`, run
   alongside `partner-upkeep`) deletes the records and files still outside
-  the plan after the grace period, writes an audit entry with counts only,
-  and sends a final notice.
+  the plan after the grace period.
+  - Before deleting, it checks the plan again; for Play plans it asks
+    Google again, and skips the account if Google can't be reached.
+  - Each account is deleted in its own transaction, using the same code as
+    account deletion.
+  - It writes an audit entry with counts only and sends a final notice.
+- **The setting `TIJORI_PLAN_DELETION`:**
+  - `off` is the default;
+  - `dry_run` counts and logs what would be deleted;
+  - `on` deletes.
+- **Stop switch:** if a run would affect more than 5% of accounts with a
+  plan, or more than 2,000 records, the job deletes nothing and raises an
+  alert.
 - **Subscribing at any time during the grace period cancels the deletion.**
 
 ### 5. Download my data
-The app gets a **Download my data** button using the server's existing
-export (`backend/app/api/privacy.py`). The export is decrypted on the
-device; the server never sees it in plain text. Reminders, the downgrade
+Account → Privacy gets a **Download my data** button, on Android and the
+web. The app collects the records and documents the user can open,
+decrypts them **on the device**, and saves a single **ZIP file**
+containing a readable PDF of all record details plus the documents. The
+server never sees the content in plain text. The ZIP uses the `archive`
+package, which runs entirely on the device. The reminders, the downgrade
 warning and the grace banner link to it.
 
 ### 6. Plan record
 One record per account: plan, start, end, state (`trial`, `active`,
-`grace`, `ended`), grace end date, source (`play` or `granted`) and the
-Play purchase token reference. Every change is written to the audit log.
+`grace`, `ended`), grace end date, the plan before grace, source (`play`
+or `granted`) and the Play purchase token reference. Every change is written to the audit log.
 Each person's own plan applies to their own account; joining someone's
 family does not give a plan. The `source` field lets another payment
 channel be added later without touching anyone's plan.
@@ -179,6 +213,9 @@ when the server refuses something over a limit.
 | A user is surprised by deletion | Signup notice, reminders with counts, downgrade warning, grace banner with date, Download my data |
 | Limits bypassed by a modified app | Limits enforced by the server only |
 | Deletion leaks what was deleted | Audit entries, email and push carry counts only |
+| A family member, or someone sending forged requests, chooses what is kept | Only the family owner can choose; the server checks choices against the plan's limits |
+| The deletion job runs too widely | The setting starts `off`; dry run first; stop switch at 5% of accounts or 2,000 records per run |
+| The data download leaks content | It is built and decrypted on the device; nothing new is sent to the server |
 
 ## Privacy
 - The privacy policy needs a **"Plans and payments"** section: what Google
@@ -195,10 +232,16 @@ limit, a per-category plan, Razorpay, iOS.
 1. Plan record, server-side limits and the existing-user grant (no
    payments yet).
 2. Play Billing, the trial notice, and reminders with the Subscribe button.
-3. Grace period, choosing records to keep, Download my data and the
-   deletion job (separate independent review before release).
+3. **3a:** grace period, the view-only mark, choosing what to keep, the
+   downgrade warning, notices and Download my data (deletes nothing).
+   **3b:** the deletion job behind `TIJORI_PLAN_DELETION` (separate
+   independent review before release). Both must be live before the first
+   trials end, 60 days after launch.
 
 ## Rollback
 Phase 1 can be switched off (all accounts treated as Super Premium) without
-data changes. The deletion job ships disabled by a setting and is enabled
-only after phase 3 review.
+data changes. Setting `TIJORI_PLAN_DELETION=off` stops deletion at once.
+It starts `off` and becomes `on` in production only after the phase 3b
+review and a production dry run. Phase 3a deletes nothing, and grace can
+be cleared without data loss. Records already deleted can be restored only
+from a database backup.

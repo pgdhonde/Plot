@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -5,6 +7,7 @@ import '../core/platform.dart';
 import '../models/plan_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/grace_widgets.dart';
 
 const _indigo = Color(0xFF4338CA);
 const _indigoSoft = Color(0xFFEEF0FF);
@@ -97,7 +100,38 @@ class _PlansScreenState extends State<PlansScreen> {
       ));
       return;
     }
-    state.buyPlan(plan.id);
+    unawaited(_buyAfterWarning(state, plan));
+  }
+
+  /// Moving down (the trial counts as Premium), or anything already waiting
+  /// to be deleted: the plan may not keep everything. Upgrades skip the check.
+  static bool _mayLose(PlanStatus? current, PlanSpec target) {
+    if (current == null || !current.enforced) return false;
+    if (current.inGrace) return true;
+    final now = plans.indexWhere((p) => p.id == current.planId);
+    return plans.indexWhere((p) => p.id == target.id) < now;
+  }
+
+  /// A plan that doesn't include everything they have (ADR-018 §4): say
+  /// exactly what would be deleted, and buy only once they confirm.
+  Future<void> _buyAfterWarning(AppState state, PlanSpec plan) async {
+    if (_mayLose(state.accountPlan, plan)) {
+      AtRisk? lost;
+      try {
+        lost = await state.previewPlan(plan.id);
+      } catch (_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text("Couldn't check your records. Try again.")));
+        return;
+      }
+      if (!mounted) return;
+      if (!lost.isEmpty) {
+        final ok = await showDowngradeWarning(context, plan, lost);
+        if (!ok || !mounted) return;
+      }
+    }
+    await state.buyPlan(plan.id);
   }
 
   @override

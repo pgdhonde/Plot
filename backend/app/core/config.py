@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     plans_launched_on: str = ""
     trial_days: int = 60
     granted_plan_days: int = 365
+    # ADR-018 phase 3: days that records outside a shrunk plan stay
+    # view-only before they're deleted.
+    plan_grace_days: int = 30
 
     # Google Play Billing (ADR-018 phase 2). The app's package name, and the
     # service-account JSON with access to it in Play Console (a Render secret

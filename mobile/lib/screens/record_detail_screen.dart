@@ -15,6 +15,7 @@ import '../widgets/attachments_section.dart';
 import '../widgets/category_experience.dart';
 import '../widgets/connected_information_section.dart';
 import '../widgets/flow_widgets.dart';
+import '../widgets/grace_widgets.dart' show graceDate;
 import '../widgets/record_form.dart';
 import '../widgets/record_tags_card.dart';
 import '../widgets/typed_record_form.dart';
@@ -69,6 +70,12 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
   Future<void> _edit() async {
     final values = _decrypted;
     if (values == null) return;
+    if (_record.viewOnly) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('This record is view-only on the current plan. '
+              'Subscribe to change it.')));
+      return;
+    }
     final result = await Navigator.of(context).push<RecordEditResult>(
       MaterialPageRoute(
         // Tags have their own card; the edit form leaves them as they are.
@@ -215,6 +222,7 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
         Padding(padding: const EdgeInsets.only(bottom: 22), child: child);
     final content = switch (_tab) {
       _Tab.overview => [
+          if (r.viewOnly) gap(const _ViewOnlyNote()),
           if (canTag || tags.isNotEmpty)
             gap(RecordTagsCard(
                 tags: tags, canEdit: canTag, onChanged: _saveTags)),
@@ -1040,3 +1048,39 @@ class _Footer extends StatelessWidget {
 /// "property" → "Property", for when the category list isn't loaded.
 String _readable(String id) =>
     id.isEmpty ? id : id[0].toUpperCase() + id.substring(1);
+
+/// On a record outside the family owner's plan (ADR-018 phase 3).
+class _ViewOnlyNote extends StatelessWidget {
+  const _ViewOnlyNote();
+
+  @override
+  Widget build(BuildContext context) {
+    final plan = context.watch<AppState>().accountPlan;
+    final when = plan?.graceEndsAt;
+    final date = when == null ? null : graceDate(when);
+    return Container(
+      key: const ValueKey('view-only-note'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF1EE),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFF4C7BE)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.lock_clock_outlined, color: Color(0xFF8A1C12)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'View-only: this record is outside the current plan. You can '
+              'open, download and delete it, but not change it.'
+              '${date == null ? '' : ' It will be deleted on $date unless the plan is upgraded.'}',
+              style: const TextStyle(height: 1.35),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

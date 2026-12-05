@@ -17,18 +17,20 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.models import (
     AccountPlan,
-    PlayPurchase,
     FamilyContact,
     FamilyMember,
+    PlanKeepChoice,
+    PlayPurchase,
     Record,
     RecordAttachment,
     RecordLink,
+    ShareGrant,
     User,
 )
 from app.services.audit import record_event
@@ -99,9 +101,12 @@ def _now() -> datetime:
 
 
 def _aware(value: datetime | None) -> datetime | None:
-    if value is not None and value.tzinfo is None:
+    """In UTC, so day counts don't depend on the database's time zone."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
-    return value
+    return value.astimezone(timezone.utc)
 
 
 def launch_day() -> datetime | None:
@@ -161,7 +166,12 @@ def account_plan(db: Session, user: User, *, at: datetime | None = None) -> Acco
         db.flush()
         record_event(db, user.id, "plan.end",
                      {"from_plan": previous[0], "from_state": previous[1]})
+        update_grace(db, user, row, from_plan=_from_name(*previous), now=now)
     return row
+
+
+def _from_name(plan: str, state: str) -> str:
+    return "trial" if state == "trial" else plan
 
 
 def limits_for(row: AccountPlan) -> Plan:
@@ -283,23 +293,38 @@ def check_new_record(db: Session, family_id: str, category: str) -> None:
 
 def record_is_writable(db: Session, rec: Record, plan: Plan | None = None) -> bool:
     """False when the record is outside the family owner's plan: its category
-    isn't included, or it's past the per-category limit (the oldest records
-    are the ones kept)."""
+    isn't included, or it's past the per-category limit. The records kept
+    are the ones the owner chose during the grace period, then the oldest."""
+    owner = None
     if plan is None:
-        _, plan = family_limits(db, rec.family_id)
+        owner, plan = family_limits(db, rec.family_id)
         if plan is None:
             return True
     if rec.category not in plan.categories:
         return False
     if plan.records_per_category is None:
         return True
-    kept = db.scalars(
+    if owner is None:
+        owner = family_owner(db, rec.family_id)
+    chosen, _ = keep_choices(db, owner.id) if owner else (set(), set())
+    ids = list(db.scalars(
         select(Record.id)
         .where(Record.family_id == rec.family_id, Record.category == rec.category)
         .order_by(Record.created_at, Record.id)
-        .limit(plan.records_per_category)
-    ).all()
-    return rec.id in kept
+    ))
+    return rec.id in _kept_in_category(ids, chosen, plan.records_per_category)
+
+
+def view_only_ids(db: Session, family_id: str) -> set[str]:
+    """Ids of the family's records outside its owner's plan (empty while
+    plans are off). For marking records view-only in the app."""
+    owner, plan = family_limits(db, family_id)
+    if plan is None or owner is None:
+        return set()
+    chosen, _ = keep_choices(db, owner.id)
+    out: list[str] = []
+    _family_outside(db, family_id, plan, chosen, out, [], set())
+    return set(out)
 
 
 def check_record_writable(db: Session, rec: Record) -> None:
@@ -404,6 +429,12 @@ def summary(db: Session, user: User) -> dict:
         "state": row.state if row else None,
         "source": row.source if row else None,
         "ends_at": _aware(row.ends_at).isoformat() if row and row.ends_at else None,
+        # ADR-018 phase 3: while set, the app shows the grace banner.
+        "grace_ends_at": (_aware(row.grace_ends_at).isoformat()
+                          if row and row.grace_ends_at else None),
+        "grace_from_plan": row.grace_from_plan if row else None,
+        "at_risk": (at_risk(db, user, limits_for(row))
+                    if row and row.grace_ends_at else None),
         "limits": plan_json(limits_for(row)) if row else None,
         "usage": usage(db, user),
         "trial_days": get_settings().trial_days,
@@ -514,6 +545,8 @@ def apply_play_plan(db: Session, user: User, *, now: datetime | None = None) -> 
             "from_plan": before[0], "to_plan": row.plan, "state": row.state,
             "source": row.source,
         })
+        # A smaller plan starts the grace period; a big enough one ends it.
+        update_grace(db, user, row, from_plan=_from_name(before[0], before[1]), now=now)
     return row
 
 
@@ -522,26 +555,270 @@ def apply_play_plan(db: Session, user: User, *, now: datetime | None = None) -> 
 # =============================================================================
 
 
-def at_risk(db: Session, user: User) -> dict:
-    """What the Free plan wouldn't keep: counts and sizes only."""
-    free = PLANS["free"]
-    families = owned_family_ids(db, user)
-    records = 0
+# =============================================================================
+# What a plan doesn't keep, and the grace period (ADR-018 phase 3)
+# =============================================================================
+
+
+@dataclass
+class Outside:
+    """What's outside a plan in the families an owner owns. Ids, categories
+    and sizes only: the server never sees what the records say."""
+
+    records: list[str]
+    categories: set[str]
+    # Files deleted: those on records outside the plan, plus those over the
+    # plan's storage on kept records.
+    files: list[str]
+    file_bytes: int
+
+    def empty(self) -> bool:
+        return not self.records and not self.files
+
+
+def keep_choices(db: Session, owner_id: str) -> tuple[set[str], set[str]]:
+    """The record and file ids the owner chose to keep."""
+    rows = db.execute(
+        select(PlanKeepChoice.kind, PlanKeepChoice.target_id)
+        .where(PlanKeepChoice.owner_user_id == owner_id)
+    ).all()
+    return ({t for k, t in rows if k == "record"}, {t for k, t in rows if k == "file"})
+
+
+def _kept_in_category(ids: list[str], chosen: set[str], limit: int | None) -> set[str]:
+    """[ids] oldest first: the chosen ones, then the oldest, up to [limit]."""
+    if limit is None:
+        return set(ids)
+    picked = [i for i in ids if i in chosen][:limit]
+    rest = [i for i in ids if i not in chosen]
+    return set(picked + rest[: max(0, limit - len(picked))])
+
+
+def _family_outside(db: Session, family_id: str, plan: Plan, chosen: set[str],
+                    out: list[str], kept: list[str], categories: set[str]) -> None:
+    rows = db.execute(
+        select(Record.id, Record.category)
+        .where(Record.family_id == family_id)
+        .order_by(Record.created_at, Record.id)
+    ).all()
+    by_category: dict[str, list[str]] = {}
+    for rid, category in rows:
+        by_category.setdefault(category, []).append(rid)
+    for category, ids in by_category.items():
+        keep = (set() if category not in plan.categories
+                else _kept_in_category(ids, chosen, plan.records_per_category))
+        for rid in ids:
+            if rid in keep:
+                kept.append(rid)
+            else:
+                out.append(rid)
+                categories.add(category)
+
+
+def outside_plan(db: Session, owner: User, plan: Plan, *, use_choices: bool = True,
+                 chosen: tuple[set[str], set[str]] | None = None) -> Outside:
+    """Everything in the owner's families that [plan] doesn't keep. [chosen]
+    replaces the saved choices (to check new ones before saving them)."""
+    if chosen is not None:
+        chosen_records, chosen_files = chosen
+    elif use_choices:
+        chosen_records, chosen_files = keep_choices(db, owner.id)
+    else:
+        chosen_records, chosen_files = set(), set()
+    families = owned_family_ids(db, owner)
+    out_records: list[str] = []
+    kept_records: list[str] = []
     categories: set[str] = set()
     for family_id in families:
-        rows = db.execute(
-            select(Record.category, func.count(Record.id))
+        _family_outside(db, family_id, plan, chosen_records, out_records, kept_records,
+                        categories)
+    if not families:
+        return Outside([], set(), [], 0)
+    files = db.execute(
+        select(RecordAttachment.id, RecordAttachment.record_id, RecordAttachment.size_bytes)
+        .join(Record, Record.id == RecordAttachment.record_id)
+        .where(Record.family_id.in_(families))
+        .order_by(RecordAttachment.created_at, RecordAttachment.id)
+    ).all()
+    gone = set(out_records)
+    out_files = [(fid, size) for fid, rid, size in files if rid in gone]
+    on_kept = [(fid, size) for fid, rid, size in files if rid not in gone]
+    # Chosen files first, then the oldest, while they fit in the plan.
+    order = ([f for f in on_kept if f[0] in chosen_files]
+             + [f for f in on_kept if f[0] not in chosen_files])
+    used = 0
+    for fid, size in order:
+        if used + (size or 0) <= plan.storage_bytes:
+            used += size or 0
+        else:
+            out_files.append((fid, size))
+    return Outside(out_records, categories, [f for f, _ in out_files],
+                   sum(s or 0 for _, s in out_files))
+
+
+def at_risk(db: Session, user: User, plan: Plan | None = None) -> dict:
+    """What [plan] (Free by default) wouldn't keep: counts and sizes only."""
+    row = db.get(AccountPlan, user.id)
+    in_grace = row is not None and row.grace_ends_at is not None
+    out = outside_plan(db, user, plan or PLANS["free"], use_choices=in_grace)
+    return {"records": len(out.records), "categories": len(out.categories),
+            "files": len(out.files), "storage_mb": _mb(out.file_bytes)}
+
+
+def _mb(size: int) -> int:
+    """Whole MB, but never 0 for something that isn't empty."""
+    return 0 if size <= 0 else max(1, round(size / MB))
+
+
+def update_grace(db: Session, user: User, row: AccountPlan, *, from_plan: str,
+                 now: datetime | None = None) -> None:
+    """Start the grace period when something is outside the plan, or end it
+    when nothing is. The deletion date never moves once set."""
+    now = now or _now()
+    out = outside_plan(db, user, limits_for(row), use_choices=row.grace_ends_at is not None)
+    if out.empty():
+        if row.grace_ends_at is not None:
+            row.grace_ends_at, row.grace_from_plan = None, None
+            _clear_choices(db, user.id)
+            record_event(db, user.id, "plan.grace_end", {"reason": "nothing_outside"})
+        if row.state == "grace":
+            row.state = "ended"
+        row.updated_at = now
+        db.flush()
+        return
+    if row.grace_ends_at is None:
+        _clear_choices(db, user.id)
+        row.grace_ends_at = now + timedelta(days=get_settings().plan_grace_days)
+        row.grace_from_plan = from_plan
+        record_event(db, user.id, "plan.grace_start", {
+            "from_plan": from_plan, "records": len(out.records),
+            "categories": len(out.categories), "files": len(out.files),
+        })
+    if row.plan == "free" and row.state in ("ended", "grace"):
+        row.state = "grace"
+    row.updated_at = now
+    db.flush()
+
+
+def _clear_choices(db: Session, owner_id: str) -> None:
+    db.execute(delete(PlanKeepChoice).where(PlanKeepChoice.owner_user_id == owner_id))
+
+
+def _grace_row(db: Session, user: User) -> AccountPlan:
+    if not enforced():
+        raise HTTPException(status_code=409, detail="Plans aren't switched on.")
+    row = account_plan(db, user)
+    if row.grace_ends_at is None:
+        raise HTTPException(status_code=409, detail="Nothing is waiting to be deleted.")
+    return row
+
+
+def grace_view(db: Session, user: User) -> dict:
+    """For "Choose what to keep": every record and file in the owner's
+    families, by id, with what the plan keeps now. The app shows titles from
+    its own decrypted copy."""
+    row = _grace_row(db, user)
+    plan = limits_for(row)
+    out = outside_plan(db, user, plan)
+    gone_records, gone_files = set(out.records), set(out.files)
+    chosen_records, chosen_files = keep_choices(db, user.id)
+    families = []
+    for family_id in owned_family_ids(db, user):
+        recs = db.execute(
+            select(Record.id, Record.category)
             .where(Record.family_id == family_id)
-            .group_by(Record.category)
+            .order_by(Record.created_at, Record.id)
         ).all()
-        for category, count in rows:
-            keep = 0 if category not in free.categories else (free.records_per_category or count)
-            extra = max(0, count - keep)
-            if extra:
-                records += extra
-                categories.add(category)
-    return {"records": records, "categories": len(categories),
-            "storage_mb": round(storage_used(db, user) / MB)}
+        files = db.execute(
+            select(RecordAttachment.id, RecordAttachment.record_id, RecordAttachment.size_bytes)
+            .join(Record, Record.id == RecordAttachment.record_id)
+            .where(Record.family_id == family_id)
+            .order_by(RecordAttachment.created_at, RecordAttachment.id)
+        ).all()
+        families.append({
+            "family_id": family_id,
+            "records": [{
+                "id": rid, "category": category,
+                "keepable": category in plan.categories,
+                "kept": rid not in gone_records, "chosen": rid in chosen_records,
+            } for rid, category in recs],
+            "files": [{
+                "id": fid, "record_id": rid, "size_bytes": size or 0,
+                "kept": fid not in gone_files, "chosen": fid in chosen_files,
+            } for fid, rid, size in files],
+        })
+    return {
+        "grace_ends_at": _aware(row.grace_ends_at).isoformat(),
+        "grace_from_plan": row.grace_from_plan,
+        "limits": plan_json(plan),
+        "at_risk": {"records": len(out.records), "categories": len(out.categories),
+                    "files": len(out.files), "storage_mb": _mb(out.file_bytes)},
+        "families": families,
+    }
+
+
+def set_keep_choices(db: Session, user: User, record_ids: list[str],
+                     file_ids: list[str]) -> dict:
+    """Replace the owner's choices. Only the owner's own families, only
+    categories the plan includes, within its limits and storage."""
+    row = _grace_row(db, user)
+    plan = limits_for(row)
+    families = owned_family_ids(db, user)
+    records = {rid: (fam, cat) for rid, fam, cat in db.execute(
+        select(Record.id, Record.family_id, Record.category)
+        .where(Record.id.in_(set(record_ids)), Record.family_id.in_(families))
+    ).all()} if record_ids and families else {}
+    if len(records) != len(set(record_ids)):
+        raise HTTPException(status_code=404, detail="record not found")
+    per_category: dict[tuple[str, str], int] = {}
+    for fam, cat in records.values():
+        if cat not in plan.categories:
+            raise HTTPException(status_code=422, detail=(
+                f"{_category_name(cat)} isn't included in the {plan.name} plan, "
+                "so its records can't be kept."))
+        per_category[(fam, cat)] = per_category.get((fam, cat), 0) + 1
+    limit = plan.records_per_category
+    if limit is not None and any(n > limit for n in per_category.values()):
+        raise HTTPException(status_code=422, detail=(
+            f"The {plan.name} plan keeps up to {limit} records in each category."))
+
+    # Files must be on records that stay, and fit in the plan's storage.
+    unique_files = set(file_ids)
+    files = db.execute(
+        select(RecordAttachment.id, RecordAttachment.record_id, RecordAttachment.size_bytes)
+        .join(Record, Record.id == RecordAttachment.record_id)
+        .where(RecordAttachment.id.in_(unique_files), Record.family_id.in_(families))
+    ).all() if unique_files and families else []
+    if len(files) != len(unique_files):
+        raise HTTPException(status_code=404, detail="file not found")
+    leaving = set(outside_plan(db, user, plan, chosen=(set(records), set())).records)
+    if any(rid in leaving for _, rid, _ in files):
+        raise HTTPException(status_code=422,
+                            detail="Files can only be kept on records that are kept.")
+    if sum(size or 0 for _, _, size in files) > plan.storage_bytes:
+        raise HTTPException(status_code=422, detail=(
+            f"These files are more than the {plan.name} plan's storage."
+            if plan.storage_bytes else
+            f"The {plan.name} plan doesn't include document storage, so files can't be kept."))
+
+    _clear_choices(db, user.id)
+    for rid in records:
+        db.add(PlanKeepChoice(owner_user_id=user.id, kind="record", target_id=rid))
+    for fid, _, _ in files:
+        db.add(PlanKeepChoice(owner_user_id=user.id, kind="file", target_id=fid))
+    db.flush()
+    record_event(db, user.id, "plan.keep", {"records": len(records), "files": len(files)})
+    return grace_view(db, user)
+
+
+def downgrade_preview(db: Session, user: User, plan_id: str) -> dict:
+    """What moving to [plan_id] would delete, for the warning screen."""
+    if plan_id not in PLANS:
+        raise HTTPException(status_code=422, detail="unknown plan")
+    out = outside_plan(db, user, PLANS[plan_id], use_choices=False)
+    return {"plan": plan_id, "records": len(out.records),
+            "categories": sorted(out.categories), "files": len(out.files),
+            "storage_mb": _mb(out.file_bytes)}
 
 
 def reminder_text(plan_name: str, trial: bool, ends: datetime, risk: dict) -> str:
@@ -602,3 +879,166 @@ def send_plan_reminders(db: Session, *, at: datetime | None = None) -> dict[str,
         record_event(db, None, "plan.reminder", {"user_id": user.id, "days": days})
         result["sent"] += 1
     return result
+
+
+# =============================================================================
+# The grace period: moving plans on, and notices (ADR-018 phase 3)
+# =============================================================================
+
+# Days before the deletion date that the owner is reminded.
+GRACE_REMINDER_DAYS = (7, 1)
+
+
+def _day(value: datetime) -> str:
+    return f"{value.day} {value.strftime('%b %Y')}"
+
+
+def _counts(records: int, categories: int, files: int, storage_mb: int) -> str:
+    parts = []
+    if records:
+        parts.append(f"{records} record{'s' if records != 1 else ''} in {categories} "
+                     f"categor{'ies' if categories != 1 else 'y'}")
+    if files:
+        size = f" ({storage_mb} MB)" if storage_mb else ""
+        parts.append(f"{files} document{'s' if files != 1 else ''}{size}")
+    return " and ".join(parts)
+
+
+def grace_start_text(from_plan: str | None, deletion: datetime, risk: dict) -> str:
+    what = "free trial" if from_plan == "trial" else "plan"
+    return (f"Your Tijori {what} has changed. {_counts(**risk)} are outside your plan: "
+            f"they're view-only now and will be permanently deleted on {_day(deletion)} "
+            "unless you subscribe. You can choose what to keep and download your data "
+            "in the app.")
+
+
+def grace_reminder_text(deletion: datetime, days: int, risk: dict) -> str:
+    when = "tomorrow" if days == 1 else f"in {days} days"
+    return (f"{_counts(**risk)} will be permanently deleted {when}, on {_day(deletion)}. "
+            "Subscribe in the app to keep them, or download your data first.")
+
+
+def _dispatch_once(db: Session, user_id: str, kind: str, sent_on: str, *,
+                   ever: bool) -> bool:
+    """Record that a notice is going out. False when it already went (today,
+    or ever when [ever])."""
+    from sqlalchemy.exc import IntegrityError
+
+    from app.models import ReminderDispatch
+
+    if ever and db.scalars(select(ReminderDispatch.id).where(
+            ReminderDispatch.user_id == user_id, ReminderDispatch.kind == kind)).first():
+        return False
+    db.add(ReminderDispatch(user_id=user_id, kind=kind, sent_on=sent_on))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return False
+    return True
+
+
+def _tell(db: Session, user: User, subject: str, text: str) -> None:
+    from app.services.notifications import DeliveryError, send_email
+    from app.services.push import notify_user
+
+    notify_user(db, user.id, "plan_ending", body=text)
+    try:
+        send_email(user.email, subject,
+                   f"{text}\n\nOpen the Tijori app and go to Account → Your plan.\n")
+    except DeliveryError:
+        pass  # the push went
+
+
+def move_plans_on(db: Session, *, at: datetime | None = None) -> int:
+    """Daily: end trials and plans that are over, and start the grace period
+    for anyone with something outside their plan (also accounts whose plan
+    ended before phase 3). Returns how many accounts are in grace."""
+    if not enforced():
+        return 0
+    now = at or _now()
+    in_grace = 0
+    for user in db.scalars(select(User).where(User.status == "active")).all():
+        row = account_plan(db, user, at=now)
+        # Re-check grace too: it ends once the owner has deleted or the
+        # plan has room for everything.
+        if row.grace_ends_at is not None or row.state == "ended":
+            update_grace(db, user, row, from_plan=row.grace_from_plan or "free", now=now)
+        db.commit()
+        if row.grace_ends_at is not None:
+            in_grace += 1
+    return in_grace
+
+
+def send_grace_notices(db: Session, *, at: datetime | None = None) -> dict[str, int]:
+    """Daily: when grace starts, tell the owner, family members whose records
+    are affected and people those records are shared with; then remind the
+    owner 7 and 1 days before the deletion date. Counts only, never titles."""
+    result = {"sent": 0}
+    if not enforced():
+        return result
+    now = at or _now()
+    today = now.date().isoformat()
+    rows = db.scalars(select(AccountPlan).where(AccountPlan.grace_ends_at.is_not(None))).all()
+    for row in rows:
+        owner = db.get(User, row.user_id)
+        if owner is None or owner.status != "active":
+            continue
+        deletion = _aware(row.grace_ends_at)
+        out = outside_plan(db, owner, limits_for(row))
+        if out.empty():
+            continue
+        risk = {"records": len(out.records), "categories": len(out.categories),
+                "files": len(out.files), "storage_mb": _mb(out.file_bytes)}
+        key = deletion.date().isoformat()
+        if _dispatch_once(db, owner.id, f"grace_{key}", today, ever=True):
+            _tell(db, owner, "Some of your Tijori records will be deleted",
+                  grace_start_text(row.grace_from_plan, deletion, risk))
+            record_event(db, None, "plan.grace_notice", {"user_id": owner.id})
+            result["sent"] += 1
+            result["sent"] += _tell_others(db, owner, out, deletion, today)
+        days = (deletion.date() - now.date()).days
+        if days in GRACE_REMINDER_DAYS and _dispatch_once(
+                db, owner.id, f"grace_end_{days}", today, ever=False):
+            _tell(db, owner, "Your Tijori records will be deleted soon",
+                  grace_reminder_text(deletion, days, risk))
+            record_event(db, None, "plan.grace_reminder", {"user_id": owner.id, "days": days})
+            result["sent"] += 1
+    return result
+
+
+def _tell_others(db: Session, owner: User, out: Outside, deletion: datetime,
+                 today: str) -> int:
+    """Family members who added the records, and people they're shared with."""
+    added: dict[str, int] = {}
+    for (by,) in db.execute(select(Record.owner_user_id)
+                            .where(Record.id.in_(out.records))).all():
+        if by != owner.id:
+            added[by] = added.get(by, 0) + 1
+    shared: dict[str, int] = {}
+    for (recipient,) in db.execute(
+            select(ShareGrant.recipient_user_id).where(
+                ShareGrant.record_id.in_(out.records), ShareGrant.status == "active")).all():
+        if recipient != owner.id:
+            shared[recipient] = shared.get(recipient, 0) + 1
+    sent = 0
+    # One notice per person per owner's grace period; the kind fits 32 chars.
+    kind = f"gs_{deletion.date().isoformat()}_{owner.id[:8]}"
+    for user_id in set(added) | set(shared):
+        person = db.get(User, user_id)
+        if person is None or person.status != "active":
+            continue
+        if not _dispatch_once(db, user_id, kind, today, ever=True):
+            continue
+        parts = []
+        if added.get(user_id):
+            n = added[user_id]
+            parts.append(f"{n} record{'s' if n != 1 else ''} you added to a family")
+        if shared.get(user_id):
+            n = shared[user_id]
+            parts.append(f"{n} record{'s' if n != 1 else ''} shared with you")
+        text = (f"The family owner's Tijori plan has changed. {' and '.join(parts)} "
+                f"will be permanently deleted on {_day(deletion)} unless they subscribe.")
+        _tell(db, person, "Some Tijori records will be deleted", text)
+        sent += 1
+    return sent

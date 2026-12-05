@@ -12,6 +12,7 @@ import '../widgets/tijori_ui.dart';
 import '../widgets/vault_doors_layer.dart';
 import 'delete_account_screen.dart';
 import 'devices_screen.dart';
+import 'download_data_screen.dart';
 import 'link_device_screen.dart';
 import 'emergency_kit_screen.dart';
 import 'guided_help_screen.dart';
@@ -124,6 +125,15 @@ class MoreScreen extends StatelessWidget {
                           'Your information, permissions and personal-data '
                           'rights'),
                       onTap: () => push(const PrivacyControlsScreen()),
+                    ),
+                    const Divider(),
+                    ListTile(
+                      leading: const Icon(Icons.download_outlined),
+                      title: const Text('Download my data'),
+                      subtitle: const Text(
+                          'Your records and documents in one file, made on '
+                          'this device'),
+                      onTap: () => push(const DownloadDataScreen()),
                     ),
                     const Divider(),
                     ListTile(

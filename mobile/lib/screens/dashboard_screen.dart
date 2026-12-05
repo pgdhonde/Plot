@@ -6,6 +6,7 @@ import '../core/features.dart';
 
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/grace_widgets.dart';
 import '../widgets/home_widgets.dart';
 import '../widgets/life_pillars_section.dart';
 import '../widgets/member_home.dart';
@@ -82,6 +83,7 @@ class DashboardScreen extends StatelessWidget {
                   '${state.activeFamily?.name ?? ''} family',
                 ),
                 const SizedBox(height: 14),
+                const GraceBanner(),
                 FamilyMapCard(
                   greeting: _greetingLine(state.displayName, now),
                   onSearch: () => push(const SearchScreen()),

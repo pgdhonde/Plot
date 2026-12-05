@@ -153,7 +153,9 @@ def test_trial_end_moves_to_free_and_extra_records_become_view_only(client, user
     _set_plan(client, user, "premium", state="trial", ends_in_days=-1)
 
     out = client.get("/api/v1/plan", headers=user["headers"]).json()
-    assert (out["plan"], out["state"]) == ("free", "ended")
+    # Something is outside Free, so the grace period starts (phase 3).
+    assert (out["plan"], out["state"]) == ("free", "grace")
+    assert out["grace_from_plan"] == "trial" and out["grace_ends_at"]
 
     # The oldest 3 Bank records can still be changed; the 4th and Pets can't.
     ok = client.patch(f"/api/v1/records/{banks[0]}", json={"title_meta": "Main"},

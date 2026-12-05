@@ -388,8 +388,10 @@ def list_records(
 
 
 
+    view_only = plans.view_only_ids(db, family_id)
     return [
-        _serialize(db, user, r) for r in db.scalars(q) if can_read_record(db, user, r)
+        _serialize(db, user, r, view_only)
+        for r in db.scalars(q) if can_read_record(db, user, r)
     ]
 
 
@@ -522,7 +524,13 @@ def add_continuity(
 
 
 
-def _serialize(db: Session, user: User, rec: Record) -> RecordOut:
+def _serialize(
+    db: Session, user: User, rec: Record, view_only: set[str] | None = None
+) -> RecordOut:
+    """[view_only]: the family's records outside its plan, when the caller
+    already has them (a list); otherwise worked out for this record."""
+    if view_only is None:
+        view_only = plans.view_only_ids(db, rec.family_id)
 
 
 
@@ -650,6 +658,7 @@ def _serialize(db: Session, user: User, rec: Record) -> RecordOut:
         owner_name=_owner_name(db, user, rec),
         owner_public_key=_owner_public_key(db, rec),
         fields=out_fields,
+        view_only=rec.id in view_only,
     )
 
 

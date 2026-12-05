@@ -1241,6 +1241,34 @@ SecretKey? _userRootKey;// ignore: unused_field
     return accountPlan;
   }
 
+  /// The grace period's records and files (ADR-018 phase 3).
+  Future<GraceView> loadGrace() async =>
+      GraceView.fromJson(await api.get('/plan/grace') as Map<String, dynamic>);
+
+  /// Saves which records and files to keep; the server checks them.
+  Future<GraceView> saveKeepChoices(
+      Iterable<String> records, Iterable<String> files) async {
+    final res = await api.put('/plan/keep', {
+      'records': records.toList(),
+      'files': files.toList(),
+    }) as Map<String, dynamic>;
+    await loadAccountPlan();
+    await loadRecords();
+    return GraceView.fromJson(res);
+  }
+
+  /// What moving to [planId] would delete, for the downgrade warning.
+  Future<AtRisk> previewPlan(String planId) async => AtRisk.fromJson(
+      await api.get('/plan/preview?plan=${Uri.encodeQueryComponent(planId)}')
+          as Map<String, dynamic>);
+
+  /// Every record in [familyId] this user can read (for Download my data
+  /// and "Choose what to keep", across families, not just the open one).
+  Future<List<Record>> recordsInFamily(String familyId) async => [
+        for (final r in await api.get('/families/$familyId/records') as List)
+          Record.fromJson(r as Map<String, dynamic>),
+      ];
+
   // ---------------------------------------------------------------------------
   // Your consents (ADR-015)
   // ---------------------------------------------------------------------------
@@ -1344,6 +1372,10 @@ SecretKey? _userRootKey;// ignore: unused_field
     await loadCategories();
     if (pricingEnabled) {
       unawaited(loadAccountPlan().then((_) => billing?.start()));
+    } else {
+      // No buying here (the web), but the grace banner still shows when
+      // the server says records are waiting to be deleted (ADR-018 phase 3).
+      unawaited(loadAccountPlan());
     }
 
     await loadFamilies();
