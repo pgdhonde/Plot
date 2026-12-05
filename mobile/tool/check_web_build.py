@@ -30,6 +30,9 @@ MESSAGE_LINKS = {
     "https://pub.dev/packages/flutter_secure_storage#configure-web-version",
     "https://pub.dev/",  # package error text
     "https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=374",
+    # The pdf package's "/Producer" label written into each PDF it makes
+    # (Download my data, ADR-018 §5); text in the file, never fetched.
+    "https://github.com/DavBfr/dart_pdf",
     "https://flutter.dev/to/web-multiview-runwidget",
     "https://firebase.google.com/docs/flutter/setup",
     "https://docs.flutter.dev/development/platform-integration/web/initialization",
