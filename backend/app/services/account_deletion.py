@@ -6,13 +6,23 @@ What is deleted:
   continuity notes, links, shares and emergency rules;
 - families where the user is the only member (with their people list);
   in families that have other members, the user just leaves;
-- everything else tied to the account: keys, devices, recovery package,
-  Tijori ID, inbox deliveries, shares received, preferences.
+- everything else tied to the account: keys, devices, device list, backup
+  codes, recovery and device-link sessions, recovery package, Tijori ID,
+  check-in answers, inbox deliveries, shares received, preferences, plan.
+
+In families that stay (other members remain), the family keeps its own
+data: tasks assigned to or approved by the user stay, without them;
+instructions they wrote on others' records stay, credited to the record's
+owner (like the people list they added).
 
 What is kept: the consent ledger (ADR-015: kept for the legal retention
 period) and the hash-chained audit log. Removing events would break the
 tamper check; events hold ids, categories and counts, never record content.
 The deletion itself is logged with counts only.
+
+Every column that points at a user must be handled here: a test checks the
+list (tests/test_delete_account.py), since PostgreSQL refuses to delete a
+user something still points at.
 """
 from __future__ import annotations
 
@@ -24,14 +34,17 @@ from app.models import (
     AccountPlan,
     PlayPurchase,
     Activity,
+    CheckinAnswer,
     ContinuityInstruction,
     DeviceKey,
+    DeviceList,
     EmergencyRequest,
     EmergencyRule,
     Family,
     FamilyContact,
     FamilyMember,
     FlowRun,
+    LinkSession,
     NotificationPreference,
     ObjectCrypto,
     PartnerDelivery,
@@ -41,7 +54,9 @@ from app.models import (
     RecordField,
     RecordInstruction,
     RecordLink,
+    RecoveryCode,
     RecoveryPackage,
+    RecoverySession,
     ReminderDispatch,
     ShareGrant,
     SignupVerification,
@@ -95,6 +110,16 @@ def delete_records(db: Session, record_ids: list[str]) -> None:
     )
 
     db.execute(delete(RecordField).where(RecordField.record_id.in_(record_ids)))
+    # Check-in answers (anyone's) that opened these tasks keep the answer.
+    db.execute(
+        update(CheckinAnswer)
+        .where(
+            CheckinAnswer.activity_id.in_(
+                select(Activity.id).where(Activity.record_id.in_(record_ids))
+            )
+        )
+        .values(activity_id=None)
+    )
     db.execute(delete(Activity).where(Activity.record_id.in_(record_ids)))
     # After the activities: their steps point at the instruction.
     db.execute(delete(RecordInstruction).where(RecordInstruction.record_id.in_(record_ids)))
@@ -160,7 +185,17 @@ def delete_account(db: Session, user: User) -> dict[str, int]:
                 db.scalars(select(Record.id).where(Record.family_id == m.family_id))
             )
             delete_records(db, leftover)
+            db.execute(delete(CheckinAnswer).where(CheckinAnswer.family_id == m.family_id))
+            # The people list's private notes are sealed objects of their own.
+            contact_crypto = list(
+                db.scalars(
+                    select(FamilyContact.details_crypto_id).where(
+                        FamilyContact.family_id == m.family_id
+                    )
+                )
+            )
             db.execute(delete(FamilyContact).where(FamilyContact.family_id == m.family_id))
+            _delete_crypto(db, contact_crypto)
             db.delete(m)
             db.flush()
             family = db.get(Family, m.family_id)
@@ -189,7 +224,23 @@ def delete_account(db: Session, user: User) -> dict[str, int]:
     )
     db.execute(delete(RecordAttachment).where(RecordAttachment.uploaded_by == user_id))
 
-    # 4. Account data. The consent ledger is not touched (ADR-015): its rows
+    # 4. Their part in families that stay: the family keeps its tasks and
+    # instructions, without this user.
+    db.execute(
+        update(Activity).where(Activity.assignee_user_id == user_id).values(assignee_user_id=None)
+    )
+    db.execute(update(Activity).where(Activity.approved_by == user_id).values(approved_by=None))
+    db.execute(
+        update(RecordInstruction)
+        .where(RecordInstruction.created_by == user_id)
+        .values(
+            created_by=select(Record.owner_user_id)
+            .where(Record.id == RecordInstruction.record_id)
+            .scalar_subquery()
+        )
+    )
+
+    # 5. Account data. The consent ledger is not touched (ADR-015): its rows
     # stay for the legal retention period.
     for model in (
         UserKey,
@@ -202,6 +253,11 @@ def delete_account(db: Session, user: User) -> dict[str, int]:
         PushToken,
         AccountPlan,
         PlayPurchase,
+        DeviceList,
+        RecoveryCode,
+        RecoverySession,
+        LinkSession,
+        CheckinAnswer,
     ):
         db.execute(delete(model).where(model.user_id == user_id))
     db.execute(delete(SignupVerification).where(SignupVerification.email == email))

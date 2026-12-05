@@ -155,6 +155,129 @@ def test_requires_password_and_confirmation(client):
     assert client.get("/api/v1/auth/me", headers=u["headers"]).status_code == 200
 
 
+# Every column that points at a user, and how deletion handles it. A new one
+# must be added to app/services/account_deletion.py and here, or deleting
+# accounts fails (PostgreSQL refuses while anything still points at them).
+HANDLED_USER_COLUMNS = {
+    ("account_crypto_profiles", "user_id"),
+    ("account_plans", "user_id"),
+    ("activities", "approved_by"),  # cleared on others' tasks
+    ("activities", "assignee_user_id"),  # cleared on others' tasks
+    ("checkin_answers", "user_id"),
+    ("device_keys", "user_id"),
+    ("device_lists", "user_id"),
+    ("emergency_requests", "requester_user_id"),
+    ("emergency_rules", "recipient_user_id"),
+    ("family_contacts", "added_by"),  # credited to a remaining member
+    ("family_members", "user_id"),
+    ("link_sessions", "user_id"),
+    ("notification_preferences", "user_id"),
+    ("partner_deliveries", "recipient_user_id"),
+    ("play_purchases", "user_id"),
+    ("push_tokens", "user_id"),
+    ("record_attachments", "uploaded_by"),
+    ("record_instructions", "created_by"),  # credited to the record owner
+    ("records", "owner_user_id"),
+    ("recovery_codes", "user_id"),
+    ("recovery_packages", "user_id"),
+    ("recovery_sessions", "user_id"),
+    ("reminder_dispatches", "user_id"),
+    ("share_grants", "recipient_user_id"),
+    ("tijori_handles", "user_id"),
+    ("user_keys", "user_id"),
+}
+
+
+def test_every_column_pointing_at_a_user_is_handled():
+    from app.models import Base
+
+    found = {
+        (t.name, c.name)
+        for t in Base.metadata.sorted_tables
+        for c in t.columns
+        for fk in c.foreign_keys
+        if fk.target_fullname == "users.id"
+    }
+    assert found == HANDLED_USER_COLUMNS
+
+
+def test_a_lived_in_account_is_deleted(client):
+    """Backup codes, a device list, recovery and link sessions, check-ins,
+    and a task and instruction in someone else's family: the account goes,
+    the other family keeps its task and instruction."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.models import (
+        CheckinAnswer,
+        DeviceList,
+        LinkSession,
+        ObjectCrypto,
+        RecordInstruction,
+        RecoveryCode,
+        RecoverySession,
+    )
+
+    owner = make_user(client, "lived.owner@example.com")
+    member = make_user(client, "lived.member@example.com")
+    fam, owner_rec = _family_with_record(client, owner, "Owner home")
+    client.post(
+        f"/api/v1/families/{fam}/members",
+        json={"user_email": "lived.member@example.com", "role": "member"},
+        headers=owner["headers"],
+    )
+    own_fam, own_rec = _family_with_record(client, member, "Member home")
+    task = client.post(
+        f"/api/v1/records/{own_rec}/activities",
+        json={"kind": "Task", "content": SEALED}, headers=member["headers"],
+    ).json()["id"]
+
+    db = _db(client)
+    mid, now = member["id"], datetime.now(timezone.utc)
+    crypto = ObjectCrypto(nonce=b"n" * 12, alg="AES-256-GCM")
+    db.add(crypto)
+    db.flush()
+    owner_task = Activity(record_id=owner_rec, kind="Task", assignee_user_id=mid,
+                          approved_by=mid)
+    instruction = RecordInstruction(record_id=owner_rec, created_by=mid,
+                                    ciphertext=b"sealed", crypto_id=crypto.id)
+    db.add_all([
+        owner_task,
+        instruction,
+        RecoveryCode(user_id=mid, lookup_id="lookup-" + mid[:8]),
+        RecoverySession(user_id=mid, email_otp_hash="h", mobile_otp_hash="h",
+                        otp_expires_at=now + timedelta(minutes=5)),
+        LinkSession(user_id=mid, device_id="d1", device_public_key=b"k", code_hash="c",
+                    expires_at=now + timedelta(minutes=5)),
+        DeviceList(user_id=mid, version=1, payload="{}", signature=b"s"),
+        CheckinAnswer(family_id=fam, user_id=mid, day="2026-12-05", answer="covered"),
+        CheckinAnswer(family_id=own_fam, user_id=mid, day="2026-12-05", answer="check",
+                      activity_id=task),
+        # The owner's check-in opened the member's task.
+        CheckinAnswer(family_id=fam, user_id=owner["id"], day="2026-12-05",
+                      answer="check", activity_id=task),
+    ])
+    db.commit()
+    owner_task_id, instruction_id = owner_task.id, instruction.id
+
+    r = _delete(client, member)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"deleted": True, "records_deleted": 1, "families_deleted": 1}
+
+    db = _db(client)
+    assert db.get(User, mid) is None
+    for model in (RecoveryCode, RecoverySession, LinkSession, DeviceList, CheckinAnswer):
+        assert _count(db, model, model.user_id == mid) == 0, model.__name__
+    assert db.get(Family, own_fam) is None
+    # The owner's family keeps its task and instruction, without the member.
+    kept = db.get(Activity, owner_task_id)
+    assert (kept.assignee_user_id, kept.approved_by) == (None, None)
+    assert db.get(RecordInstruction, instruction_id).created_by == owner["id"]
+    # The owner's check-in answer stays; the deleted task is just unlinked.
+    left = db.scalars(select(CheckinAnswer).where(CheckinAnswer.user_id == owner["id"])).one()
+    assert left.activity_id is None
+    assert client.get("/api/v1/audit/verify", headers=owner["headers"]).json()["intact"] is True
+
+
 def test_shared_family_survives_when_others_remain(client):
     owner = make_user(client, "fam.owner@example.com")
     member = make_user(client, "fam.member@example.com")
