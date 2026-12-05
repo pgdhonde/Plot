@@ -14,4 +14,8 @@ regexes = [
   '''Correct-Horse-Battery-42''',
   # The throwaway PostgreSQL that CI starts for the tests.
   '''ci-only-password''',
+  # The made-up Google Play purchase token in the app's billing tests.
+  '''tok-123456789''',
+  # The example Idempotency-Key in backend/PARTNER_API.md.
+  '''0f1e2d3c4b5a69788796a5b4c3d2e1f0''',
 ]
