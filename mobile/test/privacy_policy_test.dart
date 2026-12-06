@@ -8,7 +8,7 @@ void main() {
   test('the whole policy is there, in order', () {
     expect(privacyPolicy.first.text, 'Tijori.ai Privacy Policy');
     expect(privacyPolicy[1].kind, 'meta');
-    expect(privacyPolicy[1].text, contains('Version 1.0'));
+    expect(privacyPolicy[1].text, contains('Version 1.1'));
     final headings = [
       for (final b in privacyPolicy)
         if (b.kind == 'h2') b.text,
@@ -29,7 +29,7 @@ void main() {
     expect(tables, hasLength(2));
     expect(tables[0].rows.first,
         ['Administrative Data', 'Includes', 'Why we use it', 'Basis']);
-    expect(tables[0].rows, hasLength(9)); // header + 8 kinds of data
+    expect(tables[0].rows, hasLength(10)); // header + 9 kinds of data
     expect(tables[1].rows.first, ['Data', 'How long we keep it']);
     expect(tables[1].rows, hasLength(9)); // header + 8 rows
   });

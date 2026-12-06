@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 from app.core.db import SessionLocal, init_db
 from app.models import User
-from app.services.consent_ledger import CURRENT_NOTICE, outdated_accounts
+from app.services.consent_ledger import current_notice, outdated_accounts
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -32,7 +32,7 @@ def main(argv: list[str] | None = None) -> int:
         ) if ids else []
         if args.count:
             print(f"{len(emails)} accounts on an older notice than "
-                  f"{CURRENT_NOTICE['privacy_notice']}")
+                  f"{current_notice('privacy_notice')}")
         else:
             for e in emails:
                 print(e)

@@ -36,6 +36,8 @@ GENESIS = "0" * 64
 NOTICES: dict[str, dict[str, str]] = {
     "privacy_notice": {
         "privacy-1.0": "a9321d75aeb672332c6e6f7d79b2f1a6c452ee95ead1342946d213e174c6931b",
+        # Adds Plans and payments (ADR-018).
+        "privacy-1.1": "ba68c6ed0d3b3807c3894acfebcc1e7295042d97904c8c1e211444195f272843",
     },
     "share_review": {
         "share-review-1.0": "73031d6592f3ea612a01393bc0b134d0454085ca4c0e0f26323799e8f043158a",
@@ -52,6 +54,19 @@ CURRENT_NOTICE = {
     "share_review": "share-review-1.0",
     "trial_notice": "trial-notice-1.0",
 }
+# The Privacy Notice that describes plans becomes the current one when plans
+# are switched on, so people aren't asked to agree to it before the app that
+# shows it is out (launch order in ADR-018: app first, then plans on).
+PRIVACY_WITH_PLANS = "privacy-1.1"
+
+
+def current_notice(notice: str) -> str | None:
+    if notice == "privacy_notice":
+        from app.services import plans
+
+        if plans.enforced():
+            return PRIVACY_WITH_PLANS
+    return CURRENT_NOTICE.get(notice)
 
 # Purposes (version 1). user_can_withdraw: from "Your consents"; the
 # Privacy Notice and 18+ are withdrawn only by deleting the account.
@@ -297,7 +312,7 @@ def status_for(db: Session, account_id: str) -> list[dict]:
     for purpose, spec in PURPOSES.items():
         if purpose == "sharing_grant":
             continue
-        current = CURRENT_NOTICE.get(spec["notice"])
+        current = current_notice(spec["notice"])
         if purpose == "terms" and current is None:
             continue  # no Terms document yet
         row = latest(db, account_id, purpose)
@@ -317,7 +332,7 @@ def status_for(db: Session, account_id: str) -> list[dict]:
 
 def outdated_accounts(db: Session) -> list[str]:
     """Account ids whose latest Privacy Notice consent is an older version."""
-    current = CURRENT_NOTICE["privacy_notice"]
+    current = current_notice("privacy_notice")
     rows = db.scalars(
         select(ConsentLedger)
         .where(ConsentLedger.purpose == "privacy_notice")

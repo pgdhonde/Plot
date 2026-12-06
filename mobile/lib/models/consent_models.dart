@@ -8,7 +8,7 @@ import 'plan_models.dart';
 /// Version of the Privacy Notice the consents refer to (ADR-015). Change it
 /// whenever the Privacy Notice text changes: the server knows each version's
 /// fingerprint and refuses a consent whose text doesn't match.
-const consentNoticeVersion = 'privacy-1.0';
+const consentNoticeVersion = 'privacy-1.1';
 
 /// The notice shown in the share sheet before sharing (ADR-015,
 /// `sharing_grant`). The server records each share against this version.

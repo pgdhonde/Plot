@@ -246,6 +246,36 @@ def test_outdated_accounts(client, monkeypatch):
         assert ledger.outdated_accounts(db) == sorted([a["id"], b["id"]])
 
 
+def test_the_policy_with_plans_becomes_current_when_plans_go_on(client, monkeypatch):
+    from app.core.config import get_settings
+
+    u = make_user(client, "ledger.plans@example.com")
+    client.post("/api/v1/consent", headers=u["headers"], json={
+        "purpose": "privacy_notice", "notice_version": "privacy-1.0", "action": "granted"})
+
+    def privacy_status():
+        rows = client.get("/api/v1/consent/status", headers=u["headers"]).json()
+        return next(r for r in rows if r["purpose_id"] == "privacy_notice")
+
+    # Plans off (today's production): 1.0 stays current, nobody is asked.
+    assert privacy_status()["current_version"] == "privacy-1.0"
+    with SessionLocal() as db:
+        assert ledger.outdated_accounts(db) == []
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "plans_enforced", True)
+    monkeypatch.setattr(settings, "plans_launched_on", "2020-01-01")
+    assert privacy_status()["current_version"] == "privacy-1.1"
+    with SessionLocal() as db:
+        assert ledger.outdated_accounts(db) == [u["id"]]
+    # Agreeing to 1.1 (the new app) clears it; old builds can still send 1.0.
+    r = client.post("/api/v1/consent", headers=u["headers"], json={
+        "purpose": "privacy_notice", "notice_version": "privacy-1.1", "action": "granted"})
+    assert r.status_code == 201, r.text
+    with SessionLocal() as db:
+        assert ledger.outdated_accounts(db) == []
+
+
 def test_upgrade_chains_old_rows_and_drops_the_account_link(old_database):  # noqa: F811
     from sqlalchemy import inspect
     from sqlalchemy.orm import Session
