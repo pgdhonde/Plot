@@ -180,7 +180,8 @@ How it works (phase 2):
   notification is late; the app also re-sends its subscriptions to the
   server at every start ("restore").
 - Cancelling and changing the payment method happen in Google Play; the app
-  explains where (Account → Your plan → Manage subscription).
+  explains where (Account → Your plan → Manage subscription). The one
+  exception is deleting the account (decision 11).
 
 Consequence: a user who only uses the web (or, later, iOS) cannot
 subscribe. Accepted for launch (Play, India only).
@@ -214,6 +215,55 @@ a claim we have no data for. Artwork is our own illustration, not photos of
 people. Account → **Your plan** opens it, and so does the upgrade sheet shown
 when the server refuses something over a limit.
 
+### 11. Deleting an account with a Google Play subscription
+Deleting a Tijori account does not cancel a Play subscription by itself, so
+Google would keep charging. The server cannot cancel on its own: it keeps
+only fingerprints of purchase tokens (decision 7).
+
+**The warning (approved 6 Dec 2026).** The Delete account screen shows, for
+a Play plan that renews (or whose renewal is unknown), on every platform:
+
+> **Cancel your Google Play subscription first**
+> Deleting your Tijori account doesn't cancel your subscription. Google
+> Play will keep charging you until you cancel it there.
+> To cancel: open the Play Store, tap your profile picture, then Payments &
+> subscriptions → Subscriptions → Tijori.ai → Cancel subscription.
+> Your plan stays active until the end of the year you've paid for, so you
+> can download your data first.
+
+For a Play plan that won't renew: "Your plan was bought through Google
+Play. Deleting your account doesn't give a refund. Refunds follow Google
+Play's policy." It warns only; deleting stays possible.
+
+**Cancelling for the user (approved 6 Dec 2026).**
+1. When an account is deleted in the Android app and it has a Play plan,
+   the app asks Google Play for its current purchase tokens and sends them
+   with the delete request (at most 5).
+2. The server cancels a token only if its fingerprint matches a purchase
+   already recorded for this account, Google returns this account's code
+   (`obfuscatedExternalAccountId`), and the subscription still renews.
+   Any other token is ignored.
+3. Order: the password and DELETE are checked first, then the server
+   cancels, then it deletes.
+4. If cancelling fails (Google unreachable or refusing), nothing is
+   deleted. The app says "We couldn't cancel your Google Play
+   subscription" and offers **Try again**, **Cancel it myself** (the Play
+   Store steps) and **Delete anyway** (the warning stays on screen). We
+   cannot contact the person after deletion, so they decide.
+5. Cancel only, never revoke: no refund is given by Tijori and no code path
+   calls revoke or refund. Refunds follow Google Play's policy.
+6. Tokens are held in memory for the request only: never stored, logged,
+   echoed in errors or put in the audit log. The audit entry records the
+   internal purchase id only.
+7. With no token (the web, a phone signed in to another Google account, a
+   plan that won't renew), nothing is cancelled and the warning applies.
+8. Behind `TIJORI_PLAY_CANCEL_ON_DELETE` (`off` | `on`; default and unknown
+   values mean `off`). On in staging first, tested with Play licence
+   testers; on in production only after an independent review.
+
+No new dependency and no schema change: the billing library and the
+service-account key with the `androidpublisher` scope are already used.
+
 ## Threats and safeguards
 | Threat | Safeguard |
 |---|---|
@@ -226,6 +276,13 @@ when the server refuses something over a limit.
 | A family member, or someone sending forged requests, chooses what is kept | Only the family owner can choose; the server checks choices against the plan's limits |
 | The deletion job runs too widely | The setting starts `off`; dry run first; stop switch at 5% of accounts or 2,000 records per run |
 | The data download leaks content | It is built and decrypted on the device; nothing new is sent to the server |
+| Someone cancels another person's Play subscription with a stolen token | Cancelling needs the token's fingerprint to match this account, Google's account code to match, and the password and DELETE |
+| A stolen session cancels a subscription without deleting | Cancelling happens only inside the password-checked delete request; there is no separate cancel endpoint |
+| Purchase tokens leak at deletion | Held in memory for the request only; not stored, logged, echoed in errors or audited; a test checks the logs |
+| The Play service-account key is misused | Same key and scope as before; only the cancel call is added; no revoke or refund path |
+| Cancelling fails and Google keeps charging after deletion | Nothing is deleted until the person chooses Try again, Cancel it myself or Delete anyway; the warning stays on screen |
+| Cancelled, then the deletion fails | The plan runs to the end of the paid period and the app says so; deleting can be retried |
+| Google API calls flooded through deletion | At most 5 tokens per request, within the delete rate limit |
 
 ## Privacy
 - The privacy policy needs a **"Plans and payments"** section: what Google
@@ -233,6 +290,9 @@ when the server refuses something over a limit.
   (text drafted in chat first).
 - Card and UPI details never reach Tijori.
 - Play Console Data safety form updated for purchases.
+- Cancelling at deletion keeps no new data. The privacy policy may add: "If
+  you delete your account in the Android app, we cancel your Google Play
+  subscription." (Text approved in chat first.)
 
 ## Not now
 Birthday and Pending payment categories, custom attributes, a voice size
@@ -247,6 +307,9 @@ limit, a per-category plan, Razorpay, iOS.
    **3b:** the deletion job behind `TIJORI_PLAN_DELETION` (separate
    independent review before release). Both must be live before the first
    trials end, 60 days after launch.
+4. The delete-account warning for Play plans, then cancelling at deletion
+   behind `TIJORI_PLAY_CANCEL_ON_DELETE` (decision 11; independent review
+   before it goes on in production).
 
 ## Rollback
 Phase 1 can be switched off (all accounts treated as Super Premium) without
@@ -254,4 +317,7 @@ data changes. Setting `TIJORI_PLAN_DELETION=off` stops deletion at once.
 It starts `off` and becomes `on` in production only after the phase 3b
 review and a production dry run. Phase 3a deletes nothing, and grace can
 be cleared without data loss. Records already deleted can be restored only
-from a database backup.
+from a database backup. Setting `TIJORI_PLAY_CANCEL_ON_DELETE=off` stops
+cancelling at deletion at once; the warning stays, and there is no data
+to undo. A subscription already cancelled cannot be restarted by Tijori;
+the person can subscribe again in Google Play.

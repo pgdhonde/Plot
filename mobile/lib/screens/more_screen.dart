@@ -70,7 +70,7 @@ class MoreScreen extends StatelessWidget {
                           'Family members and trusted contacts you share with'),
                       onTap: () => push(const PeopleScreen()),
                     ),
-                    if (pricingEnabled) ...[
+                    if (state.showPlans) ...[
                       const Divider(),
                       ListTile(
                         leading: const Icon(Icons.workspace_premium_outlined),

@@ -5,7 +5,7 @@ import datetime as dt
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, SecretStr
 
 
 # =============================================================================
@@ -908,6 +908,11 @@ class DeleteAccountIn(BaseModel):
     password: str = Field(min_length=1)
     # Must be exactly "DELETE": a deliberate second confirmation.
     confirm: str
+    # The Android app's current Google Play purchase tokens, to cancel the
+    # subscription first (ADR-018 decision 11). Secret: never logged.
+    play_tokens: list[SecretStr] = Field(default_factory=list)
+    # "Delete anyway" after cancelling failed.
+    skip_play_cancel: bool = False
 
 
 class PushTokenIn(BaseModel):

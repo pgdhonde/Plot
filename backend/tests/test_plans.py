@@ -120,6 +120,14 @@ def test_accounts_from_before_launch_get_a_year_of_super_premium(
     assert out["ends_at"].startswith("2999-12-31") or out["ends_at"].startswith("3000-01-01")
 
 
+def test_public_switch_needs_no_sign_in(client, monkeypatch):
+    r = client.get("/api/v1/plan/public")
+    assert r.status_code == 200 and r.json() == {"enforced": False, "trial_days": 60}
+    monkeypatch.setattr(get_settings(), "plans_enforced", True)
+    monkeypatch.setattr(get_settings(), "plans_launched_on", "2020-01-01")
+    assert client.get("/api/v1/plan/public").json()["enforced"] is True
+
+
 def test_on_without_a_launch_day_stays_off(client, user, monkeypatch):
     monkeypatch.setattr(get_settings(), "plans_enforced", True)
     monkeypatch.setattr(get_settings(), "plans_launched_on", "")

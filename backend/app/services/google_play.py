@@ -136,6 +136,19 @@ class GooglePlayClient:
         )
         self._call(req)
 
+    def cancel(self, product_id: str, purchase_token: str) -> None:
+        """Stops the subscription renewing; it runs to its expiry. Never a
+        revoke or refund (ADR-018 decision 11)."""
+        product = urllib.parse.quote(product_id, safe="")
+        token = urllib.parse.quote(purchase_token, safe="")
+        req = urllib.request.Request(  # noqa: S310 - fixed https Play API URL
+            self._url(f"purchases/subscriptions/{product}/tokens/{token}:cancel"),
+            data=b"",
+            method="POST",
+            headers={"Authorization": f"Bearer {self._access_token()}"},
+        )
+        self._call(req)
+
     # ---- Google's notifications (Pub/Sub push) ----
 
     def verify_push(self, authorization: str | None) -> None:

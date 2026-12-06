@@ -93,10 +93,9 @@ class _RootState extends State<_Root> {
   void initState() {
     super.initState();
     final reminders = context.read<AppState>().reminders;
-    // A plan's limit stopped a request (ADR-018): offer an upgrade.
-    if (pricingEnabled) {
-      context.read<AppState>().api.onPlanLimit = _showUpgrade;
-    }
+    // A plan's limit stopped a request (ADR-018): offer an upgrade. The
+    // server only refuses for a plan limit while plans are switched on.
+    context.read<AppState>().api.onPlanLimit = _showUpgrade;
     // An alarm that launched the app (e.g. full screen on a locked phone),
     // and alarms tapped while it is running, open the alarm page — before
     // sign-in if need be.

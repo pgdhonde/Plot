@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
-import '../core/features.dart';
+import '../core/platform.dart';
 import '../models/plan_models.dart';
 import '../screens/download_data_screen.dart';
 import '../screens/keep_records_screen.dart';
@@ -28,7 +28,8 @@ class GraceBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final plan = context.watch<AppState>().accountPlan;
+    final state = context.watch<AppState>();
+    final plan = state.accountPlan;
     if (plan == null || !plan.inGrace) return const SizedBox.shrink();
     final date = graceDate(plan.graceEndsAt!);
     final what = plan.atRisk?.summary ?? '';
@@ -67,14 +68,14 @@ class GraceBanner extends StatelessWidget {
             'permanently deleted on $date unless you subscribe.',
             style: const TextStyle(fontSize: 13.5, height: 1.35),
           ),
-          if (!pricingEnabled) ...[
+          if (AppPlatform.isWeb) ...[
             const SizedBox(height: 6),
             const Text('Subscribe in the Tijori Android app.',
                 style: TextStyle(fontSize: 13, color: TijoriTheme.muted)),
           ],
           const SizedBox(height: 12),
           Wrap(spacing: 8, runSpacing: 8, children: [
-            if (pricingEnabled)
+            if (state.showPlans)
               FilledButton(
                 onPressed: () => push(const PlansScreen()),
                 child: const Text('Subscribe'),

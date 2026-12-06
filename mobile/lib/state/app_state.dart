@@ -1216,6 +1216,25 @@ SecretKey? _userRootKey;// ignore: unused_field
   /// The account's plan; null until loaded, or when the server has no plans.
   PlanStatus? accountPlan;
 
+  /// The server says plans are switched on (GET /plan/public), known before
+  /// anyone signs in. Builds without TIJORI_PRICING (the web) show the
+  /// trial notice at sign-up and the plan pages only while this is true.
+  bool plansLive = false;
+
+  Future<bool> loadPlansLive() async {
+    try {
+      final res = await api.get('/plan/public') as Map<String, dynamic>;
+      plansLive = res['enforced'] == true;
+    } catch (_) {
+      // An older server, or offline: keep what we knew.
+    }
+    return plansLive;
+  }
+
+  /// Account → Your plan, the plans page and the upgrade sheet.
+  bool get showPlans =>
+      pricingEnabled || plansLive || (accountPlan?.enforced ?? false);
+
   /// Buying plans through Google Play; null where Play isn't available
   /// (the web, or a build without it).
   BillingService? billing;
@@ -4630,10 +4649,26 @@ SecretKey? _userRootKey;// ignore: unused_field
   /// Permanently deletes the account and everything it created, then removes
   /// this account's keys from this device and signs out. Other accounts'
   /// keys on this device are untouched.
-  Future<void> deleteAccount(String password) async {
+  ///
+  /// With a renewing Google Play plan, this phone's purchase tokens go with
+  /// the request so the server cancels the subscription first (ADR-018
+  /// decision 11). If that fails the server deletes nothing and answers
+  /// 409; [skipPlayCancel] is "Delete anyway".
+  Future<void> deleteAccount(String password,
+      {bool skipPlayCancel = false}) async {
+    final plan = accountPlan;
+    final tokens = !skipPlayCancel &&
+            billing != null &&
+            plan != null &&
+            plan.isPlay &&
+            plan.autoRenewing != false
+        ? await billing!.tokensForDeletion()
+        : const <String>[];
     await api.post('/me/delete-account', {
       'password': password,
       'confirm': 'DELETE',
+      if (tokens.isNotEmpty) 'play_tokens': tokens,
+      if (skipPlayCancel) 'skip_play_cancel': true,
     });
     await reminders.cancelAll().catchError((_) {});
     await store.deleteFamilyPlans().catchError((_) {});

@@ -60,6 +60,11 @@ class FakeStore implements PlayStoreGateway {
   @override
   Future<void> complete(PurchaseDetails purchase) async =>
       completed.add(purchase.purchaseID ?? '');
+
+  List<String> tokens = [];
+
+  @override
+  Future<List<String>> subscriptionTokens() async => tokens;
 }
 
 PurchaseDetails _purchase(String product, PurchaseStatus status,

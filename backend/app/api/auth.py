@@ -50,7 +50,7 @@ from app.schemas import (
     SignupVerifyOut,
     TokenOut,
 )
-from app.services import consent_ledger, plans
+from app.services import consent_ledger, plans, play_cancel
 from app.services.account_deletion import delete_account
 from app.services.audit import record_event
 from app.services.keys import trusted_key
@@ -1338,11 +1338,36 @@ def delete_my_account(
     limiter.hit(f"delete-account:{user.id}", 5, window_seconds=3600)
     if body.confirm != "DELETE":
         raise HTTPException(status_code=422, detail='Type DELETE to confirm.')
+    tokens = [t.get_secret_value() for t in body.play_tokens]
+    if not play_cancel.valid_tokens(tokens):
+        raise HTTPException(status_code=422, detail="Invalid purchase details.")
     if not verify_password(body.password, user.password_hash):
         record_event(db, user.id, "account.delete_denied", {"reason": "wrong password"})
         raise HTTPException(status_code=403, detail="Incorrect password.")
+
+    # Cancel the Google Play subscription first (ADR-018 decision 11). If
+    # that fails nothing is deleted: the person chooses what to do.
+    cancelled: list[str] = []
+    if tokens and play_cancel.enabled() and not body.skip_play_cancel:
+        result = play_cancel.cancel_for_deletion(db, user, tokens)
+        cancelled = result.cancelled
+        db.commit()
+        for purchase_id in cancelled:
+            record_event(db, user.id, "plan.play_cancelled_at_deletion",
+                         {"purchase_id": purchase_id})
+        if result.failed:
+            record_event(db, user.id, "plan.play_cancel_failed",
+                         {"purchases": len(result.failed)})
+            raise HTTPException(status_code=409,
+                                detail="We couldn't cancel your Google Play subscription.")
+    elif tokens and body.skip_play_cancel:
+        record_event(db, user.id, "plan.play_cancel_skipped", {})
+
     counts = delete_account(db, user)
-    return {"deleted": True, **counts}
+    out = {"deleted": True, **counts}
+    if tokens:
+        out["play_cancelled"] = len(cancelled)
+    return out
 
 
 # =============================================================================

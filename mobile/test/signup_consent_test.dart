@@ -19,7 +19,8 @@ import 'package:tijori/widgets/signup_consent.dart';
 
 Finder _box(String text) => find.textContaining(text, findRichText: true);
 
-Future<(AppState, List<http.Request>)> _pump(WidgetTester tester) async {
+Future<(AppState, List<http.Request>)> _pump(WidgetTester tester,
+    {bool plansOn = false}) async {
   tester.view.physicalSize = const Size(1080, 2400);
   tester.view.devicePixelRatio = 2.5;
   addTearDown(tester.view.reset);
@@ -28,6 +29,10 @@ Future<(AppState, List<http.Request>)> _pump(WidgetTester tester) async {
     api: ApiClient(
       baseUrl: 'http://test',
       client: MockClient((r) async {
+        if (r.url.path.endsWith('/plan/public')) {
+          return http.Response(
+              jsonEncode({'enforced': plansOn, 'trial_days': 30}), 200);
+        }
         if (r.url.path.endsWith('/auth/options')) {
           return http.Response(jsonEncode({'sms_enabled': false}), 200);
         }
@@ -65,16 +70,53 @@ Future<(AppState, List<http.Request>)> _pump(WidgetTester tester) async {
 }
 
 Future<void> _tick(WidgetTester tester, String text) async {
+  if (_box(text).evaluate().isEmpty) {
+    // Scrolled past it (the list is longer with the trial notice).
+    await tester.scrollUntilVisible(_box(text), -200,
+        scrollable: find
+            .descendant(
+                of: find.byType(SignupConsentSheet),
+                matching: find.byType(Scrollable))
+            .first);
+  }
   await tester.ensureVisible(_box(text));
   await tester.pumpAndSettle();
   await tester.tap(_box(text));
   await tester.pump();
 }
 
-bool _agreeEnabled(WidgetTester tester) => tester
-    .widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Agree & send code'))
-    .enabled;
+final _trialBox = find.descendant(
+    of: find.byType(TrialNoticeCard), matching: find.byType(CheckboxListTile));
+
+/// Whether the sheet includes the free-trial notice (it may be off screen).
+bool _trialShown(WidgetTester tester) => tester
+    .widget<SignupConsentSheet>(find.byType(SignupConsentSheet))
+    .trialNotice;
+
+/// The free-trial notice, shown when plans are on, must be ticked too.
+Future<void> _tickTrialIfShown(WidgetTester tester) async {
+  if (!_trialShown(tester)) return;
+  await tester.scrollUntilVisible(_trialBox, 200,
+      scrollable: find
+          .descendant(
+              of: find.byType(SignupConsentSheet),
+              matching: find.byType(Scrollable))
+          .first);
+  await tester.pumpAndSettle();
+  await tester.tap(_trialBox);
+  await tester.pump();
+}
+
+Future<bool> _agreeEnabled(WidgetTester tester) async {
+  final button = find.widgetWithText(FilledButton, 'Agree & send code');
+  await tester.scrollUntilVisible(button, 200,
+      scrollable: find
+          .descendant(
+              of: find.byType(SignupConsentSheet),
+              matching: find.byType(Scrollable))
+          .first);
+  return tester.widget<FilledButton>(button).enabled;
+}
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
@@ -100,13 +142,17 @@ void main() {
     expect(footnote, findsOneWidget);
 
     // Nothing is pre-ticked; marketing alone isn't enough.
-    expect(_agreeEnabled(tester), isFalse);
+    expect(await _agreeEnabled(tester), isFalse);
     await _tick(tester, 'I would like to receive product updates');
-    expect(_agreeEnabled(tester), isFalse);
+    expect(await _agreeEnabled(tester), isFalse);
     await _tick(tester, 'I have read the Privacy Notice');
-    expect(_agreeEnabled(tester), isFalse);
+    expect(await _agreeEnabled(tester), isFalse);
     await _tick(tester, 'I confirm that I am 18 years');
-    expect(_agreeEnabled(tester), isTrue);
+    if (pricingEnabled) {
+      expect(await _agreeEnabled(tester), isFalse);
+      await _tickTrialIfShown(tester);
+    }
+    expect(await _agreeEnabled(tester), isTrue);
 
     await tester.tap(find.text('Agree & send code'));
     await tester.pumpAndSettle();
@@ -144,6 +190,8 @@ void main() {
     final (state, _) = await _pump(tester);
     await _tick(tester, 'I have read the Privacy Notice');
     await _tick(tester, 'I confirm that I am 18 years');
+    await _tickTrialIfShown(tester);
+    await tester.ensureVisible(find.text('Agree & send code'));
     await tester.tap(find.text('Agree & send code'));
     await tester.pumpAndSettle();
     final saved = jsonDecode((await state.store.readPendingConsents())!) as Map;
@@ -154,7 +202,36 @@ void main() {
       if (termsConsentEnabled) 'terms': 'granted',
       'age_18_plus': 'granted',
       'marketing_email': 'refused',
+      if (pricingEnabled) 'trial_notice': 'granted',
     });
+  });
+
+  testWidgets('the server switching plans on adds the trial notice',
+      (tester) async {
+    // The web and builds without pricing ask the server (ADR-018), as the
+    // server then requires the notice at sign-up.
+    final (state, requests) = await _pump(tester, plansOn: true);
+    expect(_trialShown(tester), isTrue);
+    expect(state.showPlans, isTrue);
+    await _tick(tester, 'I have read the Privacy Notice');
+    await _tick(tester, 'I confirm that I am 18 years');
+    expect(await _agreeEnabled(tester), isFalse);
+    await _tickTrialIfShown(tester);
+    expect(await _agreeEnabled(tester), isTrue);
+    await tester.ensureVisible(find.text('Agree & send code'));
+    await tester.tap(find.text('Agree & send code'));
+    await tester.pumpAndSettle();
+    expect(requests.single.url.path, '/api/v1/auth/signup/start');
+    final saved = jsonDecode((await state.store.readPendingConsents())!) as Map;
+    expect([for (final e in saved['events'] as List) (e as Map)['purpose']],
+        contains('trial_notice'));
+  });
+
+  testWidgets('plans off on the server: no trial notice without pricing',
+      (tester) async {
+    final (state, _) = await _pump(tester);
+    expect(_trialShown(tester), pricingEnabled);
+    expect(state.plansLive, isFalse);
   });
 
   test('consent events name each purpose, the notice and the action',

@@ -45,6 +45,10 @@ abstract class PlayStoreGateway {
   });
   Future<void> restore();
   Future<void> complete(PurchaseDetails purchase);
+
+  /// Purchase tokens of this Google account's Tijori subscriptions, to
+  /// cancel them when the account is deleted (ADR-018 decision 11).
+  Future<List<String>> subscriptionTokens();
 }
 
 /// The real Google Play (Android only).
@@ -114,6 +118,20 @@ class GooglePlayGateway implements PlayStoreGateway {
   @override
   Future<void> complete(PurchaseDetails purchase) =>
       _iap.completePurchase(purchase);
+
+  @override
+  Future<List<String>> subscriptionTokens() async {
+    final res = await _iap
+        .getPlatformAddition<InAppPurchaseAndroidPlatformAddition>()
+        .queryPastPurchases();
+    if (res.error != null) throw StateError('Google Play query failed');
+    final ours = playProductIds.values.toSet();
+    return [
+      for (final p in res.pastPurchases)
+        if (ours.contains(p.productID))
+          p.verificationData.serverVerificationData,
+    ];
+  }
 }
 
 /// Buying and restoring plans through Google Play. Every purchase is sent to
@@ -254,6 +272,19 @@ class BillingService extends ChangeNotifier {
       busy = false;
       _say("Your payment went through, but we couldn't confirm it yet. "
           "We'll try again automatically.");
+    }
+  }
+
+  /// Tokens to cancel at account deletion; empty if Google Play can't say
+  /// (the warning on the delete screen still applies).
+  Future<List<String>> tokensForDeletion() async {
+    try {
+      final tokens = await gateway
+          .subscriptionTokens()
+          .timeout(const Duration(seconds: 10));
+      return tokens.take(5).toList();
+    } catch (_) {
+      return const [];
     }
   }
 

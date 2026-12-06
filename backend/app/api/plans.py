@@ -34,6 +34,14 @@ def my_plan(user: User = Depends(get_current_user), db: Session = Depends(get_db
     return out
 
 
+@router.get("/plan/public")
+def plans_public() -> dict:
+    """Whether plans are switched on, before anyone signs in: the app shows
+    the free-trial notice at sign-up (which the server then requires) and
+    the plan pages only when they are. Nothing about any account."""
+    return {"enforced": plans.enforced(), "trial_days": get_settings().trial_days}
+
+
 @router.get("/plan/grace")
 def grace(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
     """For "Choose what to keep" (ADR-018 phase 3): the owner's records and

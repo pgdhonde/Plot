@@ -73,6 +73,10 @@ class Settings(BaseSettings):
     # with a plan, or more than this many records, deletes nothing.
     plan_deletion_max_share: float = 0.05
     plan_deletion_max_records: int = 2000
+    # Cancel the person's Google Play subscription when they delete their
+    # account in the Android app (ADR-018 decision 11): "off" | "on".
+    # Anything else counts as off.
+    play_cancel_on_delete: str = "off"
 
     # Google Play Billing (ADR-018 phase 2). The app's package name, and the
     # service-account JSON with access to it in Play Console (a Render secret

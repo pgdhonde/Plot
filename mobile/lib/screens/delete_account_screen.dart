@@ -38,17 +38,24 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
   bool get _ready =>
       _confirm.text.trim() == 'DELETE' && _password.text.isNotEmpty;
 
-  Future<void> _delete() async {
+  Future<void> _delete({bool skipPlayCancel = false}) async {
     setState(() {
       _deleting = true;
       _error = null;
     });
     final navigator = Navigator.of(context);
     try {
-      await context.read<AppState>().deleteAccount(_password.text);
+      await context
+          .read<AppState>()
+          .deleteAccount(_password.text, skipPlayCancel: skipPlayCancel);
       // Signed out: back to the start screen.
       navigator.popUntil((route) => route.isFirst);
     } on ApiException catch (e) {
+      if (e.statusCode == 409 && mounted) {
+        // Google Play couldn't cancel the subscription; nothing was deleted.
+        setState(() => _deleting = false);
+        return _cancelFailed();
+      }
       setState(() {
         _deleting = false;
         _error = switch (e.statusCode) {
@@ -62,6 +69,61 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
         _deleting = false;
         _error = 'Could not delete your account. Try again.';
       });
+    }
+  }
+
+  /// ADR-018 decision 11: the person decides — try again, cancel it in
+  /// Google Play themselves, or delete anyway.
+  Future<void> _cancelFailed() async {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const ValueKey('play-cancel-failed'),
+        title: const Text("We couldn't cancel your Google Play subscription"),
+        content: const Text(
+            "Nothing has been deleted. If you delete your account now, "
+            'Google Play will keep charging you until you cancel the '
+            'subscription there.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'self'),
+            child: const Text('Cancel it myself'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'anyway'),
+            child: const Text('Delete anyway'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'retry'),
+            child: const Text('Try again'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    switch (choice) {
+      case 'retry':
+        await _delete();
+      case 'anyway':
+        await _delete(skipPlayCancel: true);
+      case 'self':
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Cancel in Google Play'),
+            content: const Text(
+                'Open the Play Store, tap your profile picture, then '
+                'Payments & subscriptions → Subscriptions → Tijori.ai → '
+                'Cancel subscription. Then come back and delete your '
+                'account.'),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+        );
     }
   }
 
@@ -79,6 +141,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 14),
+          const _PlayPlanNote(),
           const Card(
             child: Padding(
               padding: EdgeInsets.all(16),
@@ -134,6 +197,63 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// A plan bought through Google Play: deleting the account doesn't cancel
+/// it (ADR-018). Warns only; deleting stays possible.
+class _PlayPlanNote extends StatelessWidget {
+  const _PlayPlanNote();
+
+  static const _ink = Color(0xFF8A1C12);
+
+  @override
+  Widget build(BuildContext context) {
+    final plan = context.watch<AppState>().accountPlan;
+    if (plan == null || !plan.isPlay) return const SizedBox.shrink();
+    // Unknown counts as renewing: better to warn than not.
+    final renewing = plan.autoRenewing != false;
+    return Container(
+      key: const ValueKey('play-plan-note'),
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF1EE),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFF4C7BE)),
+      ),
+      child: renewing
+          ? const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Icon(Icons.warning_amber_rounded, color: _ink),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text('Cancel your Google Play subscription first',
+                        style: TextStyle(
+                            color: _ink, fontWeight: FontWeight.w700)),
+                  ),
+                ]),
+                SizedBox(height: 8),
+                Text("Deleting your Tijori account doesn't cancel your "
+                    'subscription. Google Play will keep charging you until '
+                    'you cancel it there.'),
+                SizedBox(height: 8),
+                Text('To cancel: open the Play Store, tap your profile '
+                    'picture, then Payments & subscriptions → Subscriptions '
+                    '→ Tijori.ai → Cancel subscription.'),
+                SizedBox(height: 8),
+                Text("Your plan stays active until the end of the year "
+                    "you've paid for, so you can download your data first.",
+                    style: TextStyle(color: TijoriTheme.muted, fontSize: 12.5)),
+              ],
+            )
+          : const Text(
+              "Your plan was bought through Google Play. Deleting your "
+              "account doesn't give a refund. Refunds follow Google Play's "
+              'policy.'),
     );
   }
 }

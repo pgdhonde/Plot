@@ -1,27 +1,44 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../core/features.dart';
 import '../models/consent_models.dart';
 import '../models/plan_models.dart';
 import '../screens/privacy_policy_screen.dart';
+import '../state/app_state.dart';
 import '../theme.dart';
 
 /// "Your Privacy Matters": shown before a new account's email code is sent.
 /// Returns the choices, or null if the person cancels (nothing is sent).
-Future<SignupConsent?> showSignupConsent(BuildContext context) =>
-    showModalBottomSheet<SignupConsent>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (_) => const SignupConsentSheet(),
-    );
+///
+/// The free-trial notice is included when this build has pricing, or when
+/// the server says plans are switched on (it then requires the notice).
+Future<SignupConsent?> showSignupConsent(BuildContext context) async {
+  var trial = pricingEnabled;
+  if (!trial) {
+    final state = context.read<AppState>();
+    trial = await state
+        .loadPlansLive()
+        .timeout(const Duration(seconds: 8), onTimeout: () => state.plansLive);
+    if (!context.mounted) return null;
+  }
+  return showModalBottomSheet<SignupConsent>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+    ),
+    builder: (_) => SignupConsentSheet(trialNotice: trial),
+  );
+}
 
 class SignupConsentSheet extends StatefulWidget {
-  const SignupConsentSheet({super.key});
+  const SignupConsentSheet({super.key, this.trialNotice = pricingEnabled});
+
+  /// Show the free-trial notice (ADR-018 decision 9), which must be ticked.
+  final bool trialNotice;
 
   @override
   State<SignupConsentSheet> createState() => _SignupConsentSheetState();
@@ -39,7 +56,7 @@ class _SignupConsentSheetState extends State<SignupConsentSheet> {
       _privacy &&
       _adult &&
       (!termsConsentEnabled || _terms) &&
-      (!pricingEnabled || _trial);
+      (!widget.trialNotice || _trial);
 
   void _agree() => Navigator.pop(
         context,
@@ -48,7 +65,7 @@ class _SignupConsentSheetState extends State<SignupConsentSheet> {
           terms: termsConsentEnabled ? _terms : null,
           adult: _adult,
           marketing: _marketing,
-          trial: pricingEnabled ? _trial : null,
+          trial: widget.trialNotice ? _trial : null,
         ),
       );
 
@@ -171,7 +188,7 @@ class _SignupConsentSheetState extends State<SignupConsentSheet> {
             text: 'I confirm that I am 18 years of age or older.',
             required: true,
           ),
-          if (pricingEnabled) ...[
+          if (widget.trialNotice) ...[
             const SizedBox(height: 10),
             TrialNoticeCard(
               endsOn: trialEndFrom(DateTime.now()),

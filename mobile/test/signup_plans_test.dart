@@ -64,6 +64,9 @@ class _Play implements PlayStoreGateway {
 
   @override
   Future<void> complete(PurchaseDetails purchase) async {}
+
+  @override
+  Future<List<String>> subscriptionTokens() async => const [];
 }
 
 PurchaseDetails _purchase(PurchaseStatus status) => PurchaseDetails(

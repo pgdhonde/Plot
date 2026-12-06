@@ -27,6 +27,23 @@ Future<void> _agreeToConsent(WidgetTester tester) async {
     await tester.tap(box);
     await tester.pump();
   }
+  // With plans on, the free-trial notice must be ticked too (ADR-018).
+  final trial = find.descendant(
+      of: find.byType(TrialNoticeCard),
+      matching: find.byType(CheckboxListTile));
+  if (tester
+      .widget<SignupConsentSheet>(find.byType(SignupConsentSheet))
+      .trialNotice) {
+    await tester.scrollUntilVisible(trial, 200,
+        scrollable: find
+            .descendant(
+                of: find.byType(SignupConsentSheet),
+                matching: find.byType(Scrollable))
+            .first);
+    await tester.pumpAndSettle();
+    await tester.tap(trial);
+    await tester.pump();
+  }
   await tester.ensureVisible(find.text('Agree & send code'));
   await tester.tap(find.text('Agree & send code'));
   await tester.pumpAndSettle();
@@ -50,6 +67,9 @@ void main() {
       api: ApiClient(
         baseUrl: 'http://test',
         client: MockClient((r) async {
+          if (r.url.path.endsWith('/plan/public')) {
+            return http.Response(jsonEncode({'enforced': false}), 200);
+          }
           if (r.url.path.endsWith('/auth/options')) {
             return http.Response(jsonEncode({'sms_enabled': true}), 200);
           }
@@ -107,6 +127,9 @@ void main() {
       api: ApiClient(
         baseUrl: 'http://test',
         client: MockClient((r) async {
+          if (r.url.path.endsWith('/plan/public')) {
+            return http.Response(jsonEncode({'enforced': false}), 200);
+          }
           if (r.url.path.endsWith('/auth/options')) {
             return http.Response(jsonEncode({'sms_enabled': false}), 200);
           }
