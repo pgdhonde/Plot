@@ -1221,10 +1221,16 @@ SecretKey? _userRootKey;// ignore: unused_field
   /// trial notice at sign-up and the plan pages only while this is true.
   bool plansLive = false;
 
+  /// Deleting the account in the Android app cancels its Google Play
+  /// subscription (ADR-018 decision 11). False until the server says so.
+  bool playCancelOnDelete = false;
+
   Future<bool> loadPlansLive() async {
     try {
       final res = await api.get('/plan/public') as Map<String, dynamic>;
       plansLive = res['enforced'] == true;
+      playCancelOnDelete = res['play_cancel_on_delete'] == true;
+      notifyListeners();
     } catch (_) {
       // An older server, or offline: keep what we knew.
     }

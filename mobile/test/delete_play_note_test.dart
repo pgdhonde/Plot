@@ -54,13 +54,19 @@ class _Play implements PlayStoreGateway {
 
 /// Delete requests the server received, and its answers in order.
 class _Server {
-  _Server(this.answers);
+  _Server(this.answers, {this.cancelOn = false});
   final List<http.Response> answers;
+  final bool cancelOn;
   final bodies = <Map<String, dynamic>>[];
 
   ApiClient api() => ApiClient(
         baseUrl: 'http://test',
         client: MockClient((r) async {
+          if (r.url.path.endsWith('/plan/public')) {
+            return http.Response(
+                jsonEncode({'enforced': true, 'play_cancel_on_delete': cancelOn}),
+                200);
+          }
           if (r.url.path.endsWith('/me/delete-account')) {
             bodies.add(jsonDecode(r.body) as Map<String, dynamic>);
             return answers.removeAt(0);
@@ -137,6 +143,48 @@ void main() {
     expect(find.byKey(const ValueKey('play-plan-note')), findsNothing);
     await _pump(tester, null);
     expect(find.byKey(const ValueKey('play-plan-note')), findsNothing);
+  });
+
+  testWidgets('auto-cancel on, in the Android app: says we cancel it',
+      (tester) async {
+    await _pump(tester, _plan('play', renewing: true),
+        server: _Server([], cancelOn: true), play: true);
+    await tester.pumpAndSettle();
+    expect(find.text('Your Google Play subscription will be cancelled'),
+        findsOneWidget);
+    expect(find.textContaining("won't be charged again"), findsOneWidget);
+    expect(find.textContaining("doesn't give a refund"), findsOneWidget);
+    expect(find.text('Cancel your Google Play subscription first'),
+        findsNothing);
+  });
+
+  testWidgets('auto-cancel off, or no Google Play here: the warning stays',
+      (tester) async {
+    // Switched off on the server.
+    await _pump(tester, _plan('play', renewing: true),
+        server: _Server([]), play: true);
+    await tester.pumpAndSettle();
+    expect(find.text('Cancel your Google Play subscription first'),
+        findsOneWidget);
+    // On but this app can't read the purchase (the web): can't cancel.
+    await _pump(tester, _plan('play', renewing: true),
+        server: _Server([], cancelOn: true));
+    await tester.pumpAndSettle();
+    expect(find.text('Cancel your Google Play subscription first'),
+        findsOneWidget);
+    expect(find.text('Your Google Play subscription will be cancelled'),
+        findsNothing);
+  });
+
+  testWidgets('auto-cancel on, plan that will not renew: the refund note',
+      (tester) async {
+    await _pump(tester, _plan('play', renewing: false),
+        server: _Server([], cancelOn: true), play: true);
+    await tester.pumpAndSettle();
+    expect(find.text('Your Google Play subscription will be cancelled'),
+        findsNothing);
+    expect(find.textContaining("Refunds follow Google Play's policy"),
+        findsOneWidget);
   });
 
   testWidgets('the phone sends its Play tokens so the server cancels first',

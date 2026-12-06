@@ -16,7 +16,7 @@ from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.ratelimit import limiter
 from app.models import PlayPurchase, User
-from app.services import google_play, plans
+from app.services import google_play, play_cancel, plans
 from app.services.audit import record_event
 
 router = APIRouter()
@@ -38,8 +38,14 @@ def my_plan(user: User = Depends(get_current_user), db: Session = Depends(get_db
 def plans_public() -> dict:
     """Whether plans are switched on, before anyone signs in: the app shows
     the free-trial notice at sign-up (which the server then requires) and
-    the plan pages only when they are. Nothing about any account."""
-    return {"enforced": plans.enforced(), "trial_days": get_settings().trial_days}
+    the plan pages only when they are; and whether deleting an account in
+    the app cancels its Google Play subscription (ADR-018 decision 11), for
+    the Delete account screen. Nothing about any account."""
+    return {
+        "enforced": plans.enforced(),
+        "trial_days": get_settings().trial_days,
+        "play_cancel_on_delete": play_cancel.enabled(),
+    }
 
 
 @router.get("/plan/grace")

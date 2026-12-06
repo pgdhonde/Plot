@@ -26,6 +26,8 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
     super.initState();
     _confirm.addListener(() => setState(() {}));
     _password.addListener(() => setState(() {}));
+    // Whether deleting here cancels the Play subscription (ADR-018).
+    context.read<AppState>().loadPlansLive();
   }
 
   @override
@@ -210,10 +212,49 @@ class _PlayPlanNote extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final plan = context.watch<AppState>().accountPlan;
+    final state = context.watch<AppState>();
+    final plan = state.accountPlan;
     if (plan == null || !plan.isPlay) return const SizedBox.shrink();
     // Unknown counts as renewing: better to warn than not.
     final renewing = plan.autoRenewing != false;
+    // This app can read the Play purchase (Android with billing) and the
+    // server cancels it at deletion: say so instead of asking them to.
+    final weCancel =
+        renewing && state.billing != null && state.playCancelOnDelete;
+    if (weCancel) {
+      return Container(
+        key: const ValueKey('play-plan-note'),
+        margin: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: const Color(0xFFEFF2FF),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFCBD3F5)),
+        ),
+        child: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Icon(Icons.info_outline, color: TijoriTheme.ink),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text('Your Google Play subscription will be cancelled',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+              ),
+            ]),
+            SizedBox(height: 8),
+            Text('When you delete your account, we cancel your Tijori.ai '
+                "subscription in Google Play, so you won't be charged again. "
+                "Deleting your account doesn't give a refund; refunds follow "
+                "Google Play's policy."),
+            SizedBox(height: 8),
+            Text("If we can't cancel it, we'll tell you before anything is "
+                'deleted.',
+                style: TextStyle(color: TijoriTheme.muted, fontSize: 12.5)),
+          ],
+        ),
+      );
+    }
     return Container(
       key: const ValueKey('play-plan-note'),
       margin: const EdgeInsets.only(bottom: 14),

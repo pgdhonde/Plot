@@ -260,6 +260,12 @@ Play's policy." It warns only; deleting stays possible.
 8. Behind `TIJORI_PLAY_CANCEL_ON_DELETE` (`off` | `on`; default and unknown
    values mean `off`). On in staging first, tested with Play licence
    testers; on in production only after an independent review.
+   `GET /plan/public` reports whether it is on (`play_cancel_on_delete`).
+   When it is, the Android app (which can read the purchase) shows "Your
+   Google Play subscription will be cancelled" in place of the warning
+   (approved 6 Dec 2026); the web and a plan that won't renew keep their
+   notes. Tested on staging with a licence tester on 6 Dec 2026: the
+   subscription showed Cancelled in Google Play after deletion.
 
 No new dependency and no schema change: the billing library and the
 service-account key with the `androidpublisher` scope are already used.
