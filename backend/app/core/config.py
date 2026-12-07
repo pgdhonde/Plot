@@ -52,6 +52,20 @@ class Settings(BaseSettings):
     partner_max_fields: int = 40
     partner_max_payload_bytes: int = 256 * 1024
     delivery_ttl_days: int = 30
+    # ADR-017 slice 1. Files per delivery, and the reminder sent this many
+    # days before a waiting delivery is erased.
+    delivery_max_files: int = 10
+    delivery_reminder_days: int = 5
+    # When on, a partner can deliver only to customers who accepted its
+    # connection request. Off at first so existing partners keep working; a
+    # blocked partner is refused either way.
+    partner_connection_required: bool = False
+    # ADR-017 slice 1 on this server: "off" | "on" (TIJORI_PARTNER_API).
+    # Off: partner connections, files in deliveries and the customer's
+    # connection screens answer 404, so production stays as before until
+    # the independent review. Anything else counts as off. Sending fields
+    # only (the older delivery API) works either way.
+    partner_api: str = "off"
 
     # Plans (ADR-018). Off: every account works as before, with no limits
     # (and signup doesn't need the trial notice). On: each family's limits

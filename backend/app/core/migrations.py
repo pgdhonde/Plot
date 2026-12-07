@@ -71,6 +71,11 @@ ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("grace_ends_at", "DATETIME"),
         ("grace_from_plan", "VARCHAR(16)"),
     ],
+    # ADR-017 slice 1.
+    "partner_deliveries": [
+        ("files_expected", "INTEGER NOT NULL DEFAULT 0"),
+        ("reminded_at", "DATETIME"),
+    ],
 }
 
 ADDED_TABLES = [
@@ -84,6 +89,9 @@ ADDED_TABLES = [
     "account_plans",
     "play_purchases",
     "plan_keep_choices",
+    # ADR-017 slice 1 (files first: they refer to deliveries).
+    "delivery_attachments",
+    "partner_connections",
 ]
 
 

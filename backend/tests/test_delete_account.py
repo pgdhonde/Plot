@@ -172,6 +172,7 @@ HANDLED_USER_COLUMNS = {
     ("family_members", "user_id"),
     ("link_sessions", "user_id"),
     ("notification_preferences", "user_id"),
+    ("partner_connections", "user_id"),
     ("partner_deliveries", "recipient_user_id"),
     ("plan_keep_choices", "owner_user_id"),
     ("play_purchases", "user_id"),

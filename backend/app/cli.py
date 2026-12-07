@@ -7,6 +7,8 @@ there is deliberately no HTTP endpoint for it.
     python -m app.cli list-partners
     python -m app.cli revoke-partner <partner_id>
     python -m app.cli send-reminders      # run daily (cron / Task Scheduler)
+    python -m app.cli partner-upkeep      # run daily: erase expired partner
+                                          # deliveries, send 5-day reminders
     python -m app.cli delete-account --email a@b.com --confirm a@b.com
     python -m app.cli consent-verify      # check the consent ledger chain
     python -m app.cli consent-purge       # remove rows past legal retention
@@ -24,6 +26,7 @@ from app.services.account_deletion import delete_account
 from app.services.audit import record_event
 from app.services import consent_ledger
 from app.services.categories import CATEGORY_IDS
+from app.services.partner_inbox import run_upkeep
 from app.services.partners import create_partner
 from app.services.reminders import send_daily_summaries
 
@@ -62,6 +65,10 @@ def main(argv: list[str] | None = None) -> int:
     revoke.add_argument("partner_id")
 
     sub.add_parser("send-reminders", help="send today's email summaries (safe to re-run)")
+    sub.add_parser(
+        "partner-upkeep",
+        help="erase partner deliveries past 30 days; remind 5 days before (ADR-017)",
+    )
 
     erase = sub.add_parser(
         "delete-account", help="delete an account on the person's emailed request"
@@ -104,6 +111,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "send-reminders":
             result = send_daily_summaries(db)
             print(f"sent {result['sent']}, skipped {result['skipped']}, failed {result['failed']}")
+        elif args.command == "partner-upkeep":
+            result = run_upkeep(db)
+            print(f"expired {result['expired']}, reminded {result['reminded']} customers")
         elif args.command == "delete-account":
             ok, message = delete_account_by_email(db, args.email, args.confirm)
             print(message, file=sys.stdout if ok else sys.stderr)

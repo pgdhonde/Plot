@@ -54,7 +54,9 @@ const _envelopeFunctions = [
   '_wrapDek',
   '_unwrapDek',
   'deriveLegacyPasswordKek',
-  // Envelope v2 (ADR-005 F2), envelope version 3.
+  // Envelope v2 (ADR-005 F2), envelope version 3. openUnverifiedDelivery
+  // also opens v2 partner deliveries bound to their delivery and file
+  // (ADR-017), envelope version 8.
   'openUnverifiedDelivery',
   '_dataAad',
   '_wrapAad',

@@ -1,0 +1,102 @@
+"""Partner deliveries waiting for the customer (ADR-017 slice 1).
+
+A delivery the customer neither approves nor rejects is erased after
+``delivery_ttl_days`` (30). One reminder push goes out
+``delivery_reminder_days`` (5) before that. Erasing removes the sealed fields
+and files; only the delivery's status row stays, so the partner can see it
+expired.
+
+``run_upkeep`` is run daily (``python -m app.cli partner-upkeep``). Expired
+items are also erased when their customer opens the inbox, so nothing
+expired is ever shown even if the daily run is late.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.models import DeliveryAttachment, PartnerDelivery
+from app.services.audit import record_event
+from app.services.push import notify_user
+
+# Statuses of a delivery the customer hasn't decided on yet.
+WAITING = ("uploading", "pending")
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def aware(value: datetime) -> datetime:
+    # A datetime without a time zone is UTC (safety net).
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def erase(db: Session, delivery: PartnerDelivery, new_status: str) -> None:
+    """Close [delivery] and erase its sealed content (fields and files).
+    Does not commit."""
+    delivery.status = new_status
+    delivery.decided_at = now()
+    delivery.fields = []
+    db.execute(delete(DeliveryAttachment).where(DeliveryAttachment.delivery_id == delivery.id))
+
+
+def expire_due(db: Session, user_id: str | None = None, at: datetime | None = None) -> int:
+    """Erase waiting deliveries past their expiry; only [user_id]'s when
+    given. Returns how many. Commits."""
+    at = at or now()
+    q = select(PartnerDelivery).where(PartnerDelivery.status.in_(WAITING))
+    if user_id is not None:
+        q = q.where(PartnerDelivery.recipient_user_id == user_id)
+    expired = [d for d in db.scalars(q).all() if aware(d.expires_at) < at]
+    for d in expired:
+        erase(db, d, "expired")
+    if expired:
+        db.commit()
+        for d in expired:
+            record_event(
+                db, None, "partner.delivery_expired",
+                {"delivery_id": d.id, "partner_id": d.partner_id,
+                 "recipient_user_id": d.recipient_user_id},
+            )
+    return len(expired)
+
+
+def send_expiry_reminders(db: Session, at: datetime | None = None) -> int:
+    """One push per customer with deliveries that will be erased within the
+    reminder period and weren't reminded about yet. Returns how many
+    customers were reminded. Commits."""
+    at = at or now()
+    soon = at + timedelta(days=get_settings().delivery_reminder_days)
+    due = [
+        d for d in db.scalars(
+            select(PartnerDelivery).where(
+                PartnerDelivery.status == "pending",
+                PartnerDelivery.reminded_at.is_(None),
+            )
+        ).all()
+        if at <= aware(d.expires_at) <= soon
+    ]
+    for d in due:
+        d.reminded_at = at
+    db.commit()
+    users = sorted({d.recipient_user_id for d in due})
+    for user_id in users:
+        notify_user(db, user_id, "delivery_expiring")
+        record_event(
+            db, None, "partner.delivery_reminder_sent",
+            {"recipient_user_id": user_id,
+             "count": sum(1 for d in due if d.recipient_user_id == user_id)},
+        )
+    return len(users)
+
+
+def run_upkeep(db: Session, at: datetime | None = None) -> dict[str, int]:
+    at = at or now()
+    return {
+        "expired": expire_due(db, at=at),
+        "reminded": send_expiry_reminders(db, at=at),
+    }

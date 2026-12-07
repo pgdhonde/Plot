@@ -56,6 +56,7 @@ import '../models/device_models.dart';
 import '../models/flow_models.dart';
 
 import '../models/inbox_models.dart';
+import '../models/partner_models.dart';
 
 import '../models/share_models.dart';
 
@@ -1917,9 +1918,16 @@ SecretKey? _userRootKey;// ignore: unused_field
 
         fieldValues,
 
+    /// Save into this family instead of the active one (e.g. approving a
+    /// partner's document into another family, ADR-017).
+    String? familyId,
+
   }) async {
 
-    if (activeFamily == null) {
+    final family = familyId == null
+        ? activeFamily
+        : families.where((f) => f.id == familyId).firstOrNull;
+    if (family == null) {
 
       throw StateError(
 
@@ -1928,9 +1936,9 @@ SecretKey? _userRootKey;// ignore: unused_field
       );
 
     }
-    if (activeFamily!.isGuest) {
+    if (family.isGuest) {
       throw StateError(
-        "You can only view what the ${activeFamily!.name} family shared with "
+        "You can only view what the ${family.name} family shared with "
         'you. Switch to your own family to add records.',
       );
     }
@@ -1970,7 +1978,7 @@ SecretKey? _userRootKey;// ignore: unused_field
 
     final res = await api.post('/records', {
       'id': recordId,
-      'family_id': activeFamily!.id,
+      'family_id': family.id,
       'category': categoryId,
       'subtype_meta': subtype,
       'title_meta': title,
@@ -1987,13 +1995,13 @@ SecretKey? _userRootKey;// ignore: unused_field
 
 
 
-    records = [
-
-      ...records,
-
-      record,
-
-    ];
+    // Only the active family's records are listed here.
+    if (family.id == activeFamily?.id) {
+      records = [
+        ...records,
+        record,
+      ];
+    }
 
 
 
@@ -2076,8 +2084,9 @@ SecretKey? _userRootKey;// ignore: unused_field
 
   /// A vendor delivery's fields, for review in the inbox. Vendors have no
   /// registered key, so these are shown as unverified.
+  /// [deliveryId]: envelope v2 values are bound to their delivery (ADR-017).
   Future<Map<String, String>> openDeliveryFields(
-      List<EncryptedField> fields) async {
+      List<EncryptedField> fields, {String? deliveryId}) async {
     final (keyPair, _) = _identity();
     final output = <String, String>{};
     for (final field in fields) {
@@ -2090,6 +2099,9 @@ SecretKey? _userRootKey;// ignore: unused_field
             wrappedDek: field.wrappedDek,
           ),
           recipientKeyPair: keyPair,
+          context: deliveryId == null
+              ? null
+              : SealContext.deliveryField(deliveryId, field.fieldKey),
         ));
       } catch (_) {
         output[field.fieldKey] = unreadableValue;
@@ -4723,33 +4735,109 @@ SecretKey? _userRootKey;// ignore: unused_field
         .toList();
   }
 
-  /// Saves a delivery as a record in the active family. The vendor's values
-  /// are opened here and saved as this account's own (envelope v2, ADR-005
-  /// F2); the server only closes the delivery and never copies the vendor's
-  /// ciphertext.
-  Future<Record> acceptDelivery(InboxItem item) async {
-    if (activeFamily == null) {
+  /// Saves a delivery as a record: in [familyId] (default: the active
+  /// family) and [categoryId] (default: the partner's choice; only the
+  /// partner's allowed categories are accepted by the server). The vendor's
+  /// values and files are opened here and saved as this account's own
+  /// (envelope v2, ADR-005 F2, ADR-017); the server only closes the delivery
+  /// and never copies the vendor's ciphertext. If a file can't be saved, the
+  /// new record is removed again and the delivery stays waiting.
+  Future<Record> acceptDelivery(InboxItem item,
+      {String? categoryId, String? familyId}) async {
+    final family = familyId ?? activeFamily?.id;
+    if (family == null) {
       throw StateError('No active family');
     }
-    final values = await openDeliveryFields(item.fields);
+    final values = await openDeliveryFields(item.fields, deliveryId: item.id);
     final record = await createRecord(
-      categoryId: item.category,
+      categoryId: categoryId ?? item.category,
       subtype: item.subtype,
       title: item.title.isEmpty ? item.partnerName : item.title,
       fieldValues: {
         for (final e in values.entries)
           if (e.value != unreadableValue) e.key: e.value,
       },
+      familyId: family,
     );
-    await api.post('/inbox/${item.id}/accept', {
-      'family_id': activeFamily!.id,
-      'record_id': record.id,
-    });
+    try {
+      for (final file in item.files) {
+        final bytes = await downloadDeliveryFile(item, file);
+        await uploadAttachment(
+          recordId: record.id,
+          bytes: bytes,
+          fileName: await openDeliveryFileName(item, file),
+          mimeType: file.mimeType,
+          kind: file.kind,
+        );
+      }
+      await api.post('/inbox/${item.id}/accept', {
+        'family_id': family,
+        'record_id': record.id,
+      });
+    } catch (_) {
+      try {
+        await deleteRecord(record);
+      } catch (e) {
+        debugPrint('Removing a half-saved delivery failed: $e');
+      }
+      rethrow;
+    }
     return record;
   }
 
   Future<void> rejectDelivery(String deliveryId) async {
     await api.post('/inbox/$deliveryId/reject');
+  }
+
+  /// A delivered file's name, opened on this device ("Document" if it
+  /// can't be).
+  Future<String> openDeliveryFileName(InboxItem item, DeliveryFile file) async {
+    final (keyPair, _) = _identity();
+    try {
+      return utf8.decode(await crypto.openUnverifiedDelivery(
+        sealed: file.name,
+        recipientKeyPair: keyPair,
+        context: SealContext.deliveryFile(item.id, file.id, 'name'),
+      ));
+    } catch (_) {
+      return 'Document';
+    }
+  }
+
+  /// Downloads a delivered file and opens it on this device.
+  Future<Uint8List> downloadDeliveryFile(
+      InboxItem item, DeliveryFile file) async {
+    final (keyPair, _) = _identity();
+    final res = await api.get('/inbox/${item.id}/files/${file.id}/content')
+        as Map<String, dynamic>;
+    return crypto.openUnverifiedDelivery(
+      sealed: SealedBytes.fromJson(res['content'] as Map<String, dynamic>),
+      recipientKeyPair: keyPair,
+      context: SealContext.deliveryFile(item.id, file.id, 'content'),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Partners (ADR-017 slice 1)
+  // ---------------------------------------------------------------------------
+
+  Future<List<PartnerConnection>> loadPartnerConnections() async {
+    final res = await api.get('/partners/connections') as List;
+    return [
+      for (final c in res)
+        PartnerConnection.fromJson(c as Map<String, dynamic>),
+    ];
+  }
+
+  /// [action]: accept, decline, block or disconnect. The answer is recorded
+  /// with the notice the user saw (ADR-015).
+  Future<PartnerConnection> decidePartnerConnection(
+      String connectionId, String action) async {
+    final res = await api.post('/partners/connections/$connectionId/$action', {
+      'notice_version': partnerConnectNoticeVersion,
+      'notice_hash': await noticeHash(partnerConnectNotice),
+    }) as Map<String, dynamic>;
+    return PartnerConnection.fromJson(res);
   }
 
   // ---------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 {
-  "envelope_version": 7,
+  "envelope_version": 8,
   "note": "Regenerate only with a reviewed envelope version bump (see crypto_rules_test.dart).",
   "functions": {
     "randomBytes": "7f522255f425116d1b5b9e622229e368cf6a06c60403e5ae732d15502c6497f1",
@@ -21,7 +21,7 @@
     "_wrapDek": "a7cd24aed3ad4f9bdf6ccea031ed55ee62493362291dd6ffc9adfa2244f7524c",
     "_unwrapDek": "6b8fa7032502c6e3c19c69577adf7d8d3de1a01afdf11a7a15e92b91d3998bbf",
     "deriveLegacyPasswordKek": "9b1472d23590179c6c12397b3e69e76967c2aa2ecbb4b8bb7a525910d8342f04",
-    "openUnverifiedDelivery": "ffd7535aea0d703b2458e72be4ff98f079d12948b70fd7627a59c9a8ad8a57ea",
+    "openUnverifiedDelivery": "d49a404ea5be6911d3ebf1a1dc995742857dcbc487f3d289ea7f2a0e9bb5e5e8",
     "_dataAad": "189c3bb6a2eadd34a5b99df2977e91ca81f0ef7e954327c8901d31ed4b36e81e",
     "_wrapAad": "524dc89d8068d43f474ecc8f16215857e7026462fb8932d4a028e478a7c73244",
     "_openData": "0ca87e97ecf5bb8f6d3f6025cf54fa6debe21b16ccfded8c8f0b6df9fd1e2f37",

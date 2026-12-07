@@ -1,8 +1,8 @@
 import '../core/crypto_service.dart';
 
-/// A vendor delivery waiting in the user's inbox. Fields are sealed to the
-/// user's account key; only metadata (sender, category, title) is readable
-/// before decryption on this device.
+/// A vendor delivery waiting in the user's inbox. Fields and files are
+/// sealed to the user's account key; only metadata (sender, category, title,
+/// file sizes) is readable before decryption on this device.
 class InboxItem {
   const InboxItem({
     required this.id,
@@ -14,6 +14,10 @@ class InboxItem {
     required this.createdAt,
     required this.expiresAt,
     required this.fields,
+    this.partnerId = '',
+    this.partnerCategories = const [],
+    this.connected = false,
+    this.files = const [],
   });
 
   final String id;
@@ -25,6 +29,26 @@ class InboxItem {
   final DateTime createdAt;
   final DateTime expiresAt;
   final List<EncryptedField> fields;
+
+  // ADR-017
+  final String partnerId;
+
+  /// Where the customer may file it: the categories this partner may send
+  /// to. Falls back to the delivery's own category.
+  final List<String> partnerCategories;
+
+  /// The customer accepted this partner's connection request.
+  final bool connected;
+  final List<DeliveryFile> files;
+
+  List<String> get allowedCategories =>
+      partnerCategories.isEmpty ? [category] : partnerCategories;
+
+  /// Whole days until it is erased (0 on the last day).
+  int daysLeft(DateTime now) {
+    final left = expiresAt.difference(now);
+    return left.isNegative ? 0 : left.inDays;
+  }
 
   factory InboxItem.fromJson(Map<String, dynamic> json) => InboxItem(
         id: json['id'] as String,
@@ -38,5 +62,48 @@ class InboxItem {
         fields: (json['fields'] as List)
             .map((f) => EncryptedField.fromJson(f as Map<String, dynamic>))
             .toList(),
+        partnerId: (json['partner_id'] ?? '') as String,
+        partnerCategories: [
+          for (final c in (json['partner_categories'] as List? ?? const []))
+            c as String,
+        ],
+        connected: (json['connected'] ?? false) as bool,
+        files: [
+          for (final f in (json['files'] as List? ?? const []))
+            DeliveryFile.fromJson(f as Map<String, dynamic>),
+        ],
+      );
+}
+
+/// A file a partner sent with a delivery. Its name is sealed; the device
+/// opens it (and the content) only when the user looks.
+class DeliveryFile {
+  const DeliveryFile({
+    required this.id,
+    required this.kind,
+    required this.mimeType,
+    required this.sizeBytes,
+    required this.name,
+  });
+
+  final String id;
+  final String kind;
+  final String mimeType;
+  final int sizeBytes;
+  final SealedBytes name;
+
+  String get sizeLabel {
+    if (sizeBytes >= 1024 * 1024) {
+      return '${(sizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(sizeBytes / 1024).ceil()} KB';
+  }
+
+  factory DeliveryFile.fromJson(Map<String, dynamic> json) => DeliveryFile(
+        id: json['id'] as String,
+        kind: (json['kind'] ?? 'document') as String,
+        mimeType: json['mime_type'] as String,
+        sizeBytes: json['size_bytes'] as int,
+        name: SealedBytes.fromJson(json['name'] as Map<String, dynamic>),
       );
 }

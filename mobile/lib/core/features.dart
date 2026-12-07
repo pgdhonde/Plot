@@ -18,6 +18,14 @@ const confirmPeopleEnabled = false;
 /// build), so release builds stay as they are.
 const pricingEnabled = bool.fromEnvironment('TIJORI_PRICING');
 
+/// Partners (ADR-017 slice 1): More → Partners, where partner firms' requests
+/// to connect and the documents they send are approved or rejected. Off
+/// until ADR-017 is reviewed and the privacy policy mentions partners. Off
+/// unless a build turns it on with --dart-define=TIJORI_PARTNERS=true (the
+/// staging test build for the partner team), so release builds stay as they
+/// are.
+const partnerPortalEnabled = bool.fromEnvironment('TIJORI_PARTNERS');
+
 /// Private notes (phone, notes, fee, days) on a person's page. Off for now;
 /// notes already saved stay stored, encrypted, and show again when this is
 /// turned back on.

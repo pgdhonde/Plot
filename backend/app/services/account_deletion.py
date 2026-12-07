@@ -37,6 +37,7 @@ from app.models import (
     Activity,
     CheckinAnswer,
     ContinuityInstruction,
+    DeliveryAttachment,
     DeviceKey,
     DeviceList,
     EmergencyRequest,
@@ -48,6 +49,7 @@ from app.models import (
     LinkSession,
     NotificationPreference,
     ObjectCrypto,
+    PartnerConnection,
     PartnerDelivery,
     PushToken,
     Record,
@@ -218,7 +220,17 @@ def delete_account(db: Session, user: User) -> dict[str, int]:
         db.execute(delete(EmergencyRequest).where(EmergencyRequest.rule_id.in_(received_rules)))
         db.execute(delete(EmergencyRule).where(EmergencyRule.id.in_(received_rules)))
     db.execute(delete(EmergencyRequest).where(EmergencyRequest.requester_user_id == user_id))
+    # ADR-017: files waiting in their inbox, then the deliveries, then their
+    # answers to partners (the consent ledger keeps the decisions).
+    db.execute(
+        delete(DeliveryAttachment).where(
+            DeliveryAttachment.delivery_id.in_(
+                select(PartnerDelivery.id).where(PartnerDelivery.recipient_user_id == user_id)
+            )
+        )
+    )
     db.execute(delete(PartnerDelivery).where(PartnerDelivery.recipient_user_id == user_id))
+    db.execute(delete(PartnerConnection).where(PartnerConnection.user_id == user_id))
     # Files they uploaded to other people's records are theirs too.
     drop_wraps_for_attachments(
         db, select(RecordAttachment.id).where(RecordAttachment.uploaded_by == user_id)

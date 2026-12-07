@@ -4,13 +4,19 @@ Flow (zero-knowledge end to end):
 
 1. The user opts in by creating a Tijori ID and gives it to the vendor
    (e.g. a builder at flat handover) instead of an email address.
-2. The vendor, authenticated with its partner API key, fetches the user's
+2. ADR-017: the partner asks to connect; the customer accepts, declines or
+   blocks it in Partners. A blocked partner can't deliver. When
+   ``partner_connection_required`` is on, only connected partners can.
+3. The vendor, authenticated with its partner API key, fetches the user's
    account public key for that Tijori ID.
-3. The vendor seals each field on its side (X25519 + HKDF + AES-256-GCM, same
-   envelope as the app) and posts it. The server stores ciphertext only.
-4. The user reviews the item in the inbox, then accepts it into a family
-   (it becomes a normal record) or rejects it. Either way the inbox copy of
-   the ciphertext is erased.
+4. The vendor seals each field, and each file's name and content, on its
+   side (X25519 + HKDF + AES-256-GCM, same envelope as the app; v2 binds
+   each value to this delivery) and posts them. The server stores
+   ciphertext only.
+5. The user reviews the item in the inbox, then accepts it into a family
+   (it becomes a normal record, re-sealed on the device) or rejects it.
+   Either way the inbox copy of the ciphertext is erased. Items left
+   undecided are erased after 30 days (services/partner_inbox.py).
 
 Every step is written to the hash-chained audit log, without content.
 """
@@ -18,19 +24,22 @@ from __future__ import annotations
 
 import base64
 import binascii
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.api.attachments import ALLOWED_MIME_TYPES
 from app.api.deps import get_current_user
 from app.api.records import _owner_key, _serialize, insert_encrypted_fields
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.ratelimit import limiter
 from app.models import (
+    DeliveryAttachment,
     Partner,
+    PartnerConnection,
     PartnerDelivery,
     Record,
     TijoriHandle,
@@ -38,38 +47,58 @@ from app.models import (
     UserKey,
 )
 from app.schemas import (
+    ATTACHMENT_KINDS,
+    DeliveryFileContentOut,
+    DeliveryFileIn,
+    DeliveryFileOut,
     DeliveryIn,
     DeliveryReceipt,
     InboxAcceptIn,
     InboxItemOut,
+    PartnerConnectIn,
+    PartnerConnectionDecisionIn,
+    PartnerConnectionOut,
+    PartnerConnectOut,
     RecipientKeyOut,
     RecordOut,
+    Sealed,
     SealedField,
     TijoriIdOut,
 )
+from app.services import consent_ledger
 from app.services.audit import record_event
-from app.services.push import notify_user
 from app.services.authz import require_membership
 from app.services.categories import CATEGORY_IDS
 from app.services.keys import trusted_key
+from app.services.partner_inbox import WAITING, aware, erase, expire_due
+from app.services.partner_inbox import now as _now
 from app.services.partners import (
     authenticate_partner,
     format_tijori_id,
     new_tijori_id,
     normalize_tijori_id,
 )
+from app.services.push import notify_user
 
 router = APIRouter()
 settings = get_settings()
 
+# AES-GCM adds a 16-byte tag to the plaintext.
+_GCM_TAG = 16
+# A partner whose request was declined or who was disconnected may ask again
+# only after this long.
+_ASK_AGAIN_AFTER = timedelta(days=7)
 
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
+
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode()
 
 
-def _aware(value: datetime) -> datetime:
-    # A datetime without a time zone is UTC (safety net).
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+def _decode(value: str, what: str) -> bytes:
+    try:
+        return base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=422, detail=f"{what} must be base64") from None
 
 
 # =============================================================================
@@ -93,6 +122,18 @@ def get_partner(
     return partner
 
 
+def slice1_on() -> bool:
+    """ADR-017 slice 1 switched on for this server (TIJORI_PARTNER_API)."""
+    return (settings.partner_api or "").strip().lower() == "on"
+
+
+def require_slice1() -> None:
+    """Connections and files answer 404 while slice 1 is off, as if the
+    endpoints didn't exist."""
+    if not slice1_on():
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
 def _active_handle(db: Session, tijori_id: str) -> TijoriHandle | None:
     return db.scalars(
         select(TijoriHandle).where(
@@ -107,6 +148,28 @@ def _active_key(db: Session, user_id: str) -> UserKey | None:
     return trusted_key(db, user_id)
 
 
+def _connection(db: Session, partner_id: str, user_id: str) -> PartnerConnection | None:
+    return db.scalars(
+        select(PartnerConnection).where(
+            PartnerConnection.partner_id == partner_id,
+            PartnerConnection.user_id == user_id,
+        )
+    ).first()
+
+
+def _reachable_handle(db: Session, partner: Partner, tijori_id: str) -> TijoriHandle:
+    """The customer behind [tijori_id], if this partner may deliver to them.
+    A partner the customer blocked gets the same 404 as an unknown ID, so a
+    block isn't revealed."""
+    handle = _active_handle(db, tijori_id)
+    conn = _connection(db, partner.id, handle.user_id) if handle else None
+    if handle is None or (conn is not None and conn.status == "blocked"):
+        raise HTTPException(status_code=404, detail="unknown tijori id")
+    if settings.partner_connection_required and (conn is None or conn.status != "active"):
+        raise HTTPException(status_code=403, detail="the customer has not accepted a connection")
+    return handle
+
+
 @router.get("/partner/recipients/{tijori_id}/key", response_model=RecipientKeyOut)
 def partner_recipient_key(
     tijori_id: str,
@@ -114,8 +177,13 @@ def partner_recipient_key(
     db: Session = Depends(get_db),
 ) -> RecipientKeyOut:
     """Public key to seal a delivery to. Reveals nothing else about the user."""
-    handle = _active_handle(db, tijori_id)
-    key = _active_key(db, handle.user_id) if handle else None
+    try:
+        handle = _reachable_handle(db, partner, tijori_id)
+    except HTTPException:
+        record_event(db, None, "partner.recipient_lookup",
+                     {"partner_id": partner.id, "found": False})
+        raise
+    key = _active_key(db, handle.user_id)
     record_event(
         db,
         None,
@@ -131,6 +199,42 @@ def partner_recipient_key(
     )
 
 
+@router.post(
+    "/partner/connections", response_model=PartnerConnectOut,
+    dependencies=[Depends(require_slice1)],
+)
+def partner_connect(
+    body: PartnerConnectIn,
+    partner: Partner = Depends(get_partner),
+    db: Session = Depends(get_db),
+) -> PartnerConnectOut:
+    """Ask the customer behind a Tijori ID to connect (ADR-017). Returns the
+    connection's status: pending, active, or declined/disconnected when it's
+    too soon to ask again."""
+    handle = _active_handle(db, body.tijori_id)
+    conn = _connection(db, partner.id, handle.user_id) if handle else None
+    if handle is None or (conn is not None and conn.status == "blocked"):
+        raise HTTPException(status_code=404, detail="unknown tijori id")
+    now = _now()
+    if conn is not None and conn.status in {"pending", "active"}:
+        return PartnerConnectOut(status=conn.status)
+    if conn is not None and conn.decided_at and now - aware(conn.decided_at) < _ASK_AGAIN_AFTER:
+        return PartnerConnectOut(status=conn.status)
+    if conn is None:
+        conn = PartnerConnection(partner_id=partner.id, user_id=handle.user_id)
+        db.add(conn)
+    conn.status = "pending"
+    conn.requested_at = now
+    conn.decided_at = None
+    db.commit()
+    record_event(
+        db, None, "partner.connection_requested",
+        {"partner_id": partner.id, "connection_id": conn.id, "recipient_user_id": handle.user_id},
+    )
+    notify_user(db, handle.user_id, "partner_connection")
+    return PartnerConnectOut(status="pending")
+
+
 def _check_base64(field: SealedField) -> None:
     try:
         for value in (field.ciphertext, field.nonce, field.wrapped_dek):
@@ -139,6 +243,22 @@ def _check_base64(field: SealedField) -> None:
         raise HTTPException(
             status_code=422, detail="fields must be base64 encoded"
         ) from None
+
+
+def _files_received(db: Session, delivery_id: str) -> int:
+    return db.scalar(
+        select(func.count()).select_from(DeliveryAttachment)
+        .where(DeliveryAttachment.delivery_id == delivery_id)
+    ) or 0
+
+
+def _receipt(db: Session, d: PartnerDelivery) -> DeliveryReceipt:
+    return DeliveryReceipt(
+        id=d.id,
+        status=d.status,
+        files_expected=d.files_expected or 0,
+        files_received=_files_received(db, d.id),
+    )
 
 
 @router.post("/partner/deliveries", response_model=DeliveryReceipt, status_code=201)
@@ -154,6 +274,12 @@ def partner_deliver(
         raise HTTPException(status_code=413, detail="payload too large")
     if len(body.fields) > settings.partner_max_fields:
         raise HTTPException(status_code=422, detail="too many fields")
+    if not body.fields and body.files_expected == 0:
+        raise HTTPException(status_code=422, detail="send at least one field or file")
+    if body.files_expected and not slice1_on():
+        raise HTTPException(status_code=422, detail="files are not accepted yet")
+    if body.files_expected > settings.delivery_max_files:
+        raise HTTPException(status_code=422, detail="too many files")
     if body.category not in CATEGORY_IDS:
         raise HTTPException(status_code=422, detail="unknown category")
     if body.category not in (partner.allowed_categories or []):
@@ -166,6 +292,10 @@ def partner_deliver(
         raise HTTPException(status_code=403, detail="category not allowed for this partner")
     for field in body.fields:
         _check_base64(field)
+    # Envelope v2 binds each value to its delivery, so the partner must
+    # choose the delivery's id up front.
+    if body.id is None and (body.files_expected or any(f.key_version >= 2 for f in body.fields)):
+        raise HTTPException(status_code=422, detail="id is required for files and v2 fields")
 
     # Retries with the same key return the original delivery, not a duplicate.
     existing = db.scalars(
@@ -175,11 +305,11 @@ def partner_deliver(
         )
     ).first()
     if existing is not None:
-        return DeliveryReceipt(id=existing.id, status=existing.status)
+        return _receipt(db, existing)
+    if body.id is not None and db.get(PartnerDelivery, body.id) is not None:
+        raise HTTPException(status_code=409, detail="a delivery with this id already exists")
 
-    handle = _active_handle(db, body.tijori_id)
-    if handle is None:
-        raise HTTPException(status_code=404, detail="unknown tijori id")
+    handle = _reachable_handle(db, partner, body.tijori_id)
 
     delivery = PartnerDelivery(
         partner_id=partner.id,
@@ -189,8 +319,13 @@ def partner_deliver(
         subtype_meta=body.subtype_meta,
         title_meta=body.title_meta,
         fields=[f.model_dump() for f in body.fields],
+        files_expected=body.files_expected,
+        # Hidden from the customer until every file has arrived.
+        status="uploading" if body.files_expected else "pending",
         expires_at=_now() + timedelta(days=settings.delivery_ttl_days),
     )
+    if body.id is not None:
+        delivery.id = body.id
     db.add(delivery)
     db.commit()
     record_event(
@@ -203,10 +338,103 @@ def partner_deliver(
             "recipient_user_id": handle.user_id,
             "category": body.category,
             "field_count": len(body.fields),
+            "files_expected": body.files_expected,
         },
     )
-    notify_user(db, handle.user_id, "delivery")
-    return DeliveryReceipt(id=delivery.id, status=delivery.status)
+    if delivery.status == "pending":
+        notify_user(db, handle.user_id, "delivery")
+    return _receipt(db, delivery)
+
+
+def _partner_delivery(db: Session, partner: Partner, delivery_id: str) -> PartnerDelivery:
+    d = db.get(PartnerDelivery, delivery_id)
+    # Another partner's delivery looks like a missing one.
+    if d is None or d.partner_id != partner.id:
+        raise HTTPException(status_code=404, detail="not found")
+    return d
+
+
+@router.post(
+    "/partner/deliveries/{delivery_id}/files", response_model=DeliveryReceipt, status_code=201,
+    dependencies=[Depends(require_slice1)],
+)
+def partner_deliver_file(
+    delivery_id: str,
+    body: DeliveryFileIn,
+    partner: Partner = Depends(get_partner),
+    db: Session = Depends(get_db),
+) -> DeliveryReceipt:
+    """Add one sealed file to a delivery. When the last expected file
+    arrives the delivery appears in the customer's inbox."""
+    d = _partner_delivery(db, partner, delivery_id)
+    if body.id is not None:
+        same = db.get(DeliveryAttachment, body.id)
+        if same is not None:
+            if same.delivery_id != d.id:
+                raise HTTPException(status_code=409, detail="a file with this id already exists")
+            return _receipt(db, d)  # a retry of a file that already arrived
+    if d.status != "uploading":
+        raise HTTPException(status_code=409, detail=f"delivery is {d.status}")
+    if aware(d.expires_at) < _now():
+        raise HTTPException(status_code=410, detail="delivery expired")
+    if _files_received(db, d.id) >= (d.files_expected or 0):
+        raise HTTPException(status_code=409, detail="all files already received")
+    if body.kind not in ATTACHMENT_KINDS:
+        raise HTTPException(status_code=422, detail="unknown attachment kind")
+    if body.mime_type not in ALLOWED_MIME_TYPES:
+        raise HTTPException(status_code=415, detail="only images, PDFs and voice notes")
+
+    content = _decode(body.content.ciphertext, "content")
+    if len(content) > settings.attachment_max_bytes + _GCM_TAG:
+        raise HTTPException(status_code=413, detail="file too large")
+    if len(content) != body.size_bytes + _GCM_TAG:
+        raise HTTPException(status_code=422, detail="size does not match content")
+    name = _decode(body.name.ciphertext, "name")
+    if len(name) > 1024:
+        raise HTTPException(status_code=422, detail="file name too long")
+
+    item = DeliveryAttachment(
+        delivery_id=d.id,
+        kind=body.kind,
+        mime_type=body.mime_type,
+        size_bytes=body.size_bytes,
+        name_ciphertext=name,
+        name_nonce=_decode(body.name.nonce, "nonce"),
+        name_wrapped_dek=_decode(body.name.wrapped_dek, "wrapped_dek"),
+        content_ciphertext=content,
+        content_nonce=_decode(body.content.nonce, "nonce"),
+        content_wrapped_dek=_decode(body.content.wrapped_dek, "wrapped_dek"),
+    )
+    if body.id is not None:
+        item.id = body.id
+    db.add(item)
+    db.flush()
+    complete = _files_received(db, d.id) >= (d.files_expected or 0)
+    if complete:
+        d.status = "pending"
+    db.commit()
+    record_event(
+        db, None, "partner.delivery_file_added",
+        {"partner_id": partner.id, "delivery_id": d.id, "file_id": item.id,
+         "size_bytes": body.size_bytes, "complete": complete},
+    )
+    if complete:
+        notify_user(db, d.recipient_user_id, "delivery")
+    return _receipt(db, d)
+
+
+@router.get("/partner/deliveries/{delivery_id}", response_model=DeliveryReceipt)
+def partner_delivery_status(
+    delivery_id: str,
+    partner: Partner = Depends(get_partner),
+    db: Session = Depends(get_db),
+) -> DeliveryReceipt:
+    """uploading, pending, accepted, rejected, withdrawn or expired."""
+    d = _partner_delivery(db, partner, delivery_id)
+    if d.status in WAITING and aware(d.expires_at) < _now():
+        expire_due(db, user_id=d.recipient_user_id)
+        db.refresh(d)
+    return _receipt(db, d)
 
 
 # =============================================================================
@@ -265,12 +493,135 @@ def revoke_tijori_id(
 
 
 # =============================================================================
+# User-facing: partner connections (ADR-017)
+# =============================================================================
+
+
+def _connection_out(db: Session, c: PartnerConnection) -> PartnerConnectionOut:
+    partner = db.get(Partner, c.partner_id)
+    return PartnerConnectionOut(
+        id=c.id,
+        partner_id=c.partner_id,
+        partner_name=partner.name if partner else "Unknown partner",
+        partner_kind=partner.kind if partner else "",
+        categories=list(partner.allowed_categories or []) if partner else [],
+        status=c.status,
+        requested_at=aware(c.requested_at).isoformat(),
+        decided_at=aware(c.decided_at).isoformat() if c.decided_at else None,
+    )
+
+
+@router.get(
+    "/partners/connections", response_model=list[PartnerConnectionOut],
+    dependencies=[Depends(require_slice1)],
+)
+def list_connections(
+    user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> list[PartnerConnectionOut]:
+    rows = db.scalars(
+        select(PartnerConnection)
+        .where(PartnerConnection.user_id == user.id)
+        .order_by(PartnerConnection.requested_at.desc())
+    ).all()
+    return [_connection_out(db, c) for c in rows]
+
+
+# action -> (statuses it can start from, new status, consent action)
+_DECISIONS = {
+    "accept": ({"pending"}, "active", "granted"),
+    "decline": ({"pending"}, "declined", "refused"),
+    "disconnect": ({"active"}, "disconnected", "withdrawn"),
+    "block": ({"pending", "active", "declined", "disconnected"}, "blocked", None),
+}
+
+
+@router.post(
+    "/partners/connections/{connection_id}/{action}", response_model=PartnerConnectionOut,
+    dependencies=[Depends(require_slice1)],
+)
+def decide_connection(
+    connection_id: str,
+    action: str,
+    body: PartnerConnectionDecisionIn,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> PartnerConnectionOut:
+    if action not in _DECISIONS:
+        raise HTTPException(status_code=404, detail="not found")
+    c = db.get(PartnerConnection, connection_id)
+    # 404 for other users' connections: don't confirm they exist.
+    if c is None or c.user_id != user.id:
+        raise HTTPException(status_code=404, detail="not found")
+    allowed_from, new_status, consent_action = _DECISIONS[action]
+    if c.status not in allowed_from:
+        raise HTTPException(status_code=409, detail=f"connection is {c.status}")
+    if consent_action is None:  # block: refusing a request, or ending a connection
+        consent_action = "withdrawn" if c.status == "active" else "refused"
+    partner = db.get(Partner, c.partner_id)
+
+    # The connection change and its consent row are saved together.
+    consent_ledger.partner_connection_event(
+        db,
+        user_id=user.id,
+        email=user.email,
+        connection_id=c.id,
+        categories=list(partner.allowed_categories or []) if partner else [],
+        action=consent_action,
+        affirmative_action="tapped_button",
+        notice_version=body.notice_version,
+        notice_hash=body.notice_hash,
+        request=request,
+    )
+    c.status = new_status
+    c.decided_at = _now()
+    # Ending or blocking a connection erases what that partner left waiting.
+    erased = 0
+    if new_status in {"disconnected", "blocked"}:
+        for d in db.scalars(
+            select(PartnerDelivery).where(
+                PartnerDelivery.partner_id == c.partner_id,
+                PartnerDelivery.recipient_user_id == user.id,
+                PartnerDelivery.status.in_(WAITING),
+            )
+        ).all():
+            erase(db, d, "withdrawn")
+            erased += 1
+    db.commit()
+    record_event(
+        db, user.id, f"partner.connection_{new_status}",
+        {"connection_id": c.id, "partner_id": c.partner_id, "erased_deliveries": erased},
+    )
+    return _connection_out(db, c)
+
+
+# =============================================================================
 # User-facing: inbox
 # =============================================================================
 
 
+def _file_out(a: DeliveryAttachment) -> DeliveryFileOut:
+    return DeliveryFileOut(
+        id=a.id,
+        kind=a.kind,
+        mime_type=a.mime_type,
+        size_bytes=a.size_bytes,
+        name=Sealed(
+            ciphertext=_b64(a.name_ciphertext),
+            nonce=_b64(a.name_nonce),
+            wrapped_dek=_b64(a.name_wrapped_dek),
+        ),
+    )
+
+
 def _inbox_item(db: Session, d: PartnerDelivery) -> InboxItemOut:
     partner = db.get(Partner, d.partner_id)
+    conn = _connection(db, d.partner_id, d.recipient_user_id)
+    files = db.scalars(
+        select(DeliveryAttachment)
+        .where(DeliveryAttachment.delivery_id == d.id)
+        .order_by(DeliveryAttachment.created_at)
+    ).all()
     return InboxItemOut(
         id=d.id,
         partner_name=partner.name if partner else "Unknown sender",
@@ -279,34 +630,34 @@ def _inbox_item(db: Session, d: PartnerDelivery) -> InboxItemOut:
         subtype_meta=d.subtype_meta,
         title_meta=d.title_meta,
         status=d.status,
-        created_at=_aware(d.created_at).isoformat(),
-        expires_at=_aware(d.expires_at).isoformat(),
+        created_at=aware(d.created_at).isoformat(),
+        expires_at=aware(d.expires_at).isoformat(),
         fields=[SealedField(**f) for f in (d.fields or [])],
+        partner_id=d.partner_id,
+        partner_categories=list(partner.allowed_categories or []) if partner else [],
+        connected=conn is not None and conn.status == "active",
+        files=[_file_out(a) for a in files],
     )
 
 
 def _pending_delivery(db: Session, user: User, delivery_id: str) -> PartnerDelivery:
     d = db.get(PartnerDelivery, delivery_id)
     # 404 for other users' items: don't confirm they exist.
-    if d is None or d.recipient_user_id != user.id:
+    if d is None or d.recipient_user_id != user.id or d.status == "uploading":
         raise HTTPException(status_code=404, detail="not found")
     if d.status != "pending":
         raise HTTPException(status_code=409, detail=f"already {d.status}")
-    if _aware(d.expires_at) < _now():
+    if aware(d.expires_at) < _now():
         raise HTTPException(status_code=410, detail="delivery expired")
     return d
-
-
-def _close(d: PartnerDelivery, new_status: str) -> None:
-    d.status = new_status
-    d.decided_at = _now()
-    d.fields = []  # erase the inbox copy of the ciphertext
 
 
 @router.get("/inbox", response_model=list[InboxItemOut])
 def list_inbox(
     user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> list[InboxItemOut]:
+    # Nothing past its 30 days is ever shown, even if the daily run is late.
+    expire_due(db, user_id=user.id)
     items = db.scalars(
         select(PartnerDelivery)
         .where(
@@ -315,8 +666,33 @@ def list_inbox(
         )
         .order_by(PartnerDelivery.created_at.desc())
     ).all()
-    now = _now()
-    return [_inbox_item(db, d) for d in items if _aware(d.expires_at) >= now]
+    return [_inbox_item(db, d) for d in items]
+
+
+@router.get(
+    "/inbox/{delivery_id}/files/{file_id}/content", response_model=DeliveryFileContentOut
+)
+def download_delivery_file(
+    delivery_id: str,
+    file_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DeliveryFileContentOut:
+    d = _pending_delivery(db, user, delivery_id)
+    a = db.get(DeliveryAttachment, file_id)
+    if a is None or a.delivery_id != d.id:
+        raise HTTPException(status_code=404, detail="not found")
+    record_event(
+        db, user.id, "inbox.file_opened", {"delivery_id": d.id, "file_id": a.id}
+    )
+    return DeliveryFileContentOut(
+        id=a.id,
+        content=Sealed(
+            ciphertext=_b64(a.content_ciphertext),
+            nonce=_b64(a.content_nonce),
+            wrapped_dek=_b64(a.content_wrapped_dek),
+        ),
+    )
 
 
 @router.post("/inbox/{delivery_id}/accept", response_model=RecordOut, status_code=201)
@@ -331,15 +707,20 @@ def accept_delivery(
     if member.role not in {"owner", "member"}:
         raise HTTPException(status_code=403, detail="forbidden")
     partner = db.get(Partner, d.partner_id)
+    allowed = set(partner.allowed_categories or []) if partner else {d.category}
 
     if body.record_id is not None:
-        # The app opened the delivery and saved it as its own record
-        # (ADR-005 F2); only close the delivery. The vendor's ciphertext is
-        # erased with it, never copied.
+        # The app opened the delivery and saved it as its own record, files
+        # included (ADR-005 F2, ADR-017); only close the delivery. The
+        # vendor's ciphertext is erased with it, never copied.
         rec = db.get(Record, body.record_id)
         if rec is None or rec.owner_user_id != user.id or rec.family_id != body.family_id:
             raise HTTPException(status_code=404, detail="record not found")
-        _close(d, "accepted")
+        # The customer may file it elsewhere, but only where this partner
+        # is allowed to send.
+        if rec.category not in allowed:
+            raise HTTPException(status_code=422, detail="category not allowed for this partner")
+        erase(db, d, "accepted")
         d.record_id = rec.id
         db.commit()
         record_event(
@@ -351,6 +732,13 @@ def accept_delivery(
         )
         return _serialize(db, user, rec)
 
+    # Older app builds: the server copies the sealed fields. Files can't be
+    # copied this way (they must be re-sealed to their new place on the
+    # device), so those builds are asked to update.
+    if _files_received(db, d.id):
+        raise HTTPException(
+            status_code=409, detail="update Tijori to save documents that include files"
+        )
     key = _owner_key(db, user.id)
     rec = Record(
         family_id=body.family_id,
@@ -362,7 +750,7 @@ def accept_delivery(
     db.add(rec)
     db.flush()
     insert_encrypted_fields(db, rec, [SealedField(**f) for f in d.fields], key)
-    _close(d, "accepted")
+    erase(db, d, "accepted")
     d.record_id = rec.id
     db.commit()
     record_event(
@@ -381,7 +769,7 @@ def reject_delivery(
     db: Session = Depends(get_db),
 ) -> Response:
     d = _pending_delivery(db, user, delivery_id)
-    _close(d, "rejected")
+    erase(db, d, "rejected")
     db.commit()
     record_event(
         db, user.id, "inbox.rejected", {"delivery_id": d.id, "partner_id": d.partner_id}

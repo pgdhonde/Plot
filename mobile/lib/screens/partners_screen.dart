@@ -1,0 +1,881 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+
+import '../models/attachment_models.dart';
+import '../models/inbox_models.dart';
+import '../models/partner_models.dart';
+import '../state/app_state.dart';
+import '../theme.dart';
+import '../widgets/shared_files.dart';
+import '../widgets/tijori_ui.dart';
+import '../widgets/voice_note.dart';
+
+/// Partners (ADR-017 slice 1): firms (CA, MFD, insurance planner…) that ask
+/// to connect and send documents. Nothing a partner sends goes into the
+/// vault until the user approves it; undecided items are erased after 30
+/// days. Behind `partnerPortalEnabled`.
+class PartnersScreen extends StatefulWidget {
+  const PartnersScreen({super.key, this.initialTab = 0});
+
+  /// 0 Overview, 1 Received documents, 2 Connections.
+  final int initialTab;
+
+  @override
+  State<PartnersScreen> createState() => _PartnersScreenState();
+}
+
+class _PartnersScreenState extends State<PartnersScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabs = TabController(
+    length: 3,
+    vsync: this,
+    initialIndex: widget.initialTab.clamp(0, 2),
+  );
+  bool _loading = true;
+  String? _error;
+  String? _tijoriId;
+  List<InboxItem> _received = [];
+  List<PartnerConnection> _connections = [];
+  String? _busyId;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final state = context.read<AppState>();
+    try {
+      final results = await Future.wait([
+        state.loadTijoriId(),
+        state.loadInbox(),
+        state.loadPartnerConnections(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _tijoriId = results[0] as String?;
+        _received = results[1] as List<InboxItem>;
+        _connections = results[2] as List<PartnerConnection>;
+        _error = null;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Could not load your partners.');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  List<PartnerConnection> get _pending =>
+      _connections.where((c) => c.isPending).toList();
+  List<PartnerConnection> get _active =>
+      _connections.where((c) => c.isActive).toList();
+
+  // ------------------------------------------------------------ connections
+
+  Future<void> _decide(PartnerConnection c, String action) async {
+    if (action == 'accept' && !await _confirmConnect(c)) return;
+    if (action == 'block' &&
+        !await _confirm(
+          'Block ${c.partnerName}?',
+          "They won't be able to send you anything or ask to connect again. "
+              'Anything they sent that is still waiting is deleted.',
+          'Block',
+        )) {
+      return;
+    }
+    if (action == 'disconnect' &&
+        !await _confirm(
+          'Disconnect ${c.partnerName}?',
+          'They will no longer be connected with you. Anything they sent that '
+              'is still waiting is deleted. Documents you already approved '
+              'stay in your vault.',
+          'Disconnect',
+        )) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _busyId = c.id);
+    try {
+      await context.read<AppState>().decidePartnerConnection(c.id, action);
+      _toast(switch (action) {
+        'accept' => 'Connected with ${c.partnerName}',
+        'decline' => 'Declined',
+        'block' => '${c.partnerName} is blocked',
+        _ => 'Disconnected',
+      });
+      await _load();
+    } catch (_) {
+      _toast('Could not save your answer. Try again.');
+    } finally {
+      if (mounted) setState(() => _busyId = null);
+    }
+  }
+
+  Future<bool> _confirmConnect(PartnerConnection c) async {
+    final state = context.read<AppState>();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Connect with ${c.partnerName}?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(c.kindLabel, style: const TextStyle(color: TijoriTheme.muted)),
+            const SizedBox(height: 12),
+            const Text('They may send documents for:',
+                style: TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final cat in c.categories)
+                  Chip(
+                    label: Text(state.categoryName(cat)),
+                    visualDensity: VisualDensity.compact,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            // Recorded with the answer (ADR-015): keep exactly as written.
+            const Text(partnerConnectNotice),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Connect')),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<bool> _confirm(String title, String body, String action) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true), child: Text(action)),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  // --------------------------------------------------------------- received
+
+  Future<void> _approve(InboxItem item) async {
+    final state = context.read<AppState>();
+    final choice = await showModalBottomSheet<(String, String)>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _ApproveSheet(item: item, state: state),
+    );
+    if (choice == null || !mounted) return;
+    final (familyId, categoryId) = choice;
+    setState(() => _busyId = item.id);
+    try {
+      await state.acceptDelivery(item,
+          categoryId: categoryId, familyId: familyId);
+      if (!mounted) return;
+      setState(
+          () => _received = _received.where((i) => i.id != item.id).toList());
+      _toast('Saved to ${state.categoryName(categoryId)}');
+    } catch (_) {
+      _toast("Couldn't save it. It's still waiting here; try again.");
+    } finally {
+      if (mounted) setState(() => _busyId = null);
+    }
+  }
+
+  Future<void> _reject(InboxItem item) async {
+    if (!await _confirm(
+      'Reject this document?',
+      "It is deleted and won't be saved to your vault. "
+          '${item.partnerName} can send it again if needed.',
+      'Reject',
+    )) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _busyId = item.id);
+    try {
+      await context.read<AppState>().rejectDelivery(item.id);
+      if (!mounted) return;
+      setState(
+          () => _received = _received.where((i) => i.id != item.id).toList());
+      _toast('Rejected');
+    } catch (_) {
+      _toast('Could not reject. Try again.');
+    } finally {
+      if (mounted) setState(() => _busyId = null);
+    }
+  }
+
+  // ------------------------------------------------------------------ build
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Partners'),
+        bottom: TabBar(
+          controller: _tabs,
+          isScrollable: true,
+          tabs: [
+            const Tab(text: 'Overview'),
+            Tab(text: 'Received documents${_badge(_received.length)}'),
+            Tab(text: 'Connections${_badge(_pending.length)}'),
+          ],
+        ),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? _ErrorView(message: _error!, onRetry: _load)
+              : TabBarView(
+                  controller: _tabs,
+                  children: [
+                    _tabList(_overview()),
+                    _tabList(_receivedTab()),
+                    _tabList(_connectionsTab()),
+                  ],
+                ),
+    );
+  }
+
+  static String _badge(int n) => n == 0 ? '' : ' ($n)';
+
+  Widget _tabList(List<Widget> children) => RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 40),
+          children: [
+            ContentWidth(
+              max: 900,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: children,
+              ),
+            ),
+          ],
+        ),
+      );
+
+  List<Widget> _overview() {
+    final tabs = _tabs;
+    return [
+      const Text(
+        'Your choice matters. Partners can send you documents, but nothing '
+        'goes into your vault until you approve it, and they never see what '
+        "is in your vault. Anything you don't decide on within 30 days is "
+        'deleted.',
+        style: TextStyle(color: TijoriTheme.muted, height: 1.4),
+      ),
+      const SizedBox(height: 16),
+      Wrap(
+        spacing: 12,
+        runSpacing: 12,
+        children: [
+          _CountCard(
+            label: 'Waiting for your approval',
+            count: _received.length,
+            action: 'Review documents',
+            onTap: () => tabs.animateTo(1),
+          ),
+          _CountCard(
+            label: 'Asking to connect',
+            count: _pending.length,
+            action: 'Review requests',
+            onTap: () => tabs.animateTo(2),
+          ),
+          _CountCard(
+            label: 'Connected partners',
+            count: _active.length,
+            action: 'Manage',
+            onTap: () => tabs.animateTo(2),
+          ),
+        ],
+      ),
+      const SizedBox(height: 20),
+      _TijoriIdPanel(
+        tijoriId: _tijoriId,
+        onCreate: () async {
+          try {
+            final id = await context.read<AppState>().rotateTijoriId();
+            if (mounted) setState(() => _tijoriId = id);
+          } catch (_) {
+            _toast('Could not create a Tijori ID');
+          }
+        },
+      ),
+    ];
+  }
+
+  List<Widget> _receivedTab() {
+    if (_received.isEmpty) {
+      return const [
+        _EmptyCard(
+          'Nothing waiting. Documents partners send you appear here for you '
+          'to check before anything is saved.',
+        ),
+      ];
+    }
+    return [
+      for (final item in _received)
+        _ReceivedCard(
+          item: item,
+          busy: _busyId == item.id,
+          onApprove: () => _approve(item),
+          onReject: () => _reject(item),
+        ),
+    ];
+  }
+
+  List<Widget> _connectionsTab() {
+    final others =
+        _connections.where((c) => !c.isPending && !c.isActive).toList();
+    return [
+      const _SectionTitle('Asking to connect'),
+      if (_pending.isEmpty)
+        const _EmptyCard('No one is asking to connect.')
+      else
+        for (final c in _pending)
+          _ConnectionCard(
+            connection: c,
+            busy: _busyId == c.id,
+            actions: const [
+              ('Block', 'block', false),
+              ('Decline', 'decline', false),
+              ('Accept', 'accept', true),
+            ],
+            onAction: (a) => _decide(c, a),
+          ),
+      const SizedBox(height: 20),
+      const _SectionTitle('Connected'),
+      if (_active.isEmpty)
+        const _EmptyCard('No connected partners yet.')
+      else
+        for (final c in _active)
+          _ConnectionCard(
+            connection: c,
+            busy: _busyId == c.id,
+            actions: const [
+              ('Block', 'block', false),
+              ('Disconnect', 'disconnect', false),
+            ],
+            onAction: (a) => _decide(c, a),
+          ),
+      if (others.isNotEmpty) ...[
+        const SizedBox(height: 20),
+        const _SectionTitle('Earlier'),
+        for (final c in others)
+          _ConnectionCard(
+            connection: c,
+            busy: _busyId == c.id,
+            actions: [
+              if (c.status != 'blocked') ('Block', 'block', false),
+            ],
+            onAction: (a) => _decide(c, a),
+          ),
+      ],
+    ];
+  }
+}
+
+// ---------------------------------------------------------------- widgets
+
+class _ErrorView extends StatelessWidget {
+  const _ErrorView({required this.message, required this.onRetry});
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(message),
+            const SizedBox(height: 8),
+            TextButton(onPressed: onRetry, child: const Text('Try again')),
+          ],
+        ),
+      );
+}
+
+class _SectionTitle extends StatelessWidget {
+  const _SectionTitle(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Text(text,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+      );
+}
+
+class _EmptyCard extends StatelessWidget {
+  const _EmptyCard(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Surface(
+        child: Text(text, style: const TextStyle(color: TijoriTheme.muted)),
+      );
+}
+
+class _CountCard extends StatelessWidget {
+  const _CountCard({
+    required this.label,
+    required this.count,
+    required this.action,
+    required this.onTap,
+  });
+
+  final String label;
+  final int count;
+  final String action;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: 260,
+        child: Surface(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('$count',
+                  style: const TextStyle(
+                      fontSize: 28, fontWeight: FontWeight.w800)),
+              Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 8),
+              TextButton(
+                style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                onPressed: onTap,
+                child: Text('$action →'),
+              ),
+            ],
+          ),
+        ),
+      );
+}
+
+class _TijoriIdPanel extends StatelessWidget {
+  const _TijoriIdPanel({required this.tijoriId, required this.onCreate});
+  final String? tijoriId;
+  final VoidCallback onCreate;
+
+  @override
+  Widget build(BuildContext context) {
+    final id = tijoriId;
+    return Surface(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Your Tijori ID',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          const Text(
+            'Give this to your CA, advisor or other partner instead of your '
+            'email. They use it to ask to connect and to send you documents.',
+            style: TextStyle(color: TijoriTheme.muted),
+          ),
+          const SizedBox(height: 12),
+          if (id == null)
+            FilledButton.icon(
+              onPressed: onCreate,
+              icon: const Icon(Icons.badge_outlined),
+              label: const Text('Create my Tijori ID'),
+            )
+          else
+            Row(
+              children: [
+                Expanded(
+                  child: SelectableText(id,
+                      style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.4)),
+                ),
+                IconButton(
+                  tooltip: 'Copy',
+                  icon: const Icon(Icons.copy),
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: id));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Tijori ID copied')));
+                  },
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ConnectionCard extends StatelessWidget {
+  const _ConnectionCard({
+    required this.connection,
+    required this.busy,
+    required this.actions,
+    required this.onAction,
+  });
+
+  final PartnerConnection connection;
+  final bool busy;
+
+  /// (label, action, primary)
+  final List<(String, String, bool)> actions;
+  final ValueChanged<String> onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.read<AppState>();
+    final c = connection;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Surface(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(c.partnerName,
+                      style: const TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w700)),
+                ),
+                Chip(
+                  label: Text(c.statusLabel),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ],
+            ),
+            Text(c.kindLabel, style: const TextStyle(color: TijoriTheme.muted)),
+            const SizedBox(height: 8),
+            Text(
+              'May send: ${c.categories.map(state.categoryName).join(', ')}',
+              style: const TextStyle(fontSize: 13),
+            ),
+            if (actions.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                children: [
+                  for (final (label, action, primary) in actions)
+                    primary
+                        ? FilledButton(
+                            onPressed: busy ? null : () => onAction(action),
+                            child: Text(label))
+                        : TextButton(
+                            onPressed: busy ? null : () => onAction(action),
+                            child: Text(label)),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ReceivedCard extends StatefulWidget {
+  const _ReceivedCard({
+    required this.item,
+    required this.busy,
+    required this.onApprove,
+    required this.onReject,
+  });
+
+  final InboxItem item;
+  final bool busy;
+  final VoidCallback onApprove;
+  final VoidCallback onReject;
+
+  @override
+  State<_ReceivedCard> createState() => _ReceivedCardState();
+}
+
+class _ReceivedCardState extends State<_ReceivedCard> {
+  Map<String, String>? _details;
+  List<String>? _fileNames;
+  bool _opening = false;
+
+  Future<void> _preview() async {
+    // Opened here, on this device, only when the user asks to look.
+    setState(() => _opening = true);
+    final state = context.read<AppState>();
+    final item = widget.item;
+    try {
+      final details =
+          await state.openDeliveryFields(item.fields, deliveryId: item.id);
+      final names = [
+        for (final f in item.files) await state.openDeliveryFileName(item, f),
+      ];
+      if (mounted) {
+        setState(() {
+          _details = details;
+          _fileNames = names;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
+  Future<void> _openFile(int index) async {
+    final state = context.read<AppState>();
+    final messenger = ScaffoldMessenger.of(context);
+    final item = widget.item;
+    final file = item.files[index];
+    final name = _fileNames?[index] ?? 'Document';
+    try {
+      final bytes = await state.downloadDeliveryFile(item, file);
+      if (!mounted) return;
+      if (file.mimeType.startsWith('audio/')) {
+        await playVoiceNote(context, title: name, bytes: bytes);
+        return;
+      }
+      // View only, inside Tijori, screenshots blocked (as shared files).
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => SharedFileViewer(
+          item: AttachmentItem(
+            id: file.id,
+            recordId: item.id,
+            name: name,
+            kind: file.kind,
+            mimeType: file.mimeType,
+            sizeBytes: file.sizeBytes,
+            createdAt: item.createdAt,
+          ),
+          bytes: bytes,
+        ),
+      ));
+    } catch (_) {
+      messenger.showSnackBar(
+          const SnackBar(content: Text('Could not open the file')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.read<AppState>();
+    final item = widget.item;
+    final days = item.daysLeft(DateTime.now());
+    final soon = days <= 5;
+    final details = _details;
+    final names = _fileNames;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Surface(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              item.title.isEmpty
+                  ? state.categoryName(item.category)
+                  : item.title,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'From ${item.partnerName} · ${state.categoryName(item.category)}',
+              style: const TextStyle(color: TijoriTheme.muted),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                Chip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(item.connected
+                      ? 'Connected partner'
+                      : 'Not connected · sender not verified'),
+                ),
+                if (item.files.isNotEmpty)
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                        '${item.files.length} file${item.files.length == 1 ? '' : 's'}'),
+                  ),
+                Chip(
+                  visualDensity: VisualDensity.compact,
+                  backgroundColor: soon ? const Color(0xFFFFF4DF) : null,
+                  label: Text(days == 0
+                      ? 'Deleted today if not approved'
+                      : 'Deleted in $days day${days == 1 ? '' : 's'} if not approved'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (details == null)
+              TextButton.icon(
+                onPressed: _opening ? null : _preview,
+                icon: const Icon(Icons.lock_open_outlined),
+                label: Text(_opening ? 'Opening…' : 'Preview'),
+              )
+            else ...[
+              for (final e in details.entries)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Text.rich(TextSpan(children: [
+                    TextSpan(
+                        text: '${e.key}: ',
+                        style: const TextStyle(color: TijoriTheme.muted)),
+                    TextSpan(text: e.value),
+                  ])),
+                ),
+              for (var i = 0; i < item.files.length; i++)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  leading: Icon(item.files[i].mimeType.startsWith('image/')
+                      ? Icons.image_outlined
+                      : item.files[i].mimeType.startsWith('audio/')
+                          ? Icons.mic_none
+                          : Icons.picture_as_pdf_outlined),
+                  title: Text(names?[i] ?? 'Document'),
+                  subtitle: Text(item.files[i].sizeLabel),
+                  trailing: const Icon(Icons.visibility_outlined),
+                  onTap: () => _openFile(i),
+                ),
+            ],
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: widget.busy ? null : widget.onReject,
+                  child: const Text('Reject'),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: widget.busy ? null : widget.onApprove,
+                  child: Text(widget.busy ? 'Saving…' : 'Approve'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Where to save an approved document: one of the user's own families, and
+/// a category this partner may send to. Returns (family id, category id).
+class _ApproveSheet extends StatefulWidget {
+  const _ApproveSheet({required this.item, required this.state});
+  final InboxItem item;
+  final AppState state;
+
+  @override
+  State<_ApproveSheet> createState() => _ApproveSheetState();
+}
+
+class _ApproveSheetState extends State<_ApproveSheet> {
+  late String? _family;
+  late String _category;
+
+  @override
+  void initState() {
+    super.initState();
+    final own = widget.state.families.where((f) => !f.isGuest).toList();
+    final active = widget.state.activeFamily;
+    _family = active != null && !active.isGuest
+        ? active.id
+        : (own.isEmpty ? null : own.first.id);
+    final allowed = widget.item.allowedCategories;
+    _category = allowed.contains(widget.item.category)
+        ? widget.item.category
+        : allowed.first;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.state;
+    final own = state.families.where((f) => !f.isGuest).toList();
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+          20, 20, 20, 20 + MediaQuery.of(context).viewInsets.bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Save to your vault',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          Text(
+            'It becomes a normal record, encrypted again with your own key. '
+            '${widget.item.partnerName} gets no access to it.',
+            style: const TextStyle(color: TijoriTheme.muted),
+          ),
+          const SizedBox(height: 16),
+          if (own.isEmpty)
+            const Text('Create a family first to save documents.')
+          else
+            DropdownButtonFormField<String>(
+              initialValue: _family,
+              decoration: const InputDecoration(labelText: 'Family'),
+              items: [
+                for (final f in own)
+                  DropdownMenuItem(value: f.id, child: Text(f.name)),
+              ],
+              onChanged: (v) => setState(() => _family = v),
+            ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: _category,
+            decoration: const InputDecoration(labelText: 'Category'),
+            items: [
+              for (final c in widget.item.allowedCategories)
+                DropdownMenuItem(value: c, child: Text(state.categoryName(c))),
+            ],
+            onChanged: (v) => setState(() => _category = v ?? _category),
+          ),
+          const SizedBox(height: 20),
+          FilledButton(
+            onPressed: _family == null
+                ? null
+                : () => Navigator.pop(context, (_family!, _category)),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+  }
+}

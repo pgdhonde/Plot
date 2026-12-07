@@ -42,6 +42,11 @@ NOTICES: dict[str, dict[str, str]] = {
     "share_review": {
         "share-review-1.0": "73031d6592f3ea612a01393bc0b134d0454085ca4c0e0f26323799e8f043158a",
     },
+    # ADR-017: the text on the "Connect with this partner?" screen
+    # (partnerConnectNotice in mobile/lib/models/partner_models.dart).
+    "partner_connect": {
+        "partner-connect-1.0": "eec0be0ee84b88ae4196fab6a9bbf4e0dcc8a38e9516c68618be383d5a8d0ead",
+    },
     "terms": {},  # no Terms document yet
     # The trial notice at signup (ADR-018), with "[date]" where the app shows
     # the trial's end (trialNoticeCanonical in mobile/lib/models/plan_models.dart).
@@ -53,6 +58,7 @@ CURRENT_NOTICE = {
     "privacy_notice": "privacy-1.0",
     "share_review": "share-review-1.0",
     "trial_notice": "trial-notice-1.0",
+    "partner_connect": "partner-connect-1.0",
 }
 # The Privacy Notice that describes plans becomes the current one when plans
 # are switched on, so people aren't asked to agree to it before the app that
@@ -96,9 +102,18 @@ PURPOSES: dict[str, dict] = {
         title="Sharing a record", notice="share_review", user_can_withdraw=False,
         categories=[],  # the shared record's category, per event
     ),
+    # ADR-017: accepting, declining, blocking or disconnecting a partner.
+    # Withdrawn from Partners → Connections (Disconnect), not "Your consents".
+    "partner_connection": dict(
+        title="Connecting with a partner", notice="partner_connect", user_can_withdraw=False,
+        categories=[],  # the partner's allowed categories, per event
+    ),
 }
-# Recorded by the app; sharing_grant is written by the server with the share.
+# Recorded by the app; sharing_grant and partner_connection are written by
+# the server together with the change they record.
 CLIENT_PURPOSES = {"privacy_notice", "terms", "age_18_plus", "marketing_email", "trial_notice"}
+# Shown per share or per partner, not as one line in "Your consents".
+_PER_RELATIONSHIP = {"sharing_grant", "partner_connection"}
 REQUIRED_AT_SIGNUP = {"privacy_notice", "age_18_plus"}
 # Also required while plans are enforced (ADR-018).
 REQUIRED_WITH_PLANS = {"trial_notice"}
@@ -289,6 +304,40 @@ def share_event(
     )
 
 
+def partner_connection_event(
+    db: Session,
+    *,
+    user_id: str,
+    email: str,
+    connection_id: str,
+    categories: list[str],
+    action: str,
+    affirmative_action: str,
+    notice_version: str,
+    notice_hash: str | None,
+    request: Request | None = None,
+) -> ConsentLedger:
+    """A customer's answer to a partner (ADR-017), written in the same
+    transaction as the connection change. The connection id goes in
+    ``share_grant_id`` (the ledger's per-relationship id)."""
+    checked_hash = check_notice("partner_connection", notice_version, notice_hash)
+    channel, app_version = client_info(request)
+    return append(
+        db,
+        account_id=user_id,
+        email=email,
+        purpose="partner_connection",
+        action=action,
+        notice_version=notice_version,
+        notice_hash=checked_hash,
+        affirmative_action=affirmative_action,
+        channel=channel,
+        app_version=app_version,
+        data_categories=list(categories) or ["none"],
+        share_grant_id=connection_id,
+    )
+
+
 def verify_chain(db: Session) -> tuple[bool, str]:
     """Walk the ledger in order. Returns (ok, what's wrong)."""
     rows = db.scalars(select(ConsentLedger).order_by(ConsentLedger.seq)).all()
@@ -310,7 +359,7 @@ def status_for(db: Session, account_id: str) -> list[dict]:
     """Where each purpose (except sharing) stands for this account."""
     out = []
     for purpose, spec in PURPOSES.items():
-        if purpose == "sharing_grant":
+        if purpose in _PER_RELATIONSHIP:
             continue
         current = current_notice(spec["notice"])
         if purpose == "terms" and current is None:

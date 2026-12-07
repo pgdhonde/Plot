@@ -34,6 +34,10 @@ _TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105 - endpoint, not
 MESSAGES = {
     "shared": ("Tijori", "Something was shared with you in Tijori"),
     "delivery": ("Tijori", "A document is waiting in your Tijori inbox"),
+    "partner_connection": ("Tijori", "A partner wants to connect with you on Tijori"),
+    "delivery_expiring": (
+        "Tijori", "Documents waiting for you in Tijori will be deleted in a few days",
+    ),
     "task": ("Tijori", "A family task was assigned to you"),
     "review": ("Tijori", "A family task is ready for your review"),
     "recovered": ("Tijori", "A backup code was used to open your account on a new device"),

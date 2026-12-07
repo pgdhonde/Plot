@@ -14,6 +14,7 @@ import 'delete_account_screen.dart';
 import 'devices_screen.dart';
 import 'download_data_screen.dart';
 import 'link_device_screen.dart';
+import 'partners_screen.dart';
 import 'emergency_kit_screen.dart';
 import 'guided_help_screen.dart';
 import 'lock_screen.dart';
@@ -79,6 +80,16 @@ class MoreScreen extends StatelessWidget {
                             ? state.accountPlan!.label
                             : 'Plans and what each includes'),
                         onTap: () => push(const PlansScreen()),
+                      ),
+                    ],
+                    if (partnerPortalEnabled) ...[
+                      const Divider(),
+                      ListTile(
+                        leading: const Icon(Icons.handshake_outlined),
+                        title: const Text('Partners'),
+                        subtitle: const Text(
+                            'Your CA, advisors and the documents they send'),
+                        onTap: () => push(const PartnersScreen()),
                       ),
                     ],
                     const Divider(),
