@@ -57,6 +57,7 @@ import '../models/flow_models.dart';
 
 import '../models/inbox_models.dart';
 import '../models/partner_models.dart';
+import '../models/support_models.dart';
 
 import '../models/share_models.dart';
 
@@ -4839,6 +4840,113 @@ SecretKey? _userRootKey;// ignore: unused_field
     }) as Map<String, dynamic>;
     return PartnerConnection.fromJson(res);
   }
+
+  // ---------------------------------------------------------------------------
+  // Partners slice 2, messages and rights requests (ADR-017 slice 2)
+  // ---------------------------------------------------------------------------
+
+  /// Decided deliveries from the last 12 months (metadata only).
+  Future<List<DeliveryHistoryItem>> loadDeliveryHistory() async {
+    final res = await api.get('/inbox/history') as List;
+    return [
+      for (final d in res)
+        DeliveryHistoryItem.fromJson(d as Map<String, dynamic>),
+    ];
+  }
+
+  /// Who a delivery is for, opened on this device; null when the firm
+  /// didn't say or it can't be opened.
+  Future<String?> openDeliveryForPerson(InboxItem item) async {
+    final sealed = item.forPerson;
+    if (sealed == null) return null;
+    final value =
+        (await openDeliveryFields([sealed], deliveryId: item.id))[sealed.fieldKey];
+    return value == null || value == unreadableValue ? null : value;
+  }
+
+  /// Reports a firm to Tijori, and blocks it when [block] (recorded with
+  /// the connection notice, as Block in Connections).
+  Future<void> reportPartner(String partnerId,
+      {required String reason, String note = '', bool block = false}) async {
+    await api.post('/partners/$partnerId/report', {
+      'reason': reason,
+      'note': note,
+      'block': block,
+      if (block) 'notice_version': partnerConnectNoticeVersion,
+      if (block) 'notice_hash': await noticeHash(partnerConnectNotice),
+    });
+  }
+
+  /// The partner decisions in the consent ledger, newest first, as
+  /// (connection id, action, when).
+  Future<List<(String, String, DateTime)>> loadPartnerConsentHistory() async {
+    final res = await api.get('/consent') as List;
+    return [
+      for (final r in res.cast<Map<String, dynamic>>())
+        if (r['purpose_id'] == 'partner_connection')
+          (
+            (r['relationship_id'] ?? '') as String,
+            r['action'] as String,
+            DateTime.parse(r['event_timestamp'] as String),
+          ),
+    ];
+  }
+
+  /// Messages and rights requests are switched on on this server
+  /// (TIJORI_SUPPORT). Checked once; null until then.
+  bool? supportAvailable;
+
+  Future<bool> checkSupportAvailable() async {
+    if (supportAvailable != null) return supportAvailable!;
+    try {
+      await api.get('/support/threads');
+      supportAvailable = true;
+    } on ApiException catch (e) {
+      if (e.statusCode != 404) rethrow;
+      supportAvailable = false;
+    }
+    notifyListeners();
+    return supportAvailable!;
+  }
+
+  Future<List<SupportThread>> loadSupportThreads() async {
+    final res = await api.get('/support/threads') as List;
+    return [
+      for (final t in res) SupportThread.fromJson(t as Map<String, dynamic>),
+    ];
+  }
+
+  Future<SupportThread> loadSupportThread(String id) async => SupportThread.fromJson(
+      await api.get('/support/threads/$id') as Map<String, dynamic>);
+
+  Future<SupportThread> sendSupportMessage({
+    required String kind,
+    required String subject,
+    required String body,
+    String? partnerId,
+  }) async =>
+      SupportThread.fromJson(await api.post('/support/threads', {
+        'kind': kind,
+        'subject': subject,
+        'body': body,
+        if (partnerId != null) 'partner_id': partnerId,
+      }) as Map<String, dynamic>);
+
+  Future<SupportThread> replySupportThread(String id, String body) async =>
+      SupportThread.fromJson(await api.post(
+          '/support/threads/$id/messages', {'body': body}) as Map<String, dynamic>);
+
+  Future<List<RightsRequest>> loadRightsRequests() async {
+    final res = await api.get('/support/rights') as List;
+    return [
+      for (final r in res) RightsRequest.fromJson(r as Map<String, dynamic>),
+    ];
+  }
+
+  Future<RightsRequest> sendRightsRequest(String right, String details) async =>
+      RightsRequest.fromJson(await api.post(
+              '/support/rights', {'right': right, 'details': details})
+          as Map<String, dynamic>);
 
   // ---------------------------------------------------------------------------
 

@@ -38,6 +38,7 @@ MESSAGES = {
     "delivery_expiring": (
         "Tijori", "Documents waiting for you in Tijori will be deleted in a few days",
     ),
+    "support_reply": ("Tijori", "Tijori replied to your message"),
     "task": ("Tijori", "A family task was assigned to you"),
     "review": ("Tijori", "A family task is ready for your review"),
     "recovered": ("Tijori", "A backup code was used to open your account on a new device"),

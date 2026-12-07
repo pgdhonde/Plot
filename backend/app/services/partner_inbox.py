@@ -41,6 +41,7 @@ def erase(db: Session, delivery: PartnerDelivery, new_status: str) -> None:
     delivery.status = new_status
     delivery.decided_at = now()
     delivery.fields = []
+    delivery.for_person = None
     db.execute(delete(DeliveryAttachment).where(DeliveryAttachment.delivery_id == delivery.id))
 
 
@@ -94,9 +95,34 @@ def send_expiry_reminders(db: Session, at: datetime | None = None) -> int:
     return len(users)
 
 
+def purge_history(db: Session, at: datetime | None = None) -> int:
+    """Delete decided deliveries older than the history period (12 months,
+    ADR-017 slice 2). Their content was already erased; this removes the
+    metadata row. Returns how many. Commits."""
+    at = at or now()
+    cutoff = at - timedelta(days=get_settings().delivery_history_days)
+    old = db.scalars(
+        select(PartnerDelivery).where(
+            PartnerDelivery.status.not_in(WAITING),
+            PartnerDelivery.created_at < cutoff,
+        )
+    ).all()
+    for d in old:
+        db.execute(delete(DeliveryAttachment).where(DeliveryAttachment.delivery_id == d.id))
+        db.delete(d)
+    if old:
+        db.commit()
+        record_event(db, None, "partner.history_purged", {"deliveries": len(old)})
+    return len(old)
+
+
 def run_upkeep(db: Session, at: datetime | None = None) -> dict[str, int]:
     at = at or now()
+    from app.services import support  # noqa: PLC0415
+
     return {
         "expired": expire_due(db, at=at),
         "reminded": send_expiry_reminders(db, at=at),
+        "history_purged": purge_history(db, at=at),
+        "support_purged": support.purge_retained(db, at=at),
     }

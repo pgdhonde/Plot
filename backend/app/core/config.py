@@ -66,6 +66,19 @@ class Settings(BaseSettings):
     # the independent review. Anything else counts as off. Sending fields
     # only (the older delivery API) works either way.
     partner_api: str = "off"
+    # ADR-017 slice 2: messages and rights requests to Tijori, "off" | "on"
+    # (TIJORI_SUPPORT). Anything else counts as off.
+    support: str = "off"
+    # Where the Grievance Officer is alerted about new messages and rights
+    # requests (reference and type only, never the text). Empty: no alert.
+    grievance_email: str = ""
+    # New message threads per account per day.
+    support_threads_per_day: int = 10
+    # Formal grievances and rights requests kept after the account is
+    # deleted, as a legal record (ADR-017 slice 2).
+    support_retention_days: int = 3 * 365
+    # Received documents history shown, and kept, for this long.
+    delivery_history_days: int = 365
 
     # Plans (ADR-018). Off: every account works as before, with no limits
     # (and signup doesn't need the trial notice). On: each family's limits

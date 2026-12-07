@@ -18,7 +18,13 @@ class InboxItem {
     this.partnerCategories = const [],
     this.connected = false,
     this.files = const [],
+    this.sentBy = '',
+    this.forPerson,
   });
+
+  /// The field key [forPerson] is sealed under (envelope v2 context
+  /// `dlv:<id>|fld:__for_person`), so it opens like any delivered field.
+  static const forPersonKey = '__for_person';
 
   final String id;
   final String partnerName;
@@ -40,6 +46,13 @@ class InboxItem {
   /// The customer accepted this partner's connection request.
   final bool connected;
   final List<DeliveryFile> files;
+
+  // ADR-017 slice 2
+  /// The staff member who sent it, as the firm names them (not verified).
+  final String sentBy;
+
+  /// Who it is for, sealed to this account; opened on the device.
+  final EncryptedField? forPerson;
 
   List<String> get allowedCategories =>
       partnerCategories.isEmpty ? [category] : partnerCategories;
@@ -72,6 +85,64 @@ class InboxItem {
           for (final f in (json['files'] as List? ?? const []))
             DeliveryFile.fromJson(f as Map<String, dynamic>),
         ],
+        sentBy: (json['sent_by'] ?? '') as String,
+        forPerson: json['for_person'] == null
+            ? null
+            : EncryptedField.fromJson({
+                ...(json['for_person'] as Map<String, dynamic>),
+                'field_key': forPersonKey,
+              }),
+      );
+}
+
+/// A decided delivery in Received documents → History (ADR-017 slice 2).
+/// Metadata only: its content was erased when it was decided.
+class DeliveryHistoryItem {
+  const DeliveryHistoryItem({
+    required this.id,
+    required this.partnerName,
+    required this.category,
+    required this.title,
+    required this.sentBy,
+    required this.files,
+    required this.status,
+    required this.createdAt,
+    this.decidedAt,
+  });
+
+  final String id;
+  final String partnerName;
+  final String category;
+  final String title;
+  final String sentBy;
+  final int files;
+
+  /// accepted, rejected, expired or withdrawn.
+  final String status;
+  final DateTime createdAt;
+  final DateTime? decidedAt;
+
+  String get statusLabel => switch (status) {
+        'accepted' => 'Saved',
+        'rejected' => 'Rejected',
+        'expired' => 'Deleted after 30 days',
+        'withdrawn' => 'Deleted when you disconnected',
+        _ => status,
+      };
+
+  factory DeliveryHistoryItem.fromJson(Map<String, dynamic> json) =>
+      DeliveryHistoryItem(
+        id: json['id'] as String,
+        partnerName: json['partner_name'] as String,
+        category: json['category'] as String,
+        title: (json['title_meta'] ?? '') as String,
+        sentBy: (json['sent_by'] ?? '') as String,
+        files: (json['files'] ?? 0) as int,
+        status: json['status'] as String,
+        createdAt: DateTime.parse(json['created_at'] as String),
+        decidedAt: json['decided_at'] == null
+            ? null
+            : DateTime.parse(json['decided_at'] as String),
       );
 }
 

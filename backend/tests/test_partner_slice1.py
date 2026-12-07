@@ -431,10 +431,12 @@ def test_daily_upkeep_expires_and_reminds_once(client, monkeypatch):
     _age(client, gone["id"], timedelta(hours=-2))
 
     db = _db(client)
-    assert partner_inbox.run_upkeep(db) == {"expired": 1, "reminded": 1}
+    nothing_old = {"history_purged": 0, "support_purged": 0}
+    assert partner_inbox.run_upkeep(db) == {"expired": 1, "reminded": 1, **nothing_old}
     assert [k for _, k in sent] == ["delivery_expiring"]
     # Running again the same day sends nothing new.
-    assert partner_inbox.run_upkeep(_db(client)) == {"expired": 0, "reminded": 0}
+    assert partner_inbox.run_upkeep(_db(client)) == {
+        "expired": 0, "reminded": 0, **nothing_old}
     assert len(sent) == 1
 
 

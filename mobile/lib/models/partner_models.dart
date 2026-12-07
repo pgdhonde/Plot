@@ -23,7 +23,22 @@ class PartnerConnection {
     required this.status,
     required this.requestedAt,
     this.decidedAt,
+    this.contacts = const {},
   });
+
+  /// The firm's directory entry ("Details given by the firm", ADR-017
+  /// slice 2): phone, email, website, address, privacy_contact,
+  /// grievance_contact. Only the ones it gave.
+  final Map<String, String> contacts;
+
+  static const contactLabels = {
+    'phone': 'Phone',
+    'email': 'Email',
+    'website': 'Website',
+    'address': 'Address',
+    'privacy_contact': 'Privacy contact',
+    'grievance_contact': 'Grievance contact',
+  };
 
   final String id;
   final String partnerId;
@@ -76,5 +91,17 @@ class PartnerConnection {
         decidedAt: json['decided_at'] == null
             ? null
             : DateTime.parse(json['decided_at'] as String),
+        contacts: {
+          for (final e in ((json['contacts'] as Map?) ?? const {}).entries)
+            e.key as String: e.value as String,
+        },
       );
 }
+
+/// Reasons for reporting a firm (ADR-017 slice 2).
+const partnerReportReasons = {
+  'spam': 'Spam or unwanted messages',
+  'impersonation': 'Pretending to be someone else',
+  'wrong_request': 'Asked for something it should not',
+  'other': 'Something else',
+};

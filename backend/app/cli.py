@@ -12,6 +12,11 @@ there is deliberately no HTTP endpoint for it.
     python -m app.cli delete-account --email a@b.com --confirm a@b.com
     python -m app.cli consent-verify      # check the consent ledger chain
     python -m app.cli consent-purge       # remove rows past legal retention
+    python -m app.cli update-partner <partner_id> --grievance "…"   # firm directory
+    python -m app.cli support-list        # open messages and rights requests
+    python -m app.cli support-show MSG-ABC234
+    python -m app.cli support-reply MSG-ABC234 "Thanks, we have …"
+    python -m app.cli support-close DP-XYZ789
 """
 from __future__ import annotations
 
@@ -24,7 +29,7 @@ from app.core.db import SessionLocal, init_db
 from app.models import Partner, User
 from app.services.account_deletion import delete_account
 from app.services.audit import record_event
-from app.services import consent_ledger
+from app.services import consent_ledger, support
 from app.services.categories import CATEGORY_IDS
 from app.services.partner_inbox import run_upkeep
 from app.services.partners import create_partner
@@ -48,6 +53,41 @@ def delete_account_by_email(db, email: str, confirm: str) -> tuple[bool, str]:
         f"deleted: {counts['records_deleted']} records, "
         f"{counts['families_deleted']} families"
     )
+
+
+# update-partner flag -> Partner column (the firm directory, ADR-017 slice 2).
+_DIRECTORY_FLAGS = {
+    "phone": "contact_phone",
+    "email": "contact_email",
+    "website": "website",
+    "address": "address",
+    "privacy": "privacy_contact",
+    "grievance": "grievance_contact",
+}
+
+
+def _print_support_item(db, item) -> None:
+    from app.models import RightsRequest, SupportMessage  # noqa: PLC0415
+
+    print(f"{item.reference}  status: {item.status}  from: {item.email}")
+    print(f"opened {item.created_at:%Y-%m-%d %H:%M} UTC")
+    if isinstance(item, RightsRequest):
+        print(f"right: {support.RIGHT_LABELS.get(item.right, item.right)}\n")
+        print(item.details)
+        if item.response:
+            print(f"\n--- our response ---\n{item.response}")
+        return
+    print(f"type: {support.KIND_LABELS.get(item.kind, item.kind)}  subject: {item.subject}")
+    if item.partner_id:
+        partner = db.get(Partner, item.partner_id)
+        print(f"about firm: {partner.name if partner else item.partner_id}")
+    for m in db.scalars(
+        select(SupportMessage)
+        .where(SupportMessage.thread_id == item.id)
+        .order_by(SupportMessage.created_at)
+    ).all():
+        who = "Customer" if m.sender == "customer" else "Tijori"
+        print(f"\n--- {who}, {m.created_at:%Y-%m-%d %H:%M} ---\n{m.body}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -88,6 +128,21 @@ def main(argv: list[str] | None = None) -> int:
         help="remove consent rows past TIJORI_CONSENT_RETENTION_YEARS (ADR-015)",
     )
 
+    # ADR-017 slice 2: the firm directory, and messages and rights requests.
+    update = sub.add_parser("update-partner", help="set a firm's directory details")
+    update.add_argument("partner_id")
+    for flag in _DIRECTORY_FLAGS:
+        update.add_argument(f"--{flag}", help='"" clears it')
+
+    sub.add_parser("support-list", help="open messages (MSG-) and rights requests (DP-)")
+    show = sub.add_parser("support-show", help="read one; marks a new one as received")
+    show.add_argument("reference")
+    reply = sub.add_parser("support-reply", help="answer one (the customer sees it in the app)")
+    reply.add_argument("reference")
+    reply.add_argument("text")
+    close = sub.add_parser("support-close", help="mark one resolved")
+    close.add_argument("reference")
+
     args = parser.parse_args(argv)
     init_db()
     db = SessionLocal()
@@ -113,7 +168,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"sent {result['sent']}, skipped {result['skipped']}, failed {result['failed']}")
         elif args.command == "partner-upkeep":
             result = run_upkeep(db)
-            print(f"expired {result['expired']}, reminded {result['reminded']} customers")
+            print(f"expired {result['expired']}, reminded {result['reminded']} customers, "
+                  f"history removed {result['history_purged']}, "
+                  f"kept messages past retention removed {result['support_purged']}")
         elif args.command == "delete-account":
             ok, message = delete_account_by_email(db, args.email, args.confirm)
             print(message, file=sys.stdout if ok else sys.stderr)
@@ -146,6 +203,40 @@ def main(argv: list[str] | None = None) -> int:
             removed = consent_ledger.purge_expired(db)
             record_event(db, None, "consent.purged", {"rows": removed})
             print(f"removed {removed} rows past the retention period")
+        elif args.command == "update-partner":
+            partner = db.get(Partner, args.partner_id)
+            if partner is None:
+                print("not found", file=sys.stderr)
+                return 1
+            changed = []
+            for flag, column in _DIRECTORY_FLAGS.items():
+                value = getattr(args, flag)
+                if value is not None:
+                    setattr(partner, column, value.strip())
+                    changed.append(column)
+            db.commit()
+            record_event(db, None, "partner.directory_updated",
+                         {"partner_id": partner.id, "fields": changed})
+            print(f"updated: {', '.join(changed) or 'nothing'}")
+        elif args.command == "support-list":
+            for item in support.open_items(db):
+                kind = getattr(item, "kind", None) or getattr(item, "right", "")
+                print(f"{item.reference:12} {item.status:10} {kind:12} "
+                      f"{item.created_at:%Y-%m-%d}  {getattr(item, 'subject', '')}")
+        elif args.command in {"support-show", "support-reply", "support-close"}:
+            item = support.find(db, args.reference)
+            if item is None:
+                print("not found", file=sys.stderr)
+                return 1
+            if args.command == "support-show":
+                support.mark_received(db, item)
+                _print_support_item(db, item)
+            elif args.command == "support-reply":
+                support.staff_reply(db, item, args.text)
+                print(f"{item.reference}: replied")
+            else:
+                support.close(db, item)
+                print(f"{item.reference}: resolved")
         elif args.command == "revoke-partner":
             partner = db.get(Partner, args.partner_id)
             if partner is None:

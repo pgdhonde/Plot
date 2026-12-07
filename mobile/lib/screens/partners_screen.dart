@@ -5,11 +5,14 @@ import 'package:provider/provider.dart';
 import '../models/attachment_models.dart';
 import '../models/inbox_models.dart';
 import '../models/partner_models.dart';
+import '../models/support_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/shared_files.dart';
 import '../widgets/tijori_ui.dart';
 import '../widgets/voice_note.dart';
+import 'support_screens.dart';
+import 'your_consents_screen.dart';
 
 /// Partners (ADR-017 slice 1): firms (CA, MFD, insurance planner…) that ask
 /// to connect and send documents. Nothing a partner sends goes into the
@@ -18,7 +21,8 @@ import '../widgets/voice_note.dart';
 class PartnersScreen extends StatefulWidget {
   const PartnersScreen({super.key, this.initialTab = 0});
 
-  /// 0 Overview, 1 Received documents, 2 Connections.
+  /// 0 Overview, 1 Received documents, 2 Connections, 3 Privacy & Consent,
+  /// 4 Your rights, 5 Contacts & Grievance.
   final int initialTab;
 
   @override
@@ -28,9 +32,9 @@ class PartnersScreen extends StatefulWidget {
 class _PartnersScreenState extends State<PartnersScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs = TabController(
-    length: 3,
+    length: 6,
     vsync: this,
-    initialIndex: widget.initialTab.clamp(0, 2),
+    initialIndex: widget.initialTab.clamp(0, 5),
   );
   bool _loading = true;
   String? _error;
@@ -38,6 +42,11 @@ class _PartnersScreenState extends State<PartnersScreen>
   List<InboxItem> _received = [];
   List<PartnerConnection> _connections = [];
   String? _busyId;
+  // ADR-017 slice 2
+  List<DeliveryHistoryItem> _history = [];
+  List<(String, String, DateTime)> _consents = [];
+  bool _support = false;
+  List<SupportThread> _threads = [];
 
   @override
   void initState() {
@@ -66,10 +75,30 @@ class _PartnersScreenState extends State<PartnersScreen>
         _connections = results[2] as List<PartnerConnection>;
         _error = null;
       });
+      // Slice 2 extras: the screen still works if any of these fail.
+      final history = await _orNull(state.loadDeliveryHistory);
+      final consents = await _orNull(state.loadPartnerConsentHistory);
+      final support = await _orNull(state.checkSupportAvailable) ?? false;
+      final threads = support ? await _orNull(state.loadSupportThreads) : null;
+      if (!mounted) return;
+      setState(() {
+        _history = history ?? const [];
+        _consents = consents ?? const [];
+        _support = support;
+        _threads = threads ?? const [];
+      });
     } catch (_) {
       if (mounted) setState(() => _error = 'Could not load your partners.');
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  static Future<T?> _orNull<T>(Future<T> Function() load) async {
+    try {
+      return await load();
+    } catch (_) {
+      return null;
     }
   }
 
@@ -86,7 +115,34 @@ class _PartnersScreenState extends State<PartnersScreen>
 
   // ------------------------------------------------------------ connections
 
+  /// Report a firm to Tijori, optionally blocking it too (ADR-017 slice 2).
+  Future<void> _report(String partnerId, String partnerName,
+      {bool canBlock = true}) async {
+    final answer = await showDialog<(String, String, bool)>(
+      context: context,
+      builder: (_) =>
+          _ReportDialog(partnerName: partnerName, canBlock: canBlock),
+    );
+    if (answer == null || !mounted) return;
+    final (reason, note, block) = answer;
+    try {
+      await context
+          .read<AppState>()
+          .reportPartner(partnerId, reason: reason, note: note, block: block);
+      _toast(block
+          ? 'Reported, and $partnerName is blocked'
+          : 'Reported. Thank you, our team will look at it.');
+      await _load();
+    } catch (_) {
+      _toast('Could not send the report. Try again.');
+    }
+  }
+
   Future<void> _decide(PartnerConnection c, String action) async {
+    if (action == 'report') {
+      return _report(c.partnerId, c.partnerName,
+          canBlock: c.status != 'blocked');
+    }
     if (action == 'accept' && !await _confirmConnect(c)) return;
     if (action == 'block' &&
         !await _confirm(
@@ -191,10 +247,13 @@ class _PartnersScreenState extends State<PartnersScreen>
 
   Future<void> _approve(InboxItem item) async {
     final state = context.read<AppState>();
+    final forPerson = await _orNull(() => state.openDeliveryForPerson(item));
+    if (!mounted) return;
     final choice = await showModalBottomSheet<(String, String)>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => _ApproveSheet(item: item, state: state),
+      builder: (_) =>
+          _ApproveSheet(item: item, state: state, forPerson: forPerson),
     );
     if (choice == null || !mounted) return;
     final (familyId, categoryId) = choice;
@@ -251,6 +310,9 @@ class _PartnersScreenState extends State<PartnersScreen>
             const Tab(text: 'Overview'),
             Tab(text: 'Received documents${_badge(_received.length)}'),
             Tab(text: 'Connections${_badge(_pending.length)}'),
+            const Tab(text: 'Privacy & Consent'),
+            const Tab(text: 'Your rights'),
+            Tab(text: 'Contacts & Grievance${_badge(_replies)}'),
           ],
         ),
       ),
@@ -264,12 +326,57 @@ class _PartnersScreenState extends State<PartnersScreen>
                     _tabList(_overview()),
                     _tabList(_receivedTab()),
                     _tabList(_connectionsTab()),
+                    _tabList(_privacyTab()),
+                    _tabList(_rightsTab()),
+                    _tabList(_contactsTab()),
                   ],
                 ),
     );
   }
 
   static String _badge(int n) => n == 0 ? '' : ' ($n)';
+
+  /// Messages to Tijori with an answer the customer hasn't replied to.
+  int get _replies => _threads.where((t) => t.hasReply).length;
+
+  void _push(Widget screen) =>
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+
+  Future<void> _openMessages() async {
+    await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => MessagesToTijoriScreen(firms: _knownFirms)));
+    await _load();
+  }
+
+  /// Firms the customer has dealt with (connected, asked, or sent something).
+  List<PartnerConnection> get _knownFirms => _connections;
+
+  /// The last 10 things that happened, newest first.
+  List<(DateTime, String)> get _activity {
+    final out = <(DateTime, String)>[
+      for (final c in _connections)
+        (c.decidedAt ?? c.requestedAt,
+            c.decidedAt == null
+                ? '${c.partnerName} asked to connect'
+                : '${c.partnerName}: ${c.statusLabel.toLowerCase()}'),
+      for (final d in _received)
+        (d.createdAt, '${d.partnerName} sent ${d.title.isEmpty ? 'a document' : d.title}'),
+      for (final h in _history)
+        (h.decidedAt ?? h.createdAt,
+            '${h.title.isEmpty ? 'A document' : h.title} from ${h.partnerName}: '
+                '${h.statusLabel.toLowerCase()}'),
+    ]..sort((a, b) => b.$1.compareTo(a.$1));
+    return out.take(10).toList();
+  }
+
+  static String _day(DateTime d) {
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    final l = d.toLocal();
+    return '${l.day} ${months[l.month - 1]} ${l.year}';
+  }
 
   Widget _tabList(List<Widget> children) => RefreshIndicator(
         onRefresh: _load,
@@ -320,8 +427,34 @@ class _PartnersScreenState extends State<PartnersScreen>
             action: 'Manage',
             onTap: () => tabs.animateTo(2),
           ),
+          if (_support)
+            _CountCard(
+              label: 'Open messages to Tijori',
+              count: _threads.where((t) => t.isOpen).length,
+              action: 'Contacts & Grievance',
+              onTap: () => tabs.animateTo(5),
+            ),
         ],
       ),
+      if (_activity.isNotEmpty) ...[
+        const SizedBox(height: 20),
+        const _SectionTitle('Recent activity'),
+        Surface(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          child: Column(
+            children: [
+              for (final (at, what) in _activity)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(what),
+                  trailing: Text(_day(at),
+                      style: const TextStyle(color: TijoriTheme.muted)),
+                ),
+            ],
+          ),
+        ),
+      ],
       const SizedBox(height: 20),
       _TijoriIdPanel(
         tijoriId: _tijoriId,
@@ -338,22 +471,255 @@ class _PartnersScreenState extends State<PartnersScreen>
   }
 
   List<Widget> _receivedTab() {
-    if (_received.isEmpty) {
-      return const [
-        _EmptyCard(
+    final state = context.read<AppState>();
+    return [
+      if (_received.isEmpty)
+        const _EmptyCard(
           'Nothing waiting. Documents partners send you appear here for you '
           'to check before anything is saved.',
+        )
+      else
+        for (final item in _received)
+          _ReceivedCard(
+            item: item,
+            busy: _busyId == item.id,
+            onApprove: () => _approve(item),
+            onReject: () => _reject(item),
+            onReport: () => _report(item.partnerId, item.partnerName),
+          ),
+      const SizedBox(height: 24),
+      const _SectionTitle('History'),
+      const Text(
+        'What you decided in the last 12 months. The documents themselves '
+        "aren't kept here: saved ones are in your vault, the rest were "
+        'deleted.',
+        style: TextStyle(color: TijoriTheme.muted),
+      ),
+      const SizedBox(height: 10),
+      if (_history.isEmpty)
+        const _EmptyCard('Nothing yet.')
+      else
+        Surface(
+          key: const ValueKey('delivery-history'),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          child: Column(
+            children: [
+              for (final h in _history)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(h.title.isEmpty
+                      ? state.categoryName(h.category)
+                      : h.title),
+                  subtitle: Text([
+                    'From ${h.partnerName}',
+                    if (h.sentBy.isNotEmpty) 'sent by ${h.sentBy}',
+                    if (h.files > 0) '${h.files} file${h.files == 1 ? '' : 's'}',
+                    _day(h.createdAt),
+                  ].join(' · ')),
+                  trailing: Text(h.statusLabel,
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
+            ],
+          ),
+        ),
+    ];
+  }
+
+  // ------------------------------------------------------ privacy & consent
+
+  List<Widget> _privacyTab() => [
+        const Text(
+          'Each time you accept, decline, block or disconnect a partner, '
+          'Tijori records your choice and the notice you saw.',
+          style: TextStyle(color: TijoriTheme.muted, height: 1.4),
+        ),
+        const SizedBox(height: 12),
+        const Surface(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('The notice you agree to when connecting',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+              SizedBox(height: 6),
+              Text(partnerConnectNotice),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        const _SectionTitle('Your partner decisions'),
+        if (_consents.isEmpty)
+          const _EmptyCard('No decisions yet.')
+        else
+          Surface(
+            key: const ValueKey('partner-consents'),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            child: Column(
+              children: [
+                for (final (connectionId, action, at) in _consents)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(_connectionName(connectionId)),
+                    subtitle: Text(_day(at)),
+                    trailing: Text(switch (action) {
+                      'granted' => 'Accepted',
+                      'refused' => 'Declined or blocked',
+                      'withdrawn' => 'Disconnected or blocked',
+                      _ => action,
+                    }),
+                  ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 16),
+        Card(
+          margin: EdgeInsets.zero,
+          child: ListTile(
+            leading: const Icon(Icons.fact_check_outlined,
+                color: TijoriTheme.accent),
+            title: const Text('Your consents'),
+            subtitle: const Text(
+                'Everything you agreed to, and email offers on or off'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _push(const YourConsentsScreen()),
+          ),
         ),
       ];
-    }
-    return [
-      for (final item in _received)
-        _ReceivedCard(
-          item: item,
-          busy: _busyId == item.id,
-          onApprove: () => _approve(item),
-          onReject: () => _reject(item),
+
+  String _connectionName(String connectionId) =>
+      _connections.where((c) => c.id == connectionId).firstOrNull?.partnerName ??
+      'A partner';
+
+  // ------------------------------------------------------------ your rights
+
+  List<Widget> _rightsTab() => [
+        const Text(
+          'Your rights over your data: access, correction, erasure, '
+          'withdrawing consent and nominating someone.',
+          style: TextStyle(color: TijoriTheme.muted, height: 1.4),
         ),
+        const SizedBox(height: 12),
+        if (_support)
+          Card(
+            margin: EdgeInsets.zero,
+            child: ListTile(
+              leading: const Icon(Icons.gavel_outlined,
+                  color: TijoriTheme.accent),
+              title: const Text('Your rights with Tijori'),
+              subtitle: const Text(
+                  'Do it now in the app, or send a request'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _push(const YourRightsScreen()),
+            ),
+          )
+        else
+          const _EmptyCard(
+            'To use a right with Tijori, write to our Grievance Officer at '
+            '$grievanceOfficerEmail.',
+          ),
+        const SizedBox(height: 16),
+        const _SectionTitle('Rights with a firm'),
+        const Text(
+          'For data a firm received from you, contact the firm directly. '
+          'Its privacy and grievance contacts are in Contacts & Grievance.',
+          style: TextStyle(color: TijoriTheme.muted),
+        ),
+      ];
+
+  // --------------------------------------------------- contacts & grievance
+
+  List<Widget> _contactsTab() {
+    final firms = _connections
+        .where((c) => c.contacts.isNotEmpty || c.isActive)
+        .toList();
+    return [
+      const _SectionTitle('Tijori'),
+      Surface(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Grievance Officer',
+                style: TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            const SelectableText(
+                '$grievanceOfficerName · $grievanceOfficerEmail'),
+            const SizedBox(height: 4),
+            const Text(grievanceResponseNote,
+                style: TextStyle(color: TijoriTheme.muted)),
+            if (_support) ...[
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                key: const ValueKey('open-messages'),
+                onPressed: _openMessages,
+                icon: const Icon(Icons.mail_outline),
+                label: Text('Messages to Tijori${_badge(_replies)}'),
+              ),
+            ],
+          ],
+        ),
+      ),
+      const SizedBox(height: 20),
+      const _SectionTitle('Firms'),
+      const Text('Details given by the firm. Tijori has not checked them.',
+          style: TextStyle(color: TijoriTheme.muted)),
+      const SizedBox(height: 10),
+      if (firms.isEmpty)
+        const _EmptyCard('No firms yet.')
+      else
+        for (final c in firms)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Surface(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(c.partnerName,
+                      style: const TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w700)),
+                  Text('${c.kindLabel} · ${c.statusLabel}',
+                      style: const TextStyle(color: TijoriTheme.muted)),
+                  const SizedBox(height: 6),
+                  if (c.contacts.isEmpty)
+                    const Text('This firm has not given contact details yet.',
+                        style: TextStyle(color: TijoriTheme.muted))
+                  else
+                    for (final e in c.contacts.entries)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: SelectableText.rich(TextSpan(children: [
+                          TextSpan(
+                              text:
+                                  '${PartnerConnection.contactLabels[e.key] ?? e.key}: ',
+                              style:
+                                  const TextStyle(color: TijoriTheme.muted)),
+                          TextSpan(text: e.value),
+                        ])),
+                      ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Wrap(spacing: 8, children: [
+                      if (_support)
+                        TextButton(
+                          onPressed: () async {
+                            await Navigator.of(context).push(MaterialPageRoute(
+                                builder: (_) => NewSupportMessageScreen(
+                                    firms: _knownFirms,
+                                    kind: 'partner',
+                                    firmId: c.partnerId)));
+                            await _load();
+                          },
+                          child: const Text('Tell Tijori about a problem'),
+                        ),
+                      TextButton(
+                        onPressed: () => _report(c.partnerId, c.partnerName,
+                            canBlock: c.status != 'blocked'),
+                        child: const Text('Report'),
+                      ),
+                    ]),
+                  ),
+                ],
+              ),
+            ),
+          ),
     ];
   }
 
@@ -370,6 +736,7 @@ class _PartnersScreenState extends State<PartnersScreen>
             connection: c,
             busy: _busyId == c.id,
             actions: const [
+              ('Report', 'report', false),
               ('Block', 'block', false),
               ('Decline', 'decline', false),
               ('Accept', 'accept', true),
@@ -386,6 +753,7 @@ class _PartnersScreenState extends State<PartnersScreen>
             connection: c,
             busy: _busyId == c.id,
             actions: const [
+              ('Report', 'report', false),
               ('Block', 'block', false),
               ('Disconnect', 'disconnect', false),
             ],
@@ -399,6 +767,7 @@ class _PartnersScreenState extends State<PartnersScreen>
             connection: c,
             busy: _busyId == c.id,
             actions: [
+              ('Report', 'report', false),
               if (c.status != 'blocked') ('Block', 'block', false),
             ],
             onAction: (a) => _decide(c, a),
@@ -616,12 +985,14 @@ class _ReceivedCard extends StatefulWidget {
     required this.busy,
     required this.onApprove,
     required this.onReject,
+    required this.onReport,
   });
 
   final InboxItem item;
   final bool busy;
   final VoidCallback onApprove;
   final VoidCallback onReject;
+  final VoidCallback onReport;
 
   @override
   State<_ReceivedCard> createState() => _ReceivedCardState();
@@ -630,6 +1001,7 @@ class _ReceivedCard extends StatefulWidget {
 class _ReceivedCardState extends State<_ReceivedCard> {
   Map<String, String>? _details;
   List<String>? _fileNames;
+  String? _forPerson;
   bool _opening = false;
 
   Future<void> _preview() async {
@@ -643,10 +1015,12 @@ class _ReceivedCardState extends State<_ReceivedCard> {
       final names = [
         for (final f in item.files) await state.openDeliveryFileName(item, f),
       ];
+      final forPerson = await state.openDeliveryForPerson(item);
       if (mounted) {
         setState(() {
           _details = details;
           _fileNames = names;
+          _forPerson = forPerson;
         });
       }
     } finally {
@@ -715,6 +1089,11 @@ class _ReceivedCardState extends State<_ReceivedCard> {
               'From ${item.partnerName} · ${state.categoryName(item.category)}',
               style: const TextStyle(color: TijoriTheme.muted),
             ),
+            if (item.sentBy.isNotEmpty)
+              Text(
+                'Sent by ${item.sentBy} (name given by the firm)',
+                style: const TextStyle(color: TijoriTheme.muted, fontSize: 13),
+              ),
             const SizedBox(height: 6),
             Wrap(
               spacing: 6,
@@ -749,6 +1128,18 @@ class _ReceivedCardState extends State<_ReceivedCard> {
                 label: Text(_opening ? 'Opening…' : 'Preview'),
               )
             else ...[
+              if (_forPerson != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Text.rich(TextSpan(children: [
+                    const TextSpan(
+                        text: 'For: ',
+                        style: TextStyle(color: TijoriTheme.muted)),
+                    TextSpan(
+                        text: _forPerson,
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                  ])),
+                ),
               for (final e in details.entries)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 3),
@@ -775,14 +1166,20 @@ class _ReceivedCardState extends State<_ReceivedCard> {
                 ),
             ],
             const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+            // Wraps onto two lines on narrow phones.
+            OverflowBar(
+              alignment: MainAxisAlignment.end,
+              overflowAlignment: OverflowBarAlignment.end,
+              spacing: 4,
               children: [
+                TextButton(
+                  onPressed: widget.busy ? null : widget.onReport,
+                  child: const Text('Report'),
+                ),
                 TextButton(
                   onPressed: widget.busy ? null : widget.onReject,
                   child: const Text('Reject'),
                 ),
-                const SizedBox(width: 8),
                 FilledButton(
                   onPressed: widget.busy ? null : widget.onApprove,
                   child: Text(widget.busy ? 'Saving…' : 'Approve'),
@@ -796,12 +1193,104 @@ class _ReceivedCardState extends State<_ReceivedCard> {
   }
 }
 
+/// Report a firm: a reason, an optional note, and Block in the same step.
+/// Returns (reason, note, block).
+class _ReportDialog extends StatefulWidget {
+  const _ReportDialog({required this.partnerName, required this.canBlock});
+  final String partnerName;
+  final bool canBlock;
+
+  @override
+  State<_ReportDialog> createState() => _ReportDialogState();
+}
+
+class _ReportDialogState extends State<_ReportDialog> {
+  String? _reason;
+  bool _block = false;
+  final _note = TextEditingController();
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      key: const ValueKey('report-dialog'),
+      title: Text('Report ${widget.partnerName}'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text("Tijori's team reviews reports and can suspend a firm."),
+            const SizedBox(height: 8),
+            RadioGroup<String>(
+              groupValue: _reason,
+              onChanged: (v) => setState(() => _reason = v),
+              child: Column(
+                children: [
+                  for (final e in partnerReportReasons.entries)
+                    RadioListTile<String>(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: e.key,
+                      title: Text(e.value),
+                    ),
+                ],
+              ),
+            ),
+            TextField(
+              controller: _note,
+              maxLength: 1000,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                  labelText: 'What happened (optional)',
+                  helperText: supportReadableWarning,
+                  helperMaxLines: 3),
+            ),
+            if (widget.canBlock) ...[
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _block,
+                onChanged: (v) => setState(() => _block = v ?? false),
+                title: Text('Also block ${widget.partnerName}'),
+                subtitle: const Text(
+                    "They can't send you anything or ask to connect again. "
+                    'Anything they sent that is still waiting is deleted.'),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel')),
+        FilledButton(
+          onPressed: _reason == null
+              ? null
+              : () => Navigator.pop(
+                  context, (_reason!, _note.text.trim(), _block)),
+          child: Text(_block ? 'Report and block' : 'Report'),
+        ),
+      ],
+    );
+  }
+}
+
 /// Where to save an approved document: one of the user's own families, and
 /// a category this partner may send to. Returns (family id, category id).
 class _ApproveSheet extends StatefulWidget {
-  const _ApproveSheet({required this.item, required this.state});
+  const _ApproveSheet(
+      {required this.item, required this.state, this.forPerson});
   final InboxItem item;
   final AppState state;
+
+  /// Who the firm says it is for (opened on this device), if it said.
+  final String? forPerson;
 
   @override
   State<_ApproveSheet> createState() => _ApproveSheetState();
@@ -825,10 +1314,24 @@ class _ApproveSheetState extends State<_ApproveSheet> {
         : allowed.first;
   }
 
+  /// The family the named person belongs to: the active family when one of
+  /// its people has that name (only the active family's people are loaded).
+  String? get _personFamily {
+    final name = widget.forPerson?.trim().toLowerCase();
+    final active = widget.state.activeFamily;
+    if (name == null || name.isEmpty || active == null || active.isGuest) {
+      return null;
+    }
+    final match = widget.state.contacts
+        .any((c) => c.name.trim().toLowerCase() == name);
+    return match ? active.id : null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
     final own = state.families.where((f) => !f.isGuest).toList();
+    final personFamily = _personFamily;
     return Padding(
       padding: EdgeInsets.fromLTRB(
           20, 20, 20, 20 + MediaQuery.of(context).viewInsets.bottom),
@@ -844,6 +1347,18 @@ class _ApproveSheetState extends State<_ApproveSheet> {
             '${widget.item.partnerName} gets no access to it.',
             style: const TextStyle(color: TijoriTheme.muted),
           ),
+          if (widget.forPerson != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              personFamily == null
+                  ? '${widget.item.partnerName} says this is for '
+                      '${widget.forPerson}.'
+                  : '${widget.item.partnerName} says this is for '
+                      '${widget.forPerson}, who is in your '
+                      '${state.activeFamily!.name} family.',
+              key: const ValueKey('for-person-note'),
+            ),
+          ],
           const SizedBox(height: 16),
           if (own.isEmpty)
             const Text('Create a family first to save documents.')

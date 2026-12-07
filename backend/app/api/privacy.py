@@ -98,6 +98,9 @@ def list_consent(
             "event_timestamp": r.at_iso or r.at.isoformat(),
             "recipient": recipients.get(r.recipient_account_id or ""),
             "supersedes_event_id": r.supersedes_event_id,
+            # The share or partner connection the event is about (ADR-017
+            # slice 2: Partners → Privacy & Consent).
+            "relationship_id": r.share_grant_id,
         }
         for r in rows
     ]

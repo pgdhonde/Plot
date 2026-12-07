@@ -22,6 +22,7 @@ from app.api import (
     records,
     recovery,
     sharing,
+    support,
 )
 from app.core.config import get_settings
 from app.core.proxy import TrustedProxyMiddleware
@@ -180,6 +181,13 @@ def create_app() -> FastAPI:
         deliveries.router,
         prefix=prefix,
         tags=["deliveries"],
+    )
+
+    # Messages and rights requests to Tijori (ADR-017 slice 2)
+    app.include_router(
+        support.router,
+        prefix=prefix,
+        tags=["support"],
     )
 
     # Recovery with backup codes (ADR-006)

@@ -1067,6 +1067,15 @@ class Partner(Base):
     allowed_categories: Mapped[list] = mapped_column(JSON, default=list)
     status: Mapped[str] = mapped_column(String, default="active")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    # ADR-017 slice 2: the firm's directory entry, entered by the Tijori team
+    # (update-partner) and shown to connected customers as "Details given by
+    # the firm". Business contacts only.
+    contact_phone: Mapped[str] = mapped_column(String(40), default="")
+    contact_email: Mapped[str] = mapped_column(String(120), default="")
+    website: Mapped[str] = mapped_column(String(200), default="")
+    address: Mapped[str] = mapped_column(String(300), default="")
+    privacy_contact: Mapped[str] = mapped_column(String(200), default="")
+    grievance_contact: Mapped[str] = mapped_column(String(200), default="")
 
 
 class PartnerDelivery(Base):
@@ -1100,6 +1109,13 @@ class PartnerDelivery(Base):
     files_expected: Mapped[int] = mapped_column(Integer, default=0)
     # When the "will be deleted soon" reminder was sent (once per delivery).
     reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # ADR-017 slice 2. The staff member who sent it, as the partner names
+    # them (readable by the server; not verified by Tijori).
+    sent_by: Mapped[str] = mapped_column(String(100), default="")
+    # Who the delivery is for, sealed to the customer like a field
+    # ({ciphertext, nonce, wrapped_dek, key_version}); the server can't read
+    # it. Erased with the fields.
+    for_person: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class PartnerConnection(Base):
@@ -1143,6 +1159,81 @@ class DeliveryAttachment(Base):
     content_nonce: Mapped[bytes] = mapped_column(LargeBinary)
     content_wrapped_dek: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class PartnerReport(Base):
+    """A customer's report about a partner firm (ADR-017 slice 2). Deleted
+    with the customer's account."""
+
+    __tablename__ = "partner_reports"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    partner_id: Mapped[str] = mapped_column(ForeignKey("partners.id"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    reason: Mapped[str] = mapped_column(String(32))
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+# =============================================================================
+# Messages and rights requests to Tijori (ADR-017 slice 2)
+# =============================================================================
+#
+# Readable by Tijori's team by design: the app says so before sending. When
+# the account is deleted, formal grievances and rights requests are kept for
+# three years as a legal record (user_id cleared, email kept); everything
+# else is deleted with the account.
+
+
+class SupportThread(Base):
+    __tablename__ = "support_threads"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    # MSG-xxxxxx, shown to the customer and used by the support commands.
+    reference: Mapped[str] = mapped_column(String(16), unique=True, index=True)
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    email: Mapped[str] = mapped_column(String(320))
+    # general | privacy | grievance | partner
+    kind: Mapped[str] = mapped_column(String(16))
+    subject: Mapped[str] = mapped_column(String(120))
+    # The firm a "partner" message is about, if any.
+    partner_id: Mapped[str | None] = mapped_column(ForeignKey("partners.id"), nullable=True)
+    # sent | received | responded | resolved
+    status: Mapped[str] = mapped_column(String(16), default="sent", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    # Set when the account is deleted and this is kept as a legal record.
+    retain_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SupportMessage(Base):
+    __tablename__ = "support_messages"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    thread_id: Mapped[str] = mapped_column(ForeignKey("support_threads.id"), index=True)
+    # customer | tijori
+    sender: Mapped[str] = mapped_column(String(16))
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class RightsRequest(Base):
+    __tablename__ = "rights_requests"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    # DP-xxxxxx
+    reference: Mapped[str] = mapped_column(String(16), unique=True, index=True)
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    email: Mapped[str] = mapped_column(String(320))
+    # access | correction | erasure | nomination
+    right: Mapped[str] = mapped_column(String(16))
+    details: Mapped[str] = mapped_column(Text, default="")
+    # sent | received | responded | resolved
+    status: Mapped[str] = mapped_column(String(16), default="sent", index=True)
+    response: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    retain_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 # =============================================================================

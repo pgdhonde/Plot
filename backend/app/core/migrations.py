@@ -71,10 +71,21 @@ ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("grace_ends_at", "DATETIME"),
         ("grace_from_plan", "VARCHAR(16)"),
     ],
-    # ADR-017 slice 1.
+    # ADR-017 slice 1 and 2.
     "partner_deliveries": [
         ("files_expected", "INTEGER NOT NULL DEFAULT 0"),
         ("reminded_at", "DATETIME"),
+        ("sent_by", "VARCHAR(100) NOT NULL DEFAULT ''"),
+        ("for_person", "JSON"),
+    ],
+    # ADR-017 slice 2: the firm directory.
+    "partners": [
+        ("contact_phone", "VARCHAR(40) NOT NULL DEFAULT ''"),
+        ("contact_email", "VARCHAR(120) NOT NULL DEFAULT ''"),
+        ("website", "VARCHAR(200) NOT NULL DEFAULT ''"),
+        ("address", "VARCHAR(300) NOT NULL DEFAULT ''"),
+        ("privacy_contact", "VARCHAR(200) NOT NULL DEFAULT ''"),
+        ("grievance_contact", "VARCHAR(200) NOT NULL DEFAULT ''"),
     ],
 }
 
@@ -92,6 +103,11 @@ ADDED_TABLES = [
     # ADR-017 slice 1 (files first: they refer to deliveries).
     "delivery_attachments",
     "partner_connections",
+    # ADR-017 slice 2 (messages first: they refer to threads).
+    "partner_reports",
+    "support_messages",
+    "support_threads",
+    "rights_requests",
 ]
 
 

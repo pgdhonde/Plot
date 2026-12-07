@@ -761,6 +761,19 @@ class DeliveryIn(BaseModel):
     # Files sent afterwards, one per request (ADR-017). The customer sees the
     # delivery only once all of them have arrived.
     files_expected: int = Field(default=0, ge=0, le=50)
+    # ADR-017 slice 2. The staff member who sent it, as the firm names them.
+    # Readable by Tijori: a staff name only, never customer data.
+    sent_by: str = Field(default="", max_length=100)
+    # Who it is for (e.g. a family member's name), sealed to the customer
+    # exactly like a field with the key "__for_person". Needs envelope v2.
+    for_person: "SealedPerson | None" = None
+
+
+class SealedPerson(BaseModel):
+    ciphertext: str = Field(min_length=1, max_length=4 * 1024)
+    nonce: str = Field(min_length=1, max_length=64)
+    wrapped_dek: str = Field(min_length=1, max_length=512)
+    key_version: int = Field(default=2, ge=2, le=2)
 
 
 class DeliveryReceipt(BaseModel):
@@ -814,6 +827,8 @@ class PartnerConnectionOut(BaseModel):
     status: str
     requested_at: str
     decided_at: str | None = None
+    # ADR-017 slice 2: the firm's directory entry ("Details given by the firm").
+    contacts: dict[str, str] = {}
 
 
 class PartnerConnectionDecisionIn(BaseModel):
@@ -846,6 +861,82 @@ class InboxItemOut(BaseModel):
     partner_categories: list[str] = []
     connected: bool = False
     files: list[DeliveryFileOut] = []
+    # ADR-017 slice 2
+    sent_by: str = ""
+    for_person: SealedPerson | None = None
+
+
+class DeliveryHistoryOut(BaseModel):
+    """A decided delivery in Received documents → History. Metadata only:
+    the content was erased when it was decided."""
+
+    id: str
+    partner_name: str
+    partner_kind: str
+    category: str
+    title_meta: str
+    sent_by: str
+    files: int
+    # accepted | rejected | expired | withdrawn
+    status: str
+    created_at: str
+    decided_at: str | None = None
+
+
+class PartnerReportIn(BaseModel):
+    reason: Literal["spam", "impersonation", "wrong_request", "other"]
+    note: str = Field(default="", max_length=1000)
+    # Block the firm in the same step.
+    block: bool = False
+    # The notice shown with Block (needed when block is true).
+    notice_version: str | None = Field(default=None, max_length=40)
+    notice_hash: str | None = Field(default=None, max_length=64)
+
+
+class SupportThreadIn(BaseModel):
+    kind: Literal["general", "privacy", "grievance", "partner"]
+    subject: str = Field(min_length=1, max_length=120)
+    body: str = Field(min_length=1, max_length=5000)
+    partner_id: str | None = Field(default=None, max_length=64)
+
+
+class SupportMessageIn(BaseModel):
+    body: str = Field(min_length=1, max_length=5000)
+
+
+class SupportMessageOut(BaseModel):
+    sender: str
+    body: str
+    created_at: str
+
+
+class SupportThreadOut(BaseModel):
+    id: str
+    reference: str
+    kind: str
+    subject: str
+    partner_id: str | None = None
+    partner_name: str | None = None
+    status: str
+    created_at: str
+    updated_at: str
+    messages: list[SupportMessageOut] = []
+
+
+class RightsRequestIn(BaseModel):
+    right: Literal["access", "correction", "erasure", "nomination"]
+    details: str = Field(min_length=1, max_length=5000)
+
+
+class RightsRequestOut(BaseModel):
+    id: str
+    reference: str
+    right: str
+    details: str
+    status: str
+    response: str
+    created_at: str
+    updated_at: str
 
 
 class InboxAcceptIn(BaseModel):

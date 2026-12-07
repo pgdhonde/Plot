@@ -174,6 +174,9 @@ HANDLED_USER_COLUMNS = {
     ("notification_preferences", "user_id"),
     ("partner_connections", "user_id"),
     ("partner_deliveries", "recipient_user_id"),
+    ("partner_reports", "user_id"),
+    ("rights_requests", "user_id"),  # kept 3 years without the account id
+    ("support_threads", "user_id"),  # grievances kept 3 years, others deleted
     ("plan_keep_choices", "owner_user_id"),
     ("play_purchases", "user_id"),
     ("push_tokens", "user_id"),

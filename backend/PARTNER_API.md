@@ -70,7 +70,10 @@ Idempotency-Key: 0f1e2d3c4b5a69788796a5b4c3d2e1f0
     {"field_key": "Acknowledgement no.", "ciphertext": "…", "nonce": "…",
      "wrapped_dek": "…", "key_version": 2}
   ],
-  "files_expected": 2
+  "files_expected": 2,
+  "sent_by": "Priya S., Tax team",
+  "for_person": {"ciphertext": "…", "nonce": "…", "wrapped_dek": "…",
+                 "key_version": 2}
 }
 ```
 
@@ -96,6 +99,13 @@ POST /api/v1/partner/deliveries/0f1e2d3c4b5a69788796a5b4c3d2e1f0/files
   visible before decryption — **never put names, numbers or other personal
   data in them**. File names are encrypted.
 - Retrying a delivery with the same `Idempotency-Key` returns the original.
+- Optional (slice 2): `sent_by` is the staff member who sent it (up to 100
+  characters). **Tijori can read it** and shows it as "name given by the
+  firm": a staff name only, never customer data. `for_person` says who the
+  document is for (for example a family member's name). It is **sealed** to
+  the customer exactly like a field with the key `__for_person` (context
+  `dlv:<delivery id>|fld:__for_person`, envelope v2, so `id` is required);
+  Tijori can't read it. The customer's app uses it to suggest where to save.
 
 Limits: 40 fields, 64 KB per field, 256 KB per delivery request; 10 files,
 10 MB each; images (JPEG, PNG, WebP, HEIC), PDF and voice notes (audio/mp4).

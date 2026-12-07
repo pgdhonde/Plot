@@ -384,6 +384,62 @@ Web (app.tijori.in): menu entry **Partners**, laid out as the mockup.
 3. **API integrations and partner billing:** builder API migration, any
    public API on demand, partner pricing (links to the pricing ADR).
 
+## Slice 2: customer side without firm keys (approved 2026-12-07)
+**Why now:** the partner server and firm keys aren't ready, but most of the
+customer side doesn't need them. This slice builds only those parts. **Not
+in this slice:** firm key fingerprints and pinning (decision 5), messages
+and rights requests to firms (decision 9), and Partner Requests, sharing and
+Shared Documents (decision 8, phase 2). These wait for firm keys and the
+independent cryptography review. Nothing in this slice sends customer data
+to a firm.
+
+**Risk:** no change to encryption, keys or the vault. It adds personal data
+**readable by Tijori** (messages and rights requests to Tijori, firm
+reports), so the Privacy Policy and Play Data safety (Other in-app messages)
+are updated before it is switched on in production.
+
+**Built:**
+1. **Customer Portal:** web tabs (Overview, Received documents, Privacy &
+   Consent, Your rights, Contacts & Grievance); on the phone, More →
+   Partners as a list with badges.
+2. **Received documents:** optional `sent_by` (staff name, readable by the
+   server, shown as "Name given by the firm"); optional `for_person` (sealed
+   to the customer, used to suggest a family member); **12 months of
+   history**, metadata only.
+3. **Firm directory:** contact, privacy and grievance details entered by the
+   Tijori team (`update-partner`), shown as "Details given by the firm".
+4. **Report a firm:** reason and optional note, audited, Grievance Officer
+   alerted; optional Block in the same step; suspension via
+   `revoke-partner`.
+5. **Messages to Tijori:** general, privacy concern, formal grievance,
+   problem with a firm. MSG-xxxxxx reference and status; the one-month
+   response time; warning that Tijori's team can read them; 10 new threads
+   per day per account. Handled with `support-*` commands; the Grievance
+   Officer's email alert carries **only the reference and type**.
+6. **Your rights** (to Tijori): each right first links to its self-service
+   screen; otherwise a request with a DP-xxxxxx reference. **Nomination is
+   request-only** until a nomination feature exists (it needs a legal
+   process for death and incapacity). Requests to firms wait for decision 9.
+7. **Privacy & Consent:** the partner decisions from the consent ledger,
+   with links to Your consents.
+
+**Switches:** partner parts use `TIJORI_PARTNER_API` and the app's
+`TIJORI_PARTNERS`; messages and rights use the new **`TIJORI_SUPPORT`**
+(off|on) and also appear under More → Privacy & Data Controls for every
+customer. All are off in production.
+
+**Schema:** new tables `support_threads`, `support_messages`,
+`rights_requests`, `partner_reports`; new columns on `partners` (contacts)
+and `partner_deliveries` (`sent_by`, `for_person`).
+
+**Retention:** on account deletion, formal grievances and rights requests
+are **kept for 3 years** as a legal record, with the account's email address
+(pending the legal adviser's confirmation); other messages and reports are
+deleted with the account. Received documents history is kept for 12 months.
+
+**Rollback:** switches off → routes return 404 and the sections disappear;
+data is kept.
+
 ## Independent approvals and date
 Accepted in principle by the product owner on 2026-12-02 (status stays
 Proposed until the reviews below).

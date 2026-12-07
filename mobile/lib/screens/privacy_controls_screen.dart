@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../core/privacy_controls_text.dart';
+import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/tijori_ui.dart';
+import 'support_screens.dart';
 import 'your_consents_screen.dart';
 
 const _sectionIcons = [
@@ -79,6 +82,8 @@ class PrivacyControlsScreen extends StatelessWidget {
                         builder: (_) => const YourConsentsScreen())),
                   ),
                 ),
+                // ADR-017 slice 2: only when the server has them on.
+                const _SupportEntries(),
                 const SizedBox(height: 18),
                 const Overline('Your information & choices'),
                 const SizedBox(height: 8),
@@ -115,6 +120,66 @@ class PrivacyControlsScreen extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Your rights and Messages to Tijori (ADR-017 slice 2), shown only when the
+/// server has them switched on (TIJORI_SUPPORT).
+class _SupportEntries extends StatefulWidget {
+  const _SupportEntries();
+
+  @override
+  State<_SupportEntries> createState() => _SupportEntriesState();
+}
+
+class _SupportEntriesState extends State<_SupportEntries> {
+  @override
+  void initState() {
+    super.initState();
+    context.read<AppState>().checkSupportAvailable().catchError((_) => false);
+  }
+
+  void _open(Widget screen) =>
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+
+  @override
+  Widget build(BuildContext context) {
+    if (context.watch<AppState>().supportAvailable != true) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Card(
+        margin: EdgeInsets.zero,
+        child: Column(
+          children: [
+            ListTile(
+              key: const ValueKey('privacy-your-rights'),
+              leading:
+                  const Icon(Icons.gavel_outlined, color: TijoriTheme.accent),
+              title: const Text('Your rights',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text(
+                  'Access, correction, erasure and nomination requests'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _open(const YourRightsScreen()),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              key: const ValueKey('privacy-messages'),
+              leading:
+                  const Icon(Icons.mail_outline, color: TijoriTheme.accent),
+              title: const Text('Messages to Tijori',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text(
+                  'Questions, privacy concerns and grievances'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _open(const MessagesToTijoriScreen()),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -69,6 +69,7 @@ from app.models import (
     WrappedDEK,
 )
 from app.services.attachment_shares import drop_wraps_for_attachments, drop_wraps_for_keys
+from app.services import support
 from app.services.audit import record_event
 
 
@@ -231,6 +232,9 @@ def delete_account(db: Session, user: User) -> dict[str, int]:
     )
     db.execute(delete(PartnerDelivery).where(PartnerDelivery.recipient_user_id == user_id))
     db.execute(delete(PartnerConnection).where(PartnerConnection.user_id == user_id))
+    # ADR-017 slice 2: formal grievances and rights requests are kept for 3
+    # years without the account id; other messages and firm reports go.
+    support.on_account_deleted(db, user_id)
     # Files they uploaded to other people's records are theirs too.
     drop_wraps_for_attachments(
         db, select(RecordAttachment.id).where(RecordAttachment.uploaded_by == user_id)
