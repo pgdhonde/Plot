@@ -753,8 +753,10 @@ class DeliveryIn(BaseModel):
     # value to this delivery before it is sent (ADR-017). Optional for v1.
     id: ClientId | None = None
     tijori_id: str = Field(min_length=6, max_length=32)
-    category: str = Field(min_length=1, max_length=40)
-    subtype_meta: str = Field(default="", max_length=80)
+    # Fixed codes from GET /partner/categories (ADR-021), e.g. "0019" and
+    # "0019-00001". The server stores the app's own category and sub-type.
+    category_code: str = Field(pattern=r"^\d{4}$")
+    subtype_code: str = Field(pattern=r"^\d{4}-\d{5}$")
     # Shown in the inbox before the user decrypts; must not contain secrets.
     title_meta: str = Field(default="", max_length=120)
     fields: list[SealedField] = Field(default=[])

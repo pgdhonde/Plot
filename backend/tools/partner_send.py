@@ -7,9 +7,12 @@ deliver them (ADR-017 slice 1).
     # Ask the customer to connect (they accept in Tijori → Partners)
     python tools/partner_send.py connect https://api.tijori.ai TJ-ABCDE-12345
 
-    # Send details and files
-    python tools/partner_send.py send https://api.tijori.ai TJ-ABCDE-12345 tax \
-        "Income tax return" "ITR FY 2025-26" \
+    # List the category and sub-type codes you may use (ADR-021)
+    python tools/partner_send.py categories https://api.tijori.ai
+
+    # Send details and files (codes: Income tax → Income Tax Return)
+    python tools/partner_send.py send https://api.tijori.ai TJ-ABCDE-12345 0019 \
+        0019-00001 "ITR FY 2025-26" \
         "Assessment year=2026-27" "Acknowledgement no.=123456789012345" \
         --file itr-v.pdf --file computation.pdf
 
@@ -138,7 +141,18 @@ def connect(base: str, tijori_id: str) -> int:
     return 0
 
 
-def send(base: str, tijori_id: str, category: str, subtype: str, title: str,
+def categories(base: str) -> int:
+    with _client(base) as client:
+        r = client.get("/partner/categories")
+        r.raise_for_status()
+        for c in r.json():
+            print(f"{c['code']}  {c['name']}")
+            for s in c["subtypes"]:
+                print(f"  {s['code']}  {s['name']}")
+    return 0
+
+
+def send(base: str, tijori_id: str, category_code: str, subtype_code: str, title: str,
          pairs: list[str], files: list[str]) -> int:
     delivery_id = uuid.uuid4().hex
     with _client(base) as client:
@@ -152,8 +166,8 @@ def send(base: str, tijori_id: str, category: str, subtype: str, title: str,
             json={
                 "id": delivery_id,
                 "tijori_id": tijori_id,
-                "category": category,
-                "subtype_meta": subtype,
+                "category_code": category_code,
+                "subtype_code": subtype_code,
                 "title_meta": title,
                 "fields": fields,
                 "files_expected": len(files),
@@ -176,13 +190,15 @@ def send(base: str, tijori_id: str, category: str, subtype: str, title: str,
 def main(argv: list[str]) -> int:
     if len(argv) >= 3 and argv[0] == "connect":
         return connect(argv[1], argv[2])
+    if len(argv) >= 2 and argv[0] == "categories":
+        return categories(argv[1])
     if len(argv) >= 6 and argv[0] == "send":
         rest = argv[1:]
         files = [rest[i + 1] for i, a in enumerate(rest) if a == "--file" and i + 1 < len(rest)]
         plain = [a for i, a in enumerate(rest)
                  if a != "--file" and (i == 0 or rest[i - 1] != "--file")]
-        base, tijori_id, category, subtype, title, *pairs = plain
-        return send(base, tijori_id, category, subtype, title, pairs, files)
+        base, tijori_id, category_code, subtype_code, title, *pairs = plain
+        return send(base, tijori_id, category_code, subtype_code, title, pairs, files)
     print(__doc__)
     return 2
 

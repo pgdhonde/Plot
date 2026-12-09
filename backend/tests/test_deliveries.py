@@ -54,8 +54,9 @@ def _deliver(client, partner_hdr, tijori_id, idem="idem-0001", category="legal",
         "/api/v1/partner/deliveries",
         json={
             "tijori_id": tijori_id,
-            "category": category,
-            "subtype_meta": "Property documents",
+            # ADR-021 codes: Legal documents → Agreement / Contract.
+            "category_code": {"legal": "0016", "bank": "0001"}[category],
+            "subtype_code": {"legal": "0016-00001", "bank": "0001-00001"}[category],
             "title_meta": "Sale deed",
             "fields": fields,
         },

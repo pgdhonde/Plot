@@ -69,10 +69,9 @@ from app.schemas import (
     DeliveryHistoryOut,
     TijoriIdOut,
 )
-from app.services import consent_ledger, support
+from app.services import category_codes, consent_ledger, support
 from app.services.audit import record_event
 from app.services.authz import require_membership
-from app.services.categories import CATEGORY_IDS
 from app.services.keys import trusted_key
 from app.services.partner_inbox import WAITING, aware, erase, expire_due
 from app.services.partner_inbox import now as _now
@@ -265,6 +264,12 @@ def _receipt(db: Session, d: PartnerDelivery) -> DeliveryReceipt:
     )
 
 
+@router.get("/partner/categories")
+def partner_categories(partner: Partner = Depends(get_partner)) -> list[dict]:
+    """The category and sub-type codes this partner may send (ADR-021)."""
+    return category_codes.catalogue(list(partner.allowed_categories or []))
+
+
 @router.post("/partner/deliveries", response_model=DeliveryReceipt, status_code=201)
 def partner_deliver(
     body: DeliveryIn,
@@ -291,14 +296,17 @@ def partner_deliver(
         _check_base64(SealedField(field_key="__for_person", **body.for_person.model_dump()))
     if body.files_expected > settings.delivery_max_files:
         raise HTTPException(status_code=422, detail="too many files")
-    if body.category not in CATEGORY_IDS:
-        raise HTTPException(status_code=422, detail="unknown category")
-    if body.category not in (partner.allowed_categories or []):
+    try:
+        category, subtype = category_codes.resolve(body.category_code, body.subtype_code)
+    except category_codes.CodeError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from None
+    if category not in (partner.allowed_categories or []):
         record_event(
             db,
             None,
             "partner.category_denied",
-            {"partner_id": partner.id, "category": body.category},
+            {"partner_id": partner.id, "category": category,
+             "category_code": body.category_code},
         )
         raise HTTPException(status_code=403, detail="category not allowed for this partner")
     for field in body.fields:
@@ -328,8 +336,8 @@ def partner_deliver(
         partner_id=partner.id,
         recipient_user_id=handle.user_id,
         idempotency_key=idempotency_key,
-        category=body.category,
-        subtype_meta=body.subtype_meta,
+        category=category,
+        subtype_meta=subtype,
         title_meta=body.title_meta,
         fields=[f.model_dump() for f in body.fields],
         files_expected=body.files_expected,
@@ -351,7 +359,8 @@ def partner_deliver(
             "partner_id": partner.id,
             "delivery_id": delivery.id,
             "recipient_user_id": handle.user_id,
-            "category": body.category,
+            "category": category,
+            "subtype_code": body.subtype_code,
             "field_count": len(body.fields),
             "files_expected": body.files_expected,
         },

@@ -92,6 +92,10 @@ def _file(size=100, mime="application/pdf", fid=None):
     }
 
 
+# ADR-021: Income tax → Income Tax Return (ITR).
+_CODES = {"tax": {"category_code": "0019", "subtype_code": "0019-00001"}}
+
+
 def _deliver(client, partner, tid, files=0, category="tax", idem=None, with_field=True):
     key = client.get(f"/api/v1/partner/recipients/{tid}/key", headers=partner)
     assert key.status_code == 200, key.text
@@ -102,7 +106,7 @@ def _deliver(client, partner, tid, files=0, category="tax", idem=None, with_fiel
         json={
             "id": uuid.uuid4().hex,
             "tijori_id": tid,
-            "category": category,
+            **_CODES[category],
             "title_meta": "ITR acknowledgement",
             "fields": fields,
             "files_expected": files,
@@ -321,14 +325,14 @@ def test_files_need_a_delivery_id_and_a_limit(client):
     tid = _tijori_id(client, u)
     r = client.post(
         "/api/v1/partner/deliveries",
-        json={"tijori_id": tid, "category": "tax", "files_expected": 1},
+        json={"tijori_id": tid, **_CODES["tax"], "files_expected": 1},
         headers={**partner, "Idempotency-Key": uuid.uuid4().hex},
     )
     assert r.status_code == 422
     assert _deliver(client, partner, tid, files=11).status_code == 422
     r = client.post(
         "/api/v1/partner/deliveries",
-        json={"id": uuid.uuid4().hex, "tijori_id": tid, "category": "tax"},
+        json={"id": uuid.uuid4().hex, "tijori_id": tid, **_CODES["tax"]},
         headers={**partner, "Idempotency-Key": uuid.uuid4().hex},
     )
     assert r.status_code == 422  # nothing to deliver

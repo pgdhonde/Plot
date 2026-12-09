@@ -65,13 +65,17 @@ def _tijori_id(client, u):
     return client.post("/api/v1/me/tijori-id", headers=u["headers"]).json()["tijori_id"]
 
 
+# ADR-021: Income tax → Income Tax Return (ITR).
+_TAX = {"category_code": "0019", "subtype_code": "0019-00001"}
+
+
 def _deliver(client, partner, tid, **extra):
     key = client.get(f"/api/v1/partner/recipients/{tid}/key", headers=partner)
     pub = base64.b64decode(key.json()["public_key"])
     field = DeviceCrypto().encrypt_field("Assessment year", "2025-26", pub)
     return client.post(
         "/api/v1/partner/deliveries",
-        json={"id": uuid.uuid4().hex, "tijori_id": tid, "category": "tax",
+        json={"id": uuid.uuid4().hex, "tijori_id": tid, **_TAX,
               "title_meta": "ITR acknowledgement", "fields": [field], **extra},
         headers={**partner, "Idempotency-Key": uuid.uuid4().hex},
     )
@@ -148,7 +152,7 @@ def test_for_person_rules(client):
     v1 = DeviceCrypto().encrypt_field("Assessment year", "2025-26")
     r = client.post(
         "/api/v1/partner/deliveries",
-        json={"tijori_id": tid, "category": "tax", "fields": [v1], "for_person": person},
+        json={"tijori_id": tid, **_TAX, "fields": [v1], "for_person": person},
         headers={**partner, "Idempotency-Key": uuid.uuid4().hex},
     )
     assert r.status_code == 422
