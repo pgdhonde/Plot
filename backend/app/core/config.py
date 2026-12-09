@@ -110,6 +110,9 @@ class Settings(BaseSettings):
     # file; never in git). Empty = buying is off.
     play_package_name: str = "ai.tijori.tijori"
     play_credentials_file: str = ""
+    # The same key as JSON text, from a secret setting (AWS Secrets Manager,
+    # ADR-019). Wins over the file when both are set.
+    play_credentials_json: str = ""
     # Google's notifications (Pub/Sub push): the push subscription's audience
     # (this server's notifications URL) and the service account it signs as.
     play_notifications_audience: str = ""
@@ -141,6 +144,9 @@ class Settings(BaseSettings):
     # Firebase service-account JSON (Project settings -> Service accounts ->
     # Generate new private key). Keep that file out of git. Empty = push off.
     fcm_credentials_file: str = ""
+    # The same key as JSON text, from a secret setting (ADR-019). Wins over
+    # the file when both are set.
+    fcm_credentials_json: str = ""
 
     # Abuse limits for sending codes (SMS costs money: prevents SMS pumping).
     otp_resend_cooldown_seconds: int = 30

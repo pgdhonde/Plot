@@ -18,10 +18,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
 
 import jwt
 
+from app.core import service_accounts
 from app.core.config import get_settings
 
 log = logging.getLogger("tijori.play")
@@ -67,14 +67,13 @@ class GooglePlayClient:
     # ---- Play Developer API ----
 
     def _credentials(self) -> dict:
-        path = get_settings().play_credentials_file
-        if not path:
+        s = get_settings()
+        creds = service_accounts.load(
+            s.play_credentials_json, s.play_credentials_file, "TIJORI_PLAY_CREDENTIALS"
+        )
+        if creds is None:
             raise PlayNotConfigured("Google Play billing isn't set up on this server")
-        try:
-            return json.loads(Path(path).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            log.error("Play credentials can't be read: check TIJORI_PLAY_CREDENTIALS_FILE")
-            raise PlayNotConfigured("Google Play billing isn't set up on this server") from None
+        return creds
 
     def _access_token(self) -> str:
         with self._lock:

@@ -1,0 +1,9 @@
+# Terraform working files and state (state lives in S3; bootstrap's is local).
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+# Per-person values and the state bucket name.
+terraform.tfvars
+backend.hcl
+*.tfplan

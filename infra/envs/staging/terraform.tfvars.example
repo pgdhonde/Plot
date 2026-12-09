@@ -1,0 +1,32 @@
+# Copy to terraform.tfvars (not in git) and fill in. No secrets here: those
+# go into the tijori/staging/app secret in the AWS console.
+
+alert_email = "you@example.com"
+
+# Commit SHA of an image already pushed to ECR by the Release run (develop).
+image_tag = "0000000000000000000000000000000000000000"
+
+# false until the secrets are filled and the database is copied.
+start_app = false
+
+# true only while copying the Render database (then false again).
+enable_migration_task = false
+
+# Non-secret settings: copy the names and values from the Render staging
+# service's Environment page, then change the addresses to staging.tijori.in.
+# TIJORI_ENVIRONMENT, TIJORI_DATABASE_URL and TIJORI_TRUSTED_PROXY_HOPS are
+# set by Terraform. Remove any line Render doesn't have.
+app_settings = {
+  TIJORI_CORS_ORIGINS                = "https://staging.tijori.in"
+  TIJORI_SMS_ENABLED                 = "false"
+  TIJORI_SMTP_FROM                   = "Tijori <noreply@example.com>"
+  TIJORI_PLANS_ENFORCED              = "true"
+  TIJORI_PLANS_LAUNCHED_ON           = "2026-12-07"
+  TIJORI_PLAY_CANCEL_ON_DELETE       = "on"
+  TIJORI_PLAY_NOTIFICATIONS_AUDIENCE = "https://staging.tijori.in/api/v1/plan/play/notifications"
+  TIJORI_PLAY_NOTIFICATIONS_EMAIL    = "pubsub-push@example.iam.gserviceaccount.com"
+  TIJORI_PARTNER_API                 = "on"
+  TIJORI_SUPPORT                     = "on"
+  TIJORI_GRIEVANCE_EMAIL             = ""
+  TIJORI_PHONE_IDLE_MINUTES          = "15"
+}

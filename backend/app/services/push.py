@@ -16,12 +16,12 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from pathlib import Path
 
 import jwt
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core import service_accounts
 from app.core.config import get_settings
 from app.models import PushToken
 
@@ -55,14 +55,10 @@ _access: dict[str, object] = {"token": None, "expires": 0.0}
 
 
 def _credentials() -> dict | None:
-    path = get_settings().fcm_credentials_file
-    if not path:
-        return None
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        log.error("FCM credentials file can't be read: check TIJORI_FCM_CREDENTIALS_FILE")
-        return None
+    s = get_settings()
+    return service_accounts.load(
+        s.fcm_credentials_json, s.fcm_credentials_file, "TIJORI_FCM_CREDENTIALS"
+    )
 
 
 def _access_token(creds: dict) -> str:

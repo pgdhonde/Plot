@@ -61,6 +61,12 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write # AWS sign-in without stored keys (ADR-019)
+    env:
+      # ADR-019: staging moves to AWS once the repository variable
+      # AWS_STAGING_ROLE_ARN is set; until then it goes to Render as before.
+      # Live stays on Render.
+      TO_AWS: ${{ github.ref == 'refs/heads/develop' && vars.AWS_STAGING_ROLE_ARN != '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -111,6 +117,7 @@ jobs:
       # GHCR_TOKEN: a token with only write:packages. The workflow's own token
       # can't create a package under a personal account.
       - name: Push to GitHub's registry (private)
+        if: env.TO_AWS != 'true'
         env:
           TOKEN: ${{ secrets.GHCR_TOKEN }}
         run: |
@@ -129,6 +136,7 @@ jobs:
       # RENDER_STAGING_DEPLOY_HOOK (staging service). Without the matching
       # one the image is only published.
       - name: Deploy to Render (${{ env.TARGET }})
+        if: env.TO_AWS != 'true'
         env:
           HOOK: ${{ env.TARGET == 'live' && secrets.RENDER_DEPLOY_HOOK || env.TARGET == 'staging' && secrets.RENDER_STAGING_DEPLOY_HOOK || '' }}
         run: |
@@ -139,3 +147,73 @@ jobs:
           IMG=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$IMAGE:${{ github.sha }}")
           curl -fsS -X POST "$HOOK&imgURL=$IMG" -o /dev/null
           echo "Deploy to $TARGET started for $IMAGE:${{ github.sha }}"
+
+      # ---- AWS (ADR-019): staging only, for now ----
+
+      - name: Sign in to AWS (staging deploy role)
+        if: env.TO_AWS == 'true'
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_STAGING_ROLE_ARN }}
+          aws-region: ap-south-1
+
+      - name: Push to ECR and deploy to ECS (staging)
+        if: env.TO_AWS == 'true'
+        env:
+          SHA: ${{ github.sha }}
+          NAME: tijori-staging
+        run: |
+          set -euo pipefail
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          REGISTRY="$ACCOUNT.dkr.ecr.ap-south-1.amazonaws.com"
+          TARGET_IMAGE="$REGISTRY/tijori-backend:$SHA"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+          # Tags can't be overwritten; a re-run of the same commit reuses it.
+          if aws ecr describe-images --repository-name tijori-backend \
+               --image-ids imageTag="$SHA" >/dev/null 2>&1; then
+            echo "Image for $SHA is already in ECR."
+          else
+            docker tag "$IMAGE:$SHA" "$TARGET_IMAGE"
+            docker push "$TARGET_IMAGE"
+          fi
+
+          # Is the service there yet? (Before the first Terraform apply it isn't.)
+          STATUS=$(aws ecs describe-services --cluster "$NAME" --services "$NAME" \
+            --query 'services[0].status' --output text 2>/dev/null || echo NONE)
+          if [ "$STATUS" != "ACTIVE" ]; then
+            echo "No ECS service yet: image pushed, not deployed."
+            exit 0
+          fi
+
+          # A new revision of the newest task definition, with only the image changed.
+          aws ecs describe-task-definition --task-definition "$NAME" \
+            --query taskDefinition --output json > current.json
+          jq --arg img "$TARGET_IMAGE" '
+            .containerDefinitions |= map(if .name == "app" then .image = $img else . end)
+            | {family, taskRoleArn, executionRoleArn, networkMode, containerDefinitions,
+               volumes, placementConstraints, requiresCompatibilities, cpu, memory,
+               runtimePlatform}
+            | with_entries(select(.value != null))' current.json > next.json
+          ARN=$(aws ecs register-task-definition --cli-input-json file://next.json \
+            --query taskDefinition.taskDefinitionArn --output text)
+          rm -f current.json next.json
+          aws ecs update-service --cluster "$NAME" --service "$NAME" \
+            --task-definition "$ARN" >/dev/null
+          echo "Deploying $ARN"
+
+          DESIRED=$(aws ecs describe-services --cluster "$NAME" --services "$NAME" \
+            --query 'services[0].desiredCount' --output text)
+          if [ "$DESIRED" = "0" ]; then
+            echo "The server isn't started yet (start_app = false): revision registered only."
+            exit 0
+          fi
+          aws ecs wait services-stable --cluster "$NAME" --services "$NAME"
+          # A failed deployment rolls back and still ends "stable": check which won.
+          read -r RUNNING STATE <<<"$(aws ecs describe-services --cluster "$NAME" --services "$NAME" \
+            --query 'services[0].deployments[?status==`PRIMARY`] | [0].[taskDefinition,rolloutState]' \
+            --output text)"
+          if [ "$RUNNING" != "$ARN" ] || [ "$STATE" != "COMPLETED" ]; then
+            echo "Deployment of $SHA failed: ECS kept $RUNNING ($STATE)."
+            exit 1
+          fi
+          echo "Staging runs $SHA"
