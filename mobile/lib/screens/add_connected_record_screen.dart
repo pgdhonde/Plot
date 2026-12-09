@@ -85,7 +85,8 @@ class _AddConnectedRecordScreenState extends State<AddConnectedRecordScreen> {
   }
 
   Future<void> _scanBill() async {
-    final picked = await pickAttachment(context, title: 'Scan a bill');
+    final picked = await pickAttachment(context,
+        title: 'Scan a bill', forScanning: true);
     if (picked == null || !mounted) return;
     await _bill?.discard();
     setState(() {

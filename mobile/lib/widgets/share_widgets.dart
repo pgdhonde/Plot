@@ -15,6 +15,7 @@ import '../screens/confirm_person_screen.dart';
 import '../screens/people_screen.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import 'attachment_view.dart';
 import 'record_form.dart';
 import 'shared_files.dart';
 
@@ -633,18 +634,25 @@ class _ShareSheetState extends State<_ShareSheet> {
                     onChanged: (v) => setState(() => v == true
                         ? _chosenFiles.add(f.id)
                         : _chosenFiles.remove(f.id)),
-                    secondary: Icon(
-                      f.isAudio
-                          ? Icons.graphic_eq
-                          : f.isImage
-                              ? Icons.image_outlined
-                              : Icons.picture_as_pdf_outlined,
-                      size: 20,
-                    ),
+                    secondary: Icon(attachmentIcon(f.mimeType), size: 20),
                     title: Text(f.name,
                         maxLines: 1, overflow: TextOverflow.ellipsis),
                     subtitle: Text(f.sizeLabel),
                   ),
+              // ADR-020: Office files can leave Tijori on their phone.
+              if (_files != null &&
+                  _files!.any((f) => f.isOffice && _chosenFiles.contains(f.id)))
+                Container(
+                  key: const ValueKey('share-office-note'),
+                  margin: const EdgeInsets.only(top: 6),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF4E5),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text(shareOfficeNote,
+                      style: TextStyle(fontSize: 12.5)),
+                ),
             ],
             if (_connected.isNotEmpty) ...[
               const SizedBox(height: 10),

@@ -79,6 +79,29 @@ def test_upload_list_download_roundtrip(client):
     assert b"maintenance" not in stored.name_ciphertext
 
 
+def test_office_csv_and_text_files_are_accepted(client):
+    """ADR-020: the modern Office formats, CSV and text; the old ones aren't."""
+    u = make_user(client, "office@example.com")
+    rec = _record(client, u, _family(client, u))
+    url = f"/api/v1/records/{rec}/attachments"
+    for name, mime in [
+        ("lease.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        ("budget.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        ("plan.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+        ("bank.csv", "text/csv"),
+        ("notes.txt", "text/plain"),
+    ]:
+        body = _attachment(u["device"], b"PK\x03\x04 content", name=name, mime=mime)
+        assert client.post(url, json=body, headers=u["headers"]).status_code == 201, name
+    for mime in (
+        "application/msword",
+        "application/vnd.ms-excel",
+        "application/vnd.ms-word.document.macroEnabled.12",
+    ):
+        body = _attachment(u["device"], b"old", name="old.doc", mime=mime)
+        assert client.post(url, json=body, headers=u["headers"]).status_code == 415, mime
+
+
 def test_rejects_wrong_type_bad_size_and_outsiders(client):
     owner = make_user(client, "owner2@example.com")
     outsider = make_user(client, "outsider2@example.com")

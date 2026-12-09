@@ -14,6 +14,7 @@ import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/activity_widgets.dart';
 import '../widgets/attachment_picker.dart';
+import '../widgets/attachment_view.dart';
 import '../widgets/document_scan_card.dart';
 import '../widgets/guided_form.dart';
 import '../widgets/record_form.dart';
@@ -206,7 +207,8 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
 
   Future<void> _scanDocument() async {
     final picked =
-        await pickAttachment(context, title: 'Scan a property document');
+        await pickAttachment(context,
+            title: 'Scan a property document', forScanning: true);
     if (picked == null || !mounted) return;
     await _document?.discard();
     setState(() {
@@ -536,11 +538,7 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
           for (final extra in _extras)
             ListTile(
               contentPadding: EdgeInsets.zero,
-              leading: Icon(extra.isAudio
-                  ? Icons.graphic_eq
-                  : extra.isImage
-                      ? Icons.image_outlined
-                      : Icons.picture_as_pdf_outlined),
+              leading: Icon(attachmentIcon(extra.mimeType)),
               title: Text(extra.name,
                   maxLines: 1, overflow: TextOverflow.ellipsis),
               trailing: IconButton(

@@ -43,6 +43,9 @@ Files are shared like fields, with no new cryptography
   in a built-in viewer, voice notes in the built-in player. No "open in
   another app", save or share, and screenshots are blocked on that screen
   (`SecureContent`, ADR-009). Owners keep opening their own files as before.
+  *Amended 2026-12-09 by ADR-020: shared Word, Excel and PowerPoint files
+  can be opened in another app after a warning; everything else stays
+  view-only inside Tijori.*
 - A recipient sees only the shared files, read-only (no upload or delete),
   and their device checks the file came from the record's owner.
 - Access ends, and the recipient's wrapped copies are deleted, when a file

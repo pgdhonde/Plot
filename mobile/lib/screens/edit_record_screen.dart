@@ -12,6 +12,7 @@ import '../models/record_link_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/attachment_picker.dart';
+import '../widgets/attachment_view.dart';
 import '../widgets/guided_form.dart';
 import '../widgets/record_form.dart';
 import '../widgets/typed_record_form.dart';
@@ -497,11 +498,7 @@ class _EditRecordScreenState extends State<EditRecordScreen> {
           for (final extra in _extras)
             ListTile(
               contentPadding: EdgeInsets.zero,
-              leading: Icon(extra.isAudio
-                  ? Icons.graphic_eq
-                  : extra.isImage
-                      ? Icons.image_outlined
-                      : Icons.picture_as_pdf_outlined),
+              leading: Icon(attachmentIcon(extra.mimeType)),
               title: Text(extra.name,
                   maxLines: 1, overflow: TextOverflow.ellipsis),
               trailing: IconButton(

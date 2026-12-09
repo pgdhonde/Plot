@@ -50,14 +50,26 @@ from app.services.keys import trusted_key
 router = APIRouter()
 settings = get_settings()
 
-ALLOWED_MIME_TYPES = {
+# Files a partner may deliver (ADR-017), unchanged by ADR-020.
+PARTNER_MIME_TYPES = {
     "image/jpeg",
     "image/png",
     "image/webp",
     "image/heic",
     "application/pdf",
-    # Voice notes recorded in the app (AAC in an .m4a container).
+    # Voice notes (AAC in an .m4a container).
     "audio/mp4",
+}
+
+# Files people add themselves. The content is encrypted, so the type can't
+# be checked here: the app checks Office, CSV and text files before
+# encrypting them (ADR-020).
+ALLOWED_MIME_TYPES = PARTNER_MIME_TYPES | {
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "text/csv",
+    "text/plain",
 }
 # AES-GCM adds a 16-byte tag to the plaintext.
 _GCM_TAG = 16

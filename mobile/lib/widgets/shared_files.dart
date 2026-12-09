@@ -8,11 +8,14 @@ import '../models/attachment_models.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import 'attachment_view.dart';
 import 'pdf_pages.dart';
 import 'voice_note.dart';
 
 /// Files someone shared with me on their record (ADR-013): read-only, and
 /// opened only inside Tijori — no other app, no saving, no screenshots.
+/// Word, Excel and PowerPoint files are the exception: they open in another
+/// app after a warning (ADR-020).
 class SharedFilesSection extends StatefulWidget {
   const SharedFilesSection({
     super.key,
@@ -93,13 +96,7 @@ class _SharedFilesSectionState extends State<SharedFilesSection> {
               children: [
                 for (final item in items)
                   ListTile(
-                    leading: Icon(
-                      item.isAudio
-                          ? Icons.graphic_eq
-                          : item.isImage
-                              ? Icons.image_outlined
-                              : Icons.picture_as_pdf_outlined,
-                    ),
+                    leading: Icon(attachmentIcon(item.mimeType)),
                     title: Text(item.name,
                         maxLines: 1, overflow: TextOverflow.ellipsis),
                     subtitle: Text(
@@ -118,9 +115,12 @@ class _SharedFilesSectionState extends State<SharedFilesSection> {
 }
 
 /// Decrypts [item] on this device and shows it inside Tijori. Nothing is
-/// written to a shared folder or handed to another app.
+/// written to a shared folder or handed to another app, except Word, Excel
+/// and PowerPoint files, after a warning (ADR-020).
 Future<void> openSharedFile(BuildContext context, AttachmentItem item) async {
   final messenger = ScaffoldMessenger.of(context);
+  if (item.isOffice && !await confirmOpenOutside(context)) return;
+  if (!context.mounted) return;
   final Uint8List bytes;
   try {
     bytes = await context.read<AppState>().downloadAttachment(item);
@@ -132,6 +132,18 @@ Future<void> openSharedFile(BuildContext context, AttachmentItem item) async {
   if (!context.mounted) return;
   if (item.isAudio) {
     await playVoiceNote(context, title: item.name, bytes: bytes);
+    return;
+  }
+  if (item.isOffice) {
+    var opened = false;
+    try {
+      opened = await openOutsideTijori(
+          name: item.name, mimeType: item.mimeType, bytes: bytes);
+    } catch (_) {}
+    if (!opened) {
+      messenger.showSnackBar(
+          const SnackBar(content: Text('No app found to open this file')));
+    }
     return;
   }
   await Navigator.of(context).push(MaterialPageRoute(
@@ -163,7 +175,9 @@ class SharedFileViewer extends StatelessWidget {
                 maxScale: 6,
                 child: Center(child: Image.memory(bytes)),
               )
-            : PdfPages(bytes: bytes),
+            : item.isText
+                ? TextFileView(bytes: bytes, dark: true)
+                : PdfPages(bytes: bytes),
       ),
     );
   }

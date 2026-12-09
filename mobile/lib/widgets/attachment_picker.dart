@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../core/app_lock.dart';
+import '../core/file_checks.dart';
 import '../models/attachment_models.dart';
 
 /// A file the user picked, read into memory.
@@ -64,7 +65,10 @@ Future<PickedAttachment?> pickAttachment(
   BuildContext context, {
   String title = 'Add a file',
   bool imagesOnly = false,
+  // Scanning reads photos and PDFs only, so it doesn't offer other files.
+  bool forScanning = false,
 }) async {
+  const scanExtensions = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'pdf'];
   final source = await showModalBottomSheet<String>(
     context: context,
     showDragHandle: true,
@@ -90,8 +94,11 @@ Future<PickedAttachment?> pickAttachment(
             ),
           ListTile(
             leading: const Icon(Icons.folder_open_outlined),
-            title: Text(
-                imagesOnly ? 'Choose an image file' : 'Choose an image or PDF'),
+            title: Text(imagesOnly
+                ? 'Choose an image file'
+                : forScanning
+                    ? 'Choose an image or PDF'
+                    : 'Choose a file (photo, PDF, Word, Excel, PowerPoint, CSV, text)'),
             onTap: () => Navigator.pop(ctx, 'file'),
           ),
         ],
@@ -114,19 +121,38 @@ Future<PickedAttachment?> pickAttachment(
           type: FileType.custom,
           allowedExtensions: imagesOnly
               ? const ['jpg', 'jpeg', 'png', 'webp', 'heic']
-              : const ['jpg', 'jpeg', 'png', 'webp', 'heic', 'pdf'],
+              : forScanning
+                  ? scanExtensions
+                  : pickableExtensions,
         ));
     if (file == null) return null;
-    final mime = attachmentMimeType(file.name);
-    if (mime == null) {
-      tell('Only images and PDFs can be attached');
-      return null;
+    Future<void> clearPickerCopy() async {
+      if (_isMobile) {
+        try {
+          await FilePicker.clearTemporaryFiles();
+        } catch (_) {}
+      }
     }
+
     if ((await file.length() ?? 0) > attachmentMaxBytes) {
+      await clearPickerCopy();
       tell('Files must be 10 MB or smaller');
       return null;
     }
     final bytes = await file.readAsBytes();
+    // Checked here, before encryption: the server can't see the content
+    // (ADR-020). Old Office formats and macros get an explanation.
+    final problem = attachmentProblem(file.name, bytes);
+    final mime = attachmentMimeType(file.name);
+    final allowedHere = mime != null &&
+        (imagesOnly
+            ? mime.startsWith('image/')
+            : !forScanning || mime.startsWith('image/') || mime == 'application/pdf');
+    if (problem != null || !allowedHere) {
+      await clearPickerCopy();
+      tell(problem ?? "This kind of file can't be attached");
+      return null;
+    }
 
     // Android often hands back a content:// link with no file path, but text
     // recognition needs a file. Make a private cache copy (deleted on discard).

@@ -305,6 +305,12 @@ def test_file_checks(client):
     bad_size["size_bytes"] = 50
     assert client.post(url, json=bad_size, headers=partner).status_code == 422
     assert client.post(url, json=_file(mime="text/html"), headers=partner).status_code == 415
+    # Office and text files are for people's own uploads only (ADR-020).
+    for mime in (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "text/plain",
+    ):
+        assert client.post(url, json=_file(mime=mime), headers=partner).status_code == 415
     other_partner = _partner(client, name="Someone else")
     assert client.post(url, json=_file(), headers=other_partner).status_code == 404
 

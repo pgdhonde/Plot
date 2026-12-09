@@ -64,7 +64,8 @@ class _SmartImportScreenState extends State<SmartImportScreen> {
   }
 
   Future<void> _pick() async {
-    final picked = await pickAttachment(context, title: 'Scan a document');
+    final picked = await pickAttachment(context,
+        title: 'Scan a document', forScanning: true);
     if (picked == null || !mounted) return;
     await _file?.discard();
     setState(() {

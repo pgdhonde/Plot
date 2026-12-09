@@ -30,7 +30,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.attachments import ALLOWED_MIME_TYPES
+from app.api.attachments import PARTNER_MIME_TYPES
 from app.api.deps import get_current_user
 from app.api.records import _owner_key, _serialize, insert_encrypted_fields
 from app.core.config import get_settings
@@ -396,7 +396,7 @@ def partner_deliver_file(
         raise HTTPException(status_code=409, detail="all files already received")
     if body.kind not in ATTACHMENT_KINDS:
         raise HTTPException(status_code=422, detail="unknown attachment kind")
-    if body.mime_type not in ALLOWED_MIME_TYPES:
+    if body.mime_type not in PARTNER_MIME_TYPES:
         raise HTTPException(status_code=415, detail="only images, PDFs and voice notes")
 
     content = _decode(body.content.ciphertext, "content")

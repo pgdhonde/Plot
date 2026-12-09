@@ -1,17 +1,18 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:open_filex/open_filex.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
+import '../core/platform.dart';
 import '../models/attachment_models.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import 'attachment_picker.dart';
+import 'attachment_view.dart';
 import 'voice_note.dart';
+
+export 'attachment_view.dart' show clearOpenedAttachments;
 
 /// Encrypted files attached to a record (bills, deeds, photos).
 class AttachmentsSection extends StatefulWidget {
@@ -102,14 +103,21 @@ class _AttachmentsSectionState extends State<AttachmentsSection> {
         ));
         return;
       }
-      // PDFs open in the system viewer, which needs a file. The decrypted
-      // copy lives in a private temp folder and is wiped on the next visit.
-      final file = await _openedFile(item.name);
-      await file.writeAsBytes(bytes, flush: true);
-      final result = await OpenFilex.open(file.path, type: item.mimeType);
-      if (result.type != ResultType.done) {
-        _toast('No app found to open this file');
+      if (item.isText) {
+        await Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => TextFilePage(title: item.name, bytes: bytes),
+        ));
+        return;
       }
+      // PDFs and Office files open in the phone's own apps; on the web only
+      // Office files download (ADR-020).
+      if (AppPlatform.isWeb && !item.isOffice) {
+        _toast('Could not open the file');
+        return;
+      }
+      final opened = await openOutsideTijori(
+          name: item.name, mimeType: item.mimeType, bytes: bytes);
+      if (!opened) _toast('No app found to open this file');
     } catch (_) {
       _toast('Could not open the file');
     }
@@ -197,13 +205,7 @@ class _AttachmentsSectionState extends State<AttachmentsSection> {
               children: [
                 for (final item in _items)
                   ListTile(
-                    leading: Icon(
-                      item.isAudio
-                          ? Icons.graphic_eq
-                          : item.isImage
-                              ? Icons.image_outlined
-                              : Icons.picture_as_pdf_outlined,
-                    ),
+                    leading: Icon(attachmentIcon(item.mimeType)),
                     title: Text(item.name,
                         maxLines: 1, overflow: TextOverflow.ellipsis),
                     subtitle: Text(
@@ -248,27 +250,5 @@ class _ImageViewer extends StatelessWidget {
         child: Center(child: Image.memory(Uint8List.fromList(bytes))),
       ),
     );
-  }
-}
-
-Future<Directory> _openedDir() async {
-  final temp = await getTemporaryDirectory();
-  return Directory('${temp.path}${Platform.pathSeparator}tijori_opened');
-}
-
-Future<File> _openedFile(String name) async {
-  final dir = await _openedDir();
-  await dir.create(recursive: true);
-  final safe = name.replaceAll(RegExp(r'[^A-Za-z0-9._ -]'), '_');
-  return File('${dir.path}${Platform.pathSeparator}$safe');
-}
-
-/// Deletes decrypted copies made for the system viewer.
-Future<void> clearOpenedAttachments() async {
-  try {
-    final dir = await _openedDir();
-    if (await dir.exists()) await dir.delete(recursive: true);
-  } catch (_) {
-    // Best effort.
   }
 }
