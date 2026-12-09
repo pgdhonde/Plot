@@ -1,6 +1,11 @@
 # The role GitHub's Release run uses to deploy this environment (ADR-019).
 # No stored keys: GitHub proves who it is (OIDC). Only deploy_branch of
 # github_repo can use it.
+#
+# github_repo must match the token's "sub" exactly. Plot uses GitHub's
+# immutable subject (gh api repos/<owner>/<repo>/actions/oidc/customization/sub
+# shows the prefix), which includes the owner and repository ids, so a
+# renamed or re-created repository with the same name can't use this role.
 
 data "aws_iam_openid_connect_provider" "github" {
   url = "https://token.actions.githubusercontent.com"

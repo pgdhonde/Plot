@@ -63,13 +63,14 @@ variable "app_settings" {
 module "staging" {
   source = "../../modules/environment"
 
-  env                   = "staging"
-  domain                = "staging.tijori.in"
-  manage_dns            = true
-  vpc_cidr              = "10.20.0.0/16"
-  db_multi_az           = false
-  deletion_protection   = true
-  github_repo           = "pgdhonde/Plot"
+  env                 = "staging"
+  domain              = "staging.tijori.in"
+  manage_dns          = true
+  vpc_cidr            = "10.20.0.0/16"
+  db_multi_az         = false
+  deletion_protection = true
+  # GitHub's immutable form: owner@owner-id/name@repo-id (see deploy_role.tf).
+  github_repo           = "pgdhonde@137496222/Plot@1411638635"
   deploy_branch         = "develop"
   alert_email           = var.alert_email
   image_tag             = var.image_tag

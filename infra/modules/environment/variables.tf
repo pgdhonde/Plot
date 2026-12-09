@@ -51,7 +51,7 @@ variable "alert_email" {
 }
 
 variable "github_repo" {
-  description = "owner/name of the repository allowed to deploy."
+  description = "Repository allowed to deploy, as GitHub writes it in the OIDC subject: owner@owner-id/name@repo-id (immutable form) or owner/name."
   type        = string
 }
 
