@@ -10,10 +10,12 @@ import hashlib
 import hmac
 import secrets
 
+from datetime import datetime, timezone
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Partner
+from app.models import AccountCryptoProfile, Partner, TijoriHandle
 
 # Crockford base32 without I, L, O, U to avoid transcription mistakes.
 _HANDLE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -32,6 +34,73 @@ def normalize_tijori_id(value: str) -> str:
 
 def format_tijori_id(handle: str) -> str:
     return f"{handle[:2]}-{handle[2:7]}-{handle[7:]}"
+
+
+# ---------------------------------------------------------------- Tijori IDs
+# ADR-022: every user with encryption set up has exactly one permanent ID.
+# Users can only pause it; only Tijori support replaces it.
+
+
+def current_tijori_id(db: Session, user_id: str) -> TijoriHandle | None:
+    return db.scalars(
+        select(TijoriHandle)
+        .where(TijoriHandle.user_id == user_id, TijoriHandle.active)
+        .order_by(TijoriHandle.created_at)
+    ).first()
+
+
+def _unused_handle(db: Session) -> str:
+    handle = new_tijori_id()
+    while db.scalars(select(TijoriHandle).where(TijoriHandle.handle == handle)).first():
+        handle = new_tijori_id()
+    return handle
+
+
+def ensure_tijori_id(db: Session, user_id: str) -> tuple[TijoriHandle, bool]:
+    """The user's Tijori ID, created if missing. Returns (id, created).
+
+    A user who switched their ID off before ADR-022 gets one that starts
+    paused, so that choice is respected. Doesn't commit.
+    """
+    existing = current_tijori_id(db, user_id)
+    if existing is not None:
+        return existing, False
+    had_one = db.scalars(
+        select(TijoriHandle.id).where(TijoriHandle.user_id == user_id)
+    ).first() is not None
+    handle = TijoriHandle(user_id=user_id, handle=_unused_handle(db), paused=had_one)
+    db.add(handle)
+    db.flush()
+    return handle, True
+
+
+def replace_tijori_id(db: Session, user_id: str) -> TijoriHandle:
+    """Support only (abuse cases): the old ID stops working at once. The
+    pause setting carries over. Doesn't commit."""
+    old = current_tijori_id(db, user_id)
+    paused = old.paused if old else False
+    for h in db.scalars(
+        select(TijoriHandle).where(TijoriHandle.user_id == user_id, TijoriHandle.active)
+    ).all():
+        h.active = False
+        h.revoked_at = datetime.now(timezone.utc)
+    handle = TijoriHandle(user_id=user_id, handle=_unused_handle(db), paused=paused)
+    db.add(handle)
+    db.flush()
+    return handle
+
+
+def backfill_tijori_ids(db: Session) -> tuple[int, int]:
+    """Give every user with encryption set up a Tijori ID (ADR-022).
+    Returns (created, created paused). Commits."""
+    created = paused = 0
+    for user_id in db.scalars(select(AccountCryptoProfile.user_id)).all():
+        handle, new = ensure_tijori_id(db, user_id)
+        if new:
+            created += 1
+            paused += handle.paused
+    db.commit()
+    return created, paused
 
 
 def _hash_secret(secret: str) -> str:

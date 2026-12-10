@@ -949,7 +949,14 @@ class InboxAcceptIn(BaseModel):
 
 
 class TijoriIdOut(BaseModel):
+    # Permanent once created (ADR-022); None only before encryption is set up.
     tijori_id: str | None
+    # Partner requests paused: partners can't connect, fetch the key or send.
+    paused: bool = False
+
+
+class TijoriIdPauseIn(BaseModel):
+    paused: bool
 
 
 # =============================================================================

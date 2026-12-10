@@ -78,6 +78,10 @@ ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("sent_by", "VARCHAR(100) NOT NULL DEFAULT ''"),
         ("for_person", "JSON"),
     ],
+    # ADR-022: pause partner requests without changing the Tijori ID.
+    "tijori_handles": [
+        ("paused", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ],
     # ADR-017 slice 2: the firm directory.
     "partners": [
         ("contact_phone", "VARCHAR(40) NOT NULL DEFAULT ''"),

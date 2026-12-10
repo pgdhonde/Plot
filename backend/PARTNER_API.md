@@ -6,11 +6,13 @@ into a customer's Tijori instead of by email. ADR-017 slice 1.
 
 ## How it works
 
-1. **The customer opts in.** In the app (Partners → *Create my Tijori ID*)
-   they get an ID like `TJ-7K4P9-2QXMA` and give it to you. They can replace
-   or turn it off at any time; old IDs stop working immediately.
+1. **The customer gives you their Tijori ID.** Every customer has one, like
+   `TJ-7K4P9-2QXMA` (Partners in the app). It doesn't change. The customer
+   can **pause partner requests** at any time; while paused, their ID
+   answers exactly like an unknown one (404).
 2. **You ask to connect.** The customer sees your name, kind and the
-   categories you may send to, and accepts, declines or blocks you.
+   categories you may send to, and accepts, declines or blocks you. **You
+   can fetch their key and deliver only after they accept.**
 3. **You fetch their public key** for that ID.
 4. **You encrypt each field, and each file's name and content, on your
    side** to that key. Tijori's servers only ever receive ciphertext — not
@@ -37,11 +39,10 @@ python -m app.cli partner-upkeep   # daily: delete expired deliveries, send remi
 
 ## Connections
 
-A customer who **blocks** you looks exactly like an unknown Tijori ID (404).
-While Tijori's `TIJORI_PARTNER_CONNECTION_REQUIRED` is on, you can fetch keys
-and deliver only to customers who **accepted** your connection (otherwise
-403). After a customer declines or disconnects, you can ask again after 7
-days.
+A customer who **blocks** you, or who has **paused** partner requests, looks
+exactly like an unknown Tijori ID (404). You can fetch keys and deliver only
+to customers who **accepted** your connection (otherwise 403). After a
+customer declines or disconnects, you can ask again after 7 days.
 
 ## Endpoints
 

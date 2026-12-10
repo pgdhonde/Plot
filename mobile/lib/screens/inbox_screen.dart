@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/inbox_models.dart';
@@ -7,6 +6,7 @@ import '../models/share_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/share_widgets.dart';
+import '../widgets/tijori_id_panel.dart';
 
 /// Documents sent by vendors (builders, banks, insurers…) to the user's
 /// Tijori ID. Nothing becomes a record until the user accepts it.
@@ -19,7 +19,7 @@ class InboxScreen extends StatefulWidget {
 
 class _InboxScreenState extends State<InboxScreen> {
   bool _loading = true;
-  String? _tijoriId;
+  TijoriIdInfo _tijoriId = const TijoriIdInfo();
   List<InboxItem> _items = [];
   List<SharedWithMeItem> _shared = [];
   String? _busyId;
@@ -40,7 +40,7 @@ class _InboxScreenState extends State<InboxScreen> {
       ]);
       if (!mounted) return;
       setState(() {
-        _tijoriId = results[0] as String?;
+        _tijoriId = results[0] as TijoriIdInfo;
         _items = results[1] as List<InboxItem>;
         _shared = results[2] as List<SharedWithMeItem>;
       });
@@ -55,59 +55,6 @@ class _InboxScreenState extends State<InboxScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  Future<bool> _confirm(String title, String body, String action) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: Text(body),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true), child: Text(action)),
-        ],
-      ),
-    );
-    return ok == true;
-  }
-
-  Future<void> _rotate() async {
-    if (_tijoriId != null &&
-        !await _confirm(
-          'Replace Tijori ID?',
-          'Your current ID will stop working. Vendors who have it will need the new one.',
-          'Replace',
-        )) {
-      return;
-    }
-    if (!mounted) return;
-    try {
-      final id = await context.read<AppState>().rotateTijoriId();
-      if (mounted) setState(() => _tijoriId = id);
-    } catch (_) {
-      _toast('Could not create a Tijori ID');
-    }
-  }
-
-  Future<void> _revoke() async {
-    if (!await _confirm(
-      'Stop receiving documents?',
-      'Vendors will no longer be able to send anything to your Tijori ID.',
-      'Stop',
-    )) {
-      return;
-    }
-    if (!mounted) return;
-    try {
-      await context.read<AppState>().revokeTijoriId();
-      if (mounted) setState(() => _tijoriId = null);
-    } catch (_) {
-      _toast('Could not turn off your Tijori ID');
-    }
   }
 
   Future<void> _decide(InboxItem item, {required bool accept}) async {
@@ -142,10 +89,16 @@ class _InboxScreenState extends State<InboxScreen> {
               child: ListView(
                 padding: const EdgeInsets.all(20),
                 children: [
-                  _TijoriIdCard(
-                    tijoriId: _tijoriId,
-                    onRotate: _rotate,
-                    onRevoke: _revoke,
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: TijoriIdPanel(
+                        info: _tijoriId,
+                        onChanged: (info) {
+                          if (mounted) setState(() => _tijoriId = info);
+                        },
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 24),
                   const Text(
@@ -195,86 +148,6 @@ class _InboxScreenState extends State<InboxScreen> {
                 ],
               ),
             ),
-    );
-  }
-}
-
-class _TijoriIdCard extends StatelessWidget {
-  const _TijoriIdCard({
-    required this.tijoriId,
-    required this.onRotate,
-    required this.onRevoke,
-  });
-
-  final String? tijoriId;
-  final VoidCallback onRotate;
-  final VoidCallback onRevoke;
-
-  @override
-  Widget build(BuildContext context) {
-    final id = tijoriId;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Your Tijori ID',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'Give this to a builder, bank or insurer instead of your email. '
-              'They can send documents here, encrypted so only you can open '
-              'them. You can replace or turn it off at any time.',
-              style: TextStyle(color: TijoriTheme.muted),
-            ),
-            const SizedBox(height: 14),
-            if (id == null)
-              FilledButton.icon(
-                onPressed: onRotate,
-                icon: const Icon(Icons.badge_outlined),
-                label: const Text('Create my Tijori ID'),
-              )
-            else ...[
-              Row(
-                children: [
-                  Expanded(
-                    child: SelectableText(
-                      id,
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.5,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Copy',
-                    icon: const Icon(Icons.copy),
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: id));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Tijori ID copied')),
-                      );
-                    },
-                  ),
-                ],
-              ),
-              Wrap(
-                spacing: 8,
-                children: [
-                  TextButton(
-                      onPressed: onRotate, child: const Text('Replace ID')),
-                  TextButton(
-                      onPressed: onRevoke, child: const Text('Turn off')),
-                ],
-              ),
-            ],
-          ],
-        ),
-      ),
     );
   }
 }

@@ -56,10 +56,11 @@ class Settings(BaseSettings):
     # days before a waiting delivery is erased.
     delivery_max_files: int = 10
     delivery_reminder_days: int = 5
-    # When on, a partner can deliver only to customers who accepted its
-    # connection request. Off at first so existing partners keep working; a
-    # blocked partner is refused either way.
-    partner_connection_required: bool = False
+    # A partner can fetch keys and deliver only to customers who accepted its
+    # connection request. On by default (ADR-022): every user now has a
+    # Tijori ID, so the ID alone must never let a partner send. A blocked
+    # partner is refused either way.
+    partner_connection_required: bool = True
     # ADR-017 slice 1 on this server: "off" | "on" (TIJORI_PARTNER_API).
     # Off: partner connections, files in deliveries and the customer's
     # connection screens answer 404, so production stays as before until

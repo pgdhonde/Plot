@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/attachment_models.dart';
@@ -9,6 +8,7 @@ import '../models/support_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/shared_files.dart';
+import '../widgets/tijori_id_panel.dart';
 import '../widgets/tijori_ui.dart';
 import '../widgets/voice_note.dart';
 import 'support_screens.dart';
@@ -38,7 +38,7 @@ class _PartnersScreenState extends State<PartnersScreen>
   );
   bool _loading = true;
   String? _error;
-  String? _tijoriId;
+  TijoriIdInfo _tijoriId = const TijoriIdInfo();
   List<InboxItem> _received = [];
   List<PartnerConnection> _connections = [];
   String? _busyId;
@@ -70,7 +70,7 @@ class _PartnersScreenState extends State<PartnersScreen>
       ]);
       if (!mounted) return;
       setState(() {
-        _tijoriId = results[0] as String?;
+        _tijoriId = results[0] as TijoriIdInfo;
         _received = results[1] as List<InboxItem>;
         _connections = results[2] as List<PartnerConnection>;
         _error = null;
@@ -456,16 +456,13 @@ class _PartnersScreenState extends State<PartnersScreen>
         ),
       ],
       const SizedBox(height: 20),
-      _TijoriIdPanel(
-        tijoriId: _tijoriId,
-        onCreate: () async {
-          try {
-            final id = await context.read<AppState>().rotateTijoriId();
-            if (mounted) setState(() => _tijoriId = id);
-          } catch (_) {
-            _toast('Could not create a Tijori ID');
-          }
-        },
+      Surface(
+        child: TijoriIdPanel(
+          info: _tijoriId,
+          onChanged: (info) {
+            if (mounted) setState(() => _tijoriId = info);
+          },
+        ),
       ),
     ];
   }
@@ -854,60 +851,6 @@ class _CountCard extends StatelessWidget {
           ),
         ),
       );
-}
-
-class _TijoriIdPanel extends StatelessWidget {
-  const _TijoriIdPanel({required this.tijoriId, required this.onCreate});
-  final String? tijoriId;
-  final VoidCallback onCreate;
-
-  @override
-  Widget build(BuildContext context) {
-    final id = tijoriId;
-    return Surface(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text('Your Tijori ID',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 6),
-          const Text(
-            'Give this to your CA, advisor or other partner instead of your '
-            'email. They use it to ask to connect and to send you documents.',
-            style: TextStyle(color: TijoriTheme.muted),
-          ),
-          const SizedBox(height: 12),
-          if (id == null)
-            FilledButton.icon(
-              onPressed: onCreate,
-              icon: const Icon(Icons.badge_outlined),
-              label: const Text('Create my Tijori ID'),
-            )
-          else
-            Row(
-              children: [
-                Expanded(
-                  child: SelectableText(id,
-                      style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 1.4)),
-                ),
-                IconButton(
-                  tooltip: 'Copy',
-                  icon: const Icon(Icons.copy),
-                  onPressed: () {
-                    Clipboard.setData(ClipboardData(text: id));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Tijori ID copied')));
-                  },
-                ),
-              ],
-            ),
-        ],
-      ),
-    );
-  }
 }
 
 class _ConnectionCard extends StatelessWidget {

@@ -48,6 +48,19 @@ def _tables():
 
 
 @pytest.fixture(autouse=True)
+def _partner_connection_optional(request, monkeypatch):
+    """The real setting requires an accepted connection (ADR-022). Most
+    partner tests exercise other rules and deliver without connecting, so
+    they turn it off; tests marked `connection_required` keep the real
+    default (see test_deliveries / test_partner_slice1)."""
+    if request.node.get_closest_marker("connection_required"):
+        return
+    from app.api import deliveries  # noqa: PLC0415
+
+    monkeypatch.setattr(deliveries.settings, "partner_connection_required", False)
+
+
+@pytest.fixture(autouse=True)
 def _empty_tables(_tables):
     names = ", ".join(t.name for t in Base.metadata.sorted_tables)
     with engine.begin() as conn:

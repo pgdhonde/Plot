@@ -1,6 +1,11 @@
 # ADR-017: Partner app, partner server and Customer Portal
 Status: Proposed | Date: 2026-12-02 | Owners: Pournima | Reviewers: Pournima (product owner); independent security and cryptography review pending
 
+> Amended by ADR-021 (partners send fixed category and sub-type codes) and
+> ADR-022 (every user gets a permanent Tijori ID at signup and can pause
+> partner requests instead of replacing or turning off the ID; a partner
+> must be accepted before it can send).
+
 **HIGH RISK:** outside firms get encrypted access to customer documents.
 Adds a second app, a second server, a server-to-server link, new keys and
 signatures, messaging, schema changes on both servers, and changes to

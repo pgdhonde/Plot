@@ -68,6 +68,7 @@ from app.schemas import (
     SealedPerson,
     DeliveryHistoryOut,
     TijoriIdOut,
+    TijoriIdPauseIn,
 )
 from app.services import category_codes, consent_ledger, support
 from app.services.audit import record_event
@@ -77,8 +78,9 @@ from app.services.partner_inbox import WAITING, aware, erase, expire_due
 from app.services.partner_inbox import now as _now
 from app.services.partners import (
     authenticate_partner,
+    current_tijori_id,
+    ensure_tijori_id,
     format_tijori_id,
-    new_tijori_id,
     normalize_tijori_id,
 )
 from app.services.push import notify_user
@@ -142,6 +144,8 @@ def _active_handle(db: Session, tijori_id: str) -> TijoriHandle | None:
         select(TijoriHandle).where(
             TijoriHandle.handle == normalize_tijori_id(tijori_id),
             TijoriHandle.active,
+            # A paused ID answers like an unknown one (ADR-022).
+            TijoriHandle.paused.is_(False),
         )
     ).first()
 
@@ -466,54 +470,71 @@ def partner_delivery_status(
 # =============================================================================
 
 
-def _current_handle(db: Session, user: User) -> TijoriHandle | None:
-    return db.scalars(
-        select(TijoriHandle).where(TijoriHandle.user_id == user.id, TijoriHandle.active)
-    ).first()
+def _id_out(handle: TijoriHandle | None) -> TijoriIdOut:
+    if handle is None:
+        return TijoriIdOut(tijori_id=None, paused=False)
+    return TijoriIdOut(tijori_id=format_tijori_id(handle.handle), paused=bool(handle.paused))
 
 
-def _deactivate(db: Session, user: User) -> None:
-    for h in db.scalars(
-        select(TijoriHandle).where(TijoriHandle.user_id == user.id, TijoriHandle.active)
-    ).all():
-        h.active = False
-        h.revoked_at = _now()
+def _ensure_id(db: Session, user: User) -> TijoriHandle | None:
+    """The user's permanent Tijori ID, created now if they have encryption
+    set up but no ID yet (ADR-022). None before encryption is set up."""
+    if _active_key(db, user.id) is None:
+        return current_tijori_id(db, user.id)
+    handle, created = ensure_tijori_id(db, user.id)
+    if created:
+        db.commit()
+        record_event(db, user.id, "tijori_id.created", {"paused": bool(handle.paused)})
+    return handle
 
 
 @router.get("/me/tijori-id", response_model=TijoriIdOut)
 def get_tijori_id(
     user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> TijoriIdOut:
-    handle = _current_handle(db, user)
-    return TijoriIdOut(tijori_id=format_tijori_id(handle.handle) if handle else None)
+    return _id_out(_ensure_id(db, user))
 
 
 @router.post("/me/tijori-id", response_model=TijoriIdOut)
-def rotate_tijori_id(
+def create_tijori_id(
     user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> TijoriIdOut:
-    """Create a Tijori ID, or replace the current one (old ID stops working)."""
+    """Return the Tijori ID, creating it if missing. Never replaces it
+    (ADR-022): older app builds that ask to replace get the same ID back."""
     if _active_key(db, user.id) is None:
         raise HTTPException(status_code=409, detail="set up encryption keys first")
-    _deactivate(db, user)
-    handle = new_tijori_id()
-    while db.scalars(select(TijoriHandle).where(TijoriHandle.handle == handle)).first():
-        handle = new_tijori_id()
-    db.add(TijoriHandle(user_id=user.id, handle=handle))
-    db.commit()
-    record_event(db, user.id, "tijori_id.rotated", {})
-    return TijoriIdOut(tijori_id=format_tijori_id(handle))
+    return _id_out(_ensure_id(db, user))
+
+
+def _set_paused(db: Session, user: User, paused: bool) -> TijoriIdOut:
+    handle = _ensure_id(db, user)
+    if handle is None:
+        raise HTTPException(status_code=409, detail="set up encryption keys first")
+    if bool(handle.paused) != paused:
+        handle.paused = paused
+        db.commit()
+        record_event(
+            db, user.id, "tijori_id.paused" if paused else "tijori_id.resumed", {}
+        )
+    return _id_out(handle)
+
+
+@router.put("/me/tijori-id/pause", response_model=TijoriIdOut)
+def pause_tijori_id(
+    body: TijoriIdPauseIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TijoriIdOut:
+    """Pause or resume partner requests. The ID stays the same (ADR-022)."""
+    return _set_paused(db, user, body.paused)
 
 
 @router.delete("/me/tijori-id", response_model=TijoriIdOut)
-def revoke_tijori_id(
+def turn_off_tijori_id(
     user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> TijoriIdOut:
-    """Opt out: vendors can no longer deliver to this user."""
-    _deactivate(db, user)
-    db.commit()
-    record_event(db, user.id, "tijori_id.revoked", {})
-    return TijoriIdOut(tijori_id=None)
+    """Older app builds' "turn off": now pauses instead (ADR-022)."""
+    return _set_paused(db, user, True)
 
 
 # =============================================================================

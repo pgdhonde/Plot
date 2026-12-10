@@ -1,5 +1,19 @@
 import '../core/crypto_service.dart';
 
+/// The user's Tijori ID (ADR-022): permanent once created, can be paused.
+/// [id] is null only before encryption is set up.
+class TijoriIdInfo {
+  const TijoriIdInfo({this.id, this.paused = false});
+
+  final String? id;
+  final bool paused;
+
+  factory TijoriIdInfo.fromJson(Map<String, dynamic> j) => TijoriIdInfo(
+        id: j['tijori_id'] as String?,
+        paused: (j['paused'] ?? false) as bool,
+      );
+}
+
 /// A vendor delivery waiting in the user's inbox. Fields and files are
 /// sealed to the user's account key; only metadata (sender, category, title,
 /// file sizes) is readable before decryption on this device.

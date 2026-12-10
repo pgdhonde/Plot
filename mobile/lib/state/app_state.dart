@@ -4714,19 +4714,18 @@ SecretKey? _userRootKey;// ignore: unused_field
   // Tijori ID + vendor inbox
   // ---------------------------------------------------------------------------
 
-  Future<String?> loadTijoriId() async {
+  /// The user's permanent Tijori ID (ADR-022). The server creates it when
+  /// encryption is set up; the user can only pause partner requests.
+  Future<TijoriIdInfo> loadTijoriId() async {
     final res = await api.get('/me/tijori-id') as Map<String, dynamic>;
-    return res['tijori_id'] as String?;
+    return TijoriIdInfo.fromJson(res);
   }
 
-  /// Creates a Tijori ID, or replaces the current one.
-  Future<String?> rotateTijoriId() async {
-    final res = await api.post('/me/tijori-id') as Map<String, dynamic>;
-    return res['tijori_id'] as String?;
-  }
-
-  Future<void> revokeTijoriId() async {
-    await api.delete('/me/tijori-id');
+  /// Pause or resume partner requests. The ID itself never changes.
+  Future<TijoriIdInfo> setTijoriIdPaused(bool paused) async {
+    final res = await api.put('/me/tijori-id/pause', {'paused': paused})
+        as Map<String, dynamic>;
+    return TijoriIdInfo.fromJson(res);
   }
 
   Future<List<InboxItem>> loadInbox() async {

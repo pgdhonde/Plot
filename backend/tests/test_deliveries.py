@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.core.db import get_db
 from app.core.ratelimit import limiter
-from app.models import AuditEvent, PartnerDelivery, RecordField
+from app.models import AuditEvent, PartnerDelivery, RecordField, TijoriHandle
 from app.services.partners import create_partner
 from tests.conftest import DeviceCrypto, make_user
 
@@ -121,17 +121,95 @@ def test_bad_key_and_wrong_category_are_rejected_and_audited(client):
     assert client.get("/api/v1/audit/verify", headers=u["headers"]).json()["intact"] is True
 
 
-def test_rotated_tijori_id_stops_working(client):
-    u = make_user(client, "rotate@example.com")
+def test_tijori_id_is_created_at_signup_and_never_replaced(client):
+    # ADR-022: created with the encryption keys; the user can't replace it.
+    u = make_user(client, "permanent@example.com")
+    first = client.get("/api/v1/me/tijori-id", headers=u["headers"]).json()
+    assert first["tijori_id"] and first["paused"] is False
+    # Older builds' "replace" gets the same ID back.
+    again = client.post("/api/v1/me/tijori-id", headers=u["headers"]).json()
+    assert again["tijori_id"] == first["tijori_id"]
+    handles = _db(client).scalars(
+        select(TijoriHandle).where(TijoriHandle.user_id == u["id"])
+    ).all()
+    assert len(handles) == 1
+    types = [e.type for e in _db(client).scalars(select(AuditEvent)).all()]
+    assert "tijori_id.rotated" not in types
+
+
+def test_paused_tijori_id_looks_unknown_and_resumes_unchanged(client):
+    u = make_user(client, "pause@example.com")
+    partner = _partner(client)
+    tid = _tijori_id(client, u)
+    key_url = f"/api/v1/partner/recipients/{tid}/key"
+    assert client.get(key_url, headers=partner).status_code == 200
+
+    r = client.put("/api/v1/me/tijori-id/pause", json={"paused": True}, headers=u["headers"])
+    assert r.json() == {"tijori_id": tid, "paused": True}
+    assert client.get(key_url, headers=partner).status_code == 404
+    # Delivering needs the key first, so try a delivery sealed earlier.
+    r = client.post("/api/v1/partner/deliveries",
+                    json={"tijori_id": tid, "category_code": "0016",
+                          "subtype_code": "0016-00001", "title_meta": "Sale deed",
+                          "fields": [DeviceCrypto().encrypt_field("Document name", "x")]},
+                    headers={**partner, "Idempotency-Key": "paused-02"})
+    assert r.status_code == 404
+
+    r = client.put("/api/v1/me/tijori-id/pause", json={"paused": False}, headers=u["headers"])
+    assert r.json() == {"tijori_id": tid, "paused": False}
+    assert client.get(key_url, headers=partner).status_code == 200
+
+
+def test_old_turn_off_pauses_instead(client):
+    u = make_user(client, "turnoff@example.com")
+    tid = _tijori_id(client, u)
+    r = client.delete("/api/v1/me/tijori-id", headers=u["headers"])
+    assert r.json() == {"tijori_id": tid, "paused": True}
+    assert client.get("/api/v1/me/tijori-id", headers=u["headers"]).json()["tijori_id"] == tid
+
+
+def test_backfill_keeps_ids_and_respects_switched_off(client):
+    from app.services.partners import backfill_tijori_ids
+
+    keep = make_user(client, "keep@example.com")
+    off = make_user(client, "off@example.com")
+    missing = make_user(client, "missing@example.com")
+    db = _db(client)
+    kept = _tijori_id(client, keep)
+    # Before ADR-022: one user switched theirs off, one never made one.
+    for h in db.scalars(select(TijoriHandle).where(TijoriHandle.user_id == off["id"])).all():
+        h.active = False
+    for h in db.scalars(
+        select(TijoriHandle).where(TijoriHandle.user_id == missing["id"])
+    ).all():
+        db.delete(h)
+    db.commit()
+
+    assert backfill_tijori_ids(db) == (2, 1)
+    assert backfill_tijori_ids(db) == (0, 0)  # safe to re-run
+    assert _tijori_id(client, keep) == kept
+    off_now = client.get("/api/v1/me/tijori-id", headers=off["headers"]).json()
+    assert off_now["paused"] is True
+    missing_now = client.get("/api/v1/me/tijori-id", headers=missing["headers"]).json()
+    assert missing_now["tijori_id"] and missing_now["paused"] is False
+
+
+def test_support_can_replace_an_id(client):
+    from app.services.partners import replace_tijori_id
+
+    u = make_user(client, "abuse@example.com")
     partner = _partner(client)
     old = _tijori_id(client, u)
-    new = _tijori_id(client, u)
-    assert old != new
-    r = client.get(f"/api/v1/partner/recipients/{old}/key", headers=partner)
-    assert r.status_code == 404
-    client.delete("/api/v1/me/tijori-id", headers=u["headers"])
-    r = client.get(f"/api/v1/partner/recipients/{new}/key", headers=partner)
-    assert r.status_code == 404
+    client.put("/api/v1/me/tijori-id/pause", json={"paused": True}, headers=u["headers"])
+    db = _db(client)
+    replace_tijori_id(db, u["id"])
+    db.commit()
+    now = client.get("/api/v1/me/tijori-id", headers=u["headers"]).json()
+    assert now["tijori_id"] != old and now["paused"] is True  # pause carries over
+    client.put("/api/v1/me/tijori-id/pause", json={"paused": False}, headers=u["headers"])
+    assert client.get(f"/api/v1/partner/recipients/{old}/key", headers=partner).status_code == 404
+    assert client.get(f"/api/v1/partner/recipients/{now['tijori_id']}/key",
+                      headers=partner).status_code == 200
 
 
 def test_other_users_cannot_touch_my_inbox(client):

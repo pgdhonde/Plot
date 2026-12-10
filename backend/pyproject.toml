@@ -38,6 +38,9 @@ testpaths = ["tests"]
 # needs the backend folder on the import path for that.
 pythonpath = ["."]
 addopts = "-q"
+markers = [
+    "connection_required: keep the real partner_connection_required default (ADR-022)",
+]
 
 [tool.ruff]
 line-length = 100

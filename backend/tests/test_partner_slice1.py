@@ -238,8 +238,17 @@ def test_disconnect_erases_waiting_items(client):
     assert client.get("/api/v1/inbox", headers=u["headers"]).json() == []
 
 
-def test_connection_required_switch(client, monkeypatch):
-    monkeypatch.setattr(deliveries_api.settings, "partner_connection_required", True)
+def test_connection_is_required_by_default():
+    # ADR-022: every user has a Tijori ID, so the ID alone must never be
+    # enough to send. Checks the real default, not a test override.
+    from app.core.config import Settings  # noqa: PLC0415
+
+    assert Settings.model_fields["partner_connection_required"].default is True
+
+
+@pytest.mark.connection_required
+def test_connection_required_switch(client):
+    assert deliveries_api.settings.partner_connection_required is True
     u = make_user(client, "required@example.com")
     partner = _partner(client)
     tid = _tijori_id(client, u)

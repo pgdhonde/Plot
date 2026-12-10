@@ -17,6 +17,8 @@ there is deliberately no HTTP endpoint for it.
     python -m app.cli support-show MSG-ABC234
     python -m app.cli support-reply MSG-ABC234 "Thanks, we have …"
     python -m app.cli support-close DP-XYZ789
+    python -m app.cli backfill-tijori-ids # once: a Tijori ID for every user (ADR-022)
+    python -m app.cli replace-tijori-id --email a@b.com --confirm a@b.com --reason "spam"
 """
 from __future__ import annotations
 
@@ -32,7 +34,12 @@ from app.services.audit import record_event
 from app.services import consent_ledger, support
 from app.services.categories import CATEGORY_IDS
 from app.services.partner_inbox import run_upkeep
-from app.services.partners import create_partner
+from app.services.partners import (
+    backfill_tijori_ids,
+    create_partner,
+    format_tijori_id,
+    replace_tijori_id,
+)
 from app.services.reminders import send_daily_summaries
 
 
@@ -143,6 +150,18 @@ def main(argv: list[str] | None = None) -> int:
     close = sub.add_parser("support-close", help="mark one resolved")
     close.add_argument("reference")
 
+    # ADR-022: permanent Tijori IDs.
+    sub.add_parser(
+        "backfill-tijori-ids",
+        help="give every user with encryption set up a Tijori ID (safe to re-run)",
+    )
+    replace = sub.add_parser(
+        "replace-tijori-id", help="support only: replace a user's Tijori ID (abuse cases)"
+    )
+    replace.add_argument("--email", required=True)
+    replace.add_argument("--confirm", required=True, help="the same email again")
+    replace.add_argument("--reason", required=True, help="why, for the audit log")
+
     args = parser.parse_args(argv)
     init_db()
     db = SessionLocal()
@@ -237,6 +256,28 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 support.close(db, item)
                 print(f"{item.reference}: resolved")
+        elif args.command == "backfill-tijori-ids":
+            created, paused = backfill_tijori_ids(db)
+            record_event(db, None, "tijori_id.backfilled",
+                         {"created": created, "created_paused": paused})
+            print(f"created {created} Tijori IDs ({paused} start paused: the user had "
+                  "switched theirs off)")
+        elif args.command == "replace-tijori-id":
+            email = args.email.strip().lower()
+            if args.confirm.strip().lower() != email or not args.reason.strip():
+                print("--confirm must repeat --email, and --reason is required; "
+                      "nothing changed", file=sys.stderr)
+                return 1
+            user = db.scalars(select(User).where(User.email == email)).first()
+            if user is None:
+                print("no account with that email; nothing changed", file=sys.stderr)
+                return 1
+            handle = replace_tijori_id(db, user.id)
+            db.commit()
+            record_event(db, user.id, "tijori_id.replaced_by_support",
+                         {"reason": args.reason.strip()[:200]})
+            print(f"new Tijori ID: {format_tijori_id(handle.handle)} "
+                  "(the old one stopped working)")
         elif args.command == "revoke-partner":
             partner = db.get(Partner, args.partner_id)
             if partner is None:

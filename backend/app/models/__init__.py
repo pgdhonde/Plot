@@ -1035,10 +1035,12 @@ class SignupVerification(Base):
 
 
 class TijoriHandle(Base):
-    """Opt-in, rotatable public address a user shares with vendors.
+    """The public address (Tijori ID) a user shares with partners.
 
-    Kept separate from `users` so it can be revoked/rotated without touching
-    the account, and so vendors never learn the user's email or internal id.
+    Every user gets one when encryption is set up and can't replace it; they
+    can only pause partner requests (ADR-022). Only Tijori support replaces
+    an ID (old row inactive, new row active). Kept separate from `users` so
+    partners never learn the user's email or internal id.
     """
 
     __tablename__ = "tijori_handles"
@@ -1047,6 +1049,8 @@ class TijoriHandle(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     handle: Mapped[str] = mapped_column(String(32), unique=True, index=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Paused: partners can't connect, fetch the key or deliver (ADR-022).
+    paused: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

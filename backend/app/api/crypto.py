@@ -64,6 +64,7 @@ from app.schemas import (
 )
 from app.api.recovery import complete_recovery
 from app.services.audit import record_event
+from app.services.partners import ensure_tijori_id
 
 
 router = APIRouter()
@@ -251,6 +252,10 @@ def setup_crypto(
     db.add(device)
     db.add(recovery)
     db.add(legacy_compatible_key)
+    # Every account gets its permanent Tijori ID here (ADR-022). Only the
+    # public key above is ever reachable through it; private keys never
+    # leave the device unencrypted.
+    ensure_tijori_id(db, user.id)
 
     try:
         db.commit()
