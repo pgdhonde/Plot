@@ -263,6 +263,7 @@ def test_the_policy_with_plans_becomes_current_when_plans_go_on(client, monkeypa
         assert ledger.outdated_accounts(db) == []
 
     settings = get_settings()
+    monkeypatch.setattr(settings, "partner_api", "off")
     monkeypatch.setattr(settings, "plans_enforced", True)
     monkeypatch.setattr(settings, "plans_launched_on", "2020-01-01")
     assert privacy_status()["current_version"] == "privacy-1.1"
@@ -274,6 +275,41 @@ def test_the_policy_with_plans_becomes_current_when_plans_go_on(client, monkeypa
     assert r.status_code == 201, r.text
     with SessionLocal() as db:
         assert ledger.outdated_accounts(db) == []
+
+
+def test_the_policy_with_partners_becomes_current_when_partners_go_on(client, monkeypatch):
+    from app.core.config import get_settings
+
+    u = make_user(client, "ledger.partners@example.com")
+    client.post("/api/v1/consent", headers=u["headers"], json={
+        "purpose": "privacy_notice", "notice_version": "privacy-1.1", "action": "granted"})
+
+    def privacy_status():
+        rows = client.get("/api/v1/consent/status", headers=u["headers"]).json()
+        return next(r for r in rows if r["purpose_id"] == "privacy_notice")
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "partner_api", "off")
+    # Partners off (today's production): 1.2 isn't current, nobody is asked,
+    # but the new app's 1.2 is accepted already.
+    assert privacy_status()["current_version"] != "privacy-1.2"
+    r = client.post("/api/v1/consent", headers=u["headers"], json={
+        "purpose": "privacy_notice", "notice_version": "privacy-1.2", "action": "granted"})
+    assert r.status_code == 201, r.text
+
+    # Partners on: 1.2 is current, even with plans on too.
+    monkeypatch.setattr(settings, "plans_enforced", True)
+    monkeypatch.setattr(settings, "plans_launched_on", "2020-01-01")
+    monkeypatch.setattr(settings, "partner_api", "on")
+    assert privacy_status()["current_version"] == "privacy-1.2"
+    with SessionLocal() as db:
+        assert ledger.outdated_accounts(db) == []
+    # Someone still on 1.1 is asked again.
+    v = make_user(client, "ledger.partners2@example.com")
+    client.post("/api/v1/consent", headers=v["headers"], json={
+        "purpose": "privacy_notice", "notice_version": "privacy-1.1", "action": "granted"})
+    with SessionLocal() as db:
+        assert v["id"] in ledger.outdated_accounts(db)
 
 
 def test_upgrade_chains_old_rows_and_drops_the_account_link(old_database):  # noqa: F811

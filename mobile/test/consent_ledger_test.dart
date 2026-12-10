@@ -21,13 +21,13 @@ import 'package:tijori/theme.dart';
 // If the Privacy Notice or the share text changes, this fails: give the
 // notice a new version and add its fingerprint on the server.
 const _serverPrivacyHash =
-    'ba68c6ed0d3b3807c3894acfebcc1e7295042d97904c8c1e211444195f272843';
+    '6ac5c8faf3e14bcdb50083b866c9ac3b6f55ff00790ba13ebdc510b6464ffa95';
 const _serverShareHash =
     '73031d6592f3ea612a01393bc0b134d0454085ca4c0e0f26323799e8f043158a';
 
 void main() {
   test('notice fingerprints match the server for these versions', () async {
-    expect(consentNoticeVersion, 'privacy-1.1');
+    expect(consentNoticeVersion, 'privacy-1.2');
     expect(await privacyNoticeHash(), _serverPrivacyHash);
     expect(shareReviewNoticeVersion, 'share-review-1.0');
     expect(await noticeHash(shareReviewNotice), _serverShareHash);

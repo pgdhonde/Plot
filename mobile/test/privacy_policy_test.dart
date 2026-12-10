@@ -8,7 +8,7 @@ void main() {
   test('the whole policy is there, in order', () {
     expect(privacyPolicy.first.text, 'Tijori.ai Privacy Policy');
     expect(privacyPolicy[1].kind, 'meta');
-    expect(privacyPolicy[1].text, contains('Version 1.1'));
+    expect(privacyPolicy[1].text, contains('Version 1.2'));
     final headings = [
       for (final b in privacyPolicy)
         if (b.kind == 'h2') b.text,
@@ -18,6 +18,7 @@ void main() {
       'Notice',
       'How we collect and use your data',
       'Sharing records with other people',
+      'Partners and your Tijori ID',
       'Your choices and access',
       'Accountability and onward transfer',
       'Retention and deletion',

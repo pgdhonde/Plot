@@ -38,6 +38,8 @@ NOTICES: dict[str, dict[str, str]] = {
         "privacy-1.0": "a9321d75aeb672332c6e6f7d79b2f1a6c452ee95ead1342946d213e174c6931b",
         # Adds Plans and payments (ADR-018).
         "privacy-1.1": "ba68c6ed0d3b3807c3894acfebcc1e7295042d97904c8c1e211444195f272843",
+        # Adds Partners and your Tijori ID (ADR-017, ADR-022).
+        "privacy-1.2": "6ac5c8faf3e14bcdb50083b866c9ac3b6f55ff00790ba13ebdc510b6464ffa95",
     },
     "share_review": {
         "share-review-1.0": "73031d6592f3ea612a01393bc0b134d0454085ca4c0e0f26323799e8f043158a",
@@ -64,12 +66,18 @@ CURRENT_NOTICE = {
 # are switched on, so people aren't asked to agree to it before the app that
 # shows it is out (launch order in ADR-018: app first, then plans on).
 PRIVACY_WITH_PLANS = "privacy-1.1"
+# The same for the Privacy Notice that describes partners and the Tijori ID:
+# current only once the partner feature is on (TIJORI_PARTNER_API=on). It
+# also covers plans, so it wins when both are on.
+PRIVACY_WITH_PARTNERS = "privacy-1.2"
 
 
 def current_notice(notice: str) -> str | None:
     if notice == "privacy_notice":
         from app.services import plans
 
+        if get_settings().partner_api == "on":
+            return PRIVACY_WITH_PARTNERS
         if plans.enforced():
             return PRIVACY_WITH_PLANS
     return CURRENT_NOTICE.get(notice)

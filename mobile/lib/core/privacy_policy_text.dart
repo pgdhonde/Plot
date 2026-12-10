@@ -28,7 +28,7 @@ class PolicyBlock {
 const privacyPolicy = <PolicyBlock>[
   PolicyBlock.title('Tijori.ai Privacy Policy'),
   PolicyBlock.meta(
-      'Operated by Strategy Shastra Innovations Private Limited (brand: Tijori.ai) Version 1.1 · Last revised 6 December 2026 · Effective from 6 December 2026.'),
+      'Operated by Strategy Shastra Innovations Private Limited (brand: Tijori.ai) Version 1.2 · Last revised 10 December 2026 · Effective from 10 December 2026.'),
   PolicyBlock.h2('In short'),
   PolicyBlock.bullet(
       'Tijori.ai is a digital vault for family documents and information. It is intended for people aged 18 and over, in India.'),
@@ -175,6 +175,10 @@ const privacyPolicy = <PolicyBlock>[
       'You can change or remove a recipient’s access at any time. This ends access through the Service. We have no control over copies a recipient has downloaded, printed, photographed or shared, and we cannot remove them. If you delete your account, your shares end. Recipients can also decline an invitation, block a sender and remove a share from their own account.'),
   PolicyBlock.p(
       'Before you upload or share information about another person, make sure you are entitled to. Being a relative, or holding a document, does not by itself give you that entitlement. If you are not a user but believe your Personal Data has been uploaded, contact our Grievance Officer.'),
+  PolicyBlock.h2('Partners and your Tijori ID'),
+  PolicyBlock.p(
+      'Every Tijori account has a Tijori ID, created automatically when you set up your account. You can give it to firms such as your CA or insurer so they can ask to connect with you. A firm can send you documents only after you accept its request, and nothing is saved to your vault until you approve it. Your Tijori ID doesn’t change, but you can pause partner requests at any time in Partners; while paused, no firm can connect with you or send you anything.',
+      lead: 'Your Tijori ID.'),
   PolicyBlock.h2('Your choices and access'),
   PolicyBlock.p(
       'Here is how to exercise your rights to access and control your Personal Data.'),
