@@ -5,13 +5,13 @@ deliver them (ADR-017 slice 1).
     export TIJORI_PARTNER_KEY=tpk_...
 
     # Ask the customer to connect (they accept in Tijori → Partners)
-    python tools/partner_send.py connect https://api.tijori.ai TJ-ABCDE-12345
+    python tools/partner_send.py connect https://staging.tijori.in TJ-ABCDE-12345
 
     # List the category and sub-type codes you may use (ADR-021)
-    python tools/partner_send.py categories https://api.tijori.ai
+    python tools/partner_send.py categories https://staging.tijori.in
 
     # Send details and files (codes: Income tax → Income Tax Return)
-    python tools/partner_send.py send https://api.tijori.ai TJ-ABCDE-12345 0019 \
+    python tools/partner_send.py send https://staging.tijori.in TJ-ABCDE-12345 0019 \
         0019-00001 "ITR FY 2025-26" \
         "Assessment year=2026-27" "Acknowledgement no.=123456789012345" \
         --file itr-v.pdf --file computation.pdf

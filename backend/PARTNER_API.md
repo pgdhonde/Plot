@@ -4,6 +4,8 @@ For CAs, advisors, builders, banks and insurers who want to deliver
 documents (an ITR acknowledgement, a sale deed at flat handover…) straight
 into a customer's Tijori instead of by email. ADR-017 slice 1.
 
+Last updated 10 December 2026.
+
 ## How it works
 
 1. **The customer gives you their Tijori ID.** Every customer has one, like
@@ -22,27 +24,45 @@ into a customer's Tijori instead of by email. ADR-017 slice 1.
    saved to their vault until they approve. **Undecided deliveries are
    deleted after 30 days**; the customer is reminded 5 days before.
 
+## Servers
+
+| | Address |
+|---|---|
+| Staging (for testing) | `https://staging.tijori.in` |
+| Production | Given to you when your firm is approved for live use |
+
+Staging is a separate system with test accounts only. Staging and
+production use different API keys, and a key for one doesn't work on the
+other. Never send real customer documents to staging.
+
 ## Getting access
 
 Partners are onboarded manually after verification. Tijori issues an API key
-(`tpk_…`), shown once, scoped to the categories you may deliver into (e.g. a
-CA: `tax`, `investments`; a builder: `property`, `legal`). Store it in a
-secret manager; never in an app or web page. Ask us to revoke it if it may
-have leaked.
-
-```bash
-# operator side
-python -m app.cli create-partner "ABC & Co." ca tax investments
-python -m app.cli revoke-partner <partner_id>
-python -m app.cli partner-upkeep   # daily: delete expired deliveries, send reminders
-```
+(`tpk_…`) for each server. It is shown once, and it is limited to the
+categories you may send to (for example, a CA: `tax`, `investments`; a
+builder: `property`, `legal`). Keep it in a secret manager, never in an app
+or a web page. Tell us straight away if it may have leaked, and we will
+revoke it and issue a new one.
 
 ## Connections
 
-A customer who **blocks** you, or who has **paused** partner requests, looks
-exactly like an unknown Tijori ID (404). You can fetch keys and deliver only
-to customers who **accepted** your connection (otherwise 403). After a
-customer declines or disconnects, you can ask again after 7 days.
+Tijori doesn't notify you when a customer answers. To check, send
+`POST /api/v1/partner/connections` again with the same Tijori ID. While a
+request is `pending` or `active`, this only returns the status. **After a
+decline or disconnect, a repeat more than 7 days later sends the customer a
+new request**, so stop checking once you see `declined` or `disconnected`,
+and ask again only if the customer wants you to. Please check no more often
+than every 15 minutes.
+
+| Status | Meaning |
+|---|---|
+| `pending` | Waiting for the customer |
+| `active` | Accepted: you can fetch the key and send |
+| `declined` / `disconnected` | You can ask again after 7 days |
+
+A customer who has **blocked** you, or who has **paused** partner requests,
+looks exactly like an unknown Tijori ID (404). You can fetch keys and send
+only to customers who **accepted** your request (otherwise 403).
 
 ## Endpoints
 
@@ -57,6 +77,19 @@ Limit: 60 requests/minute per partner.
 | POST | `/api/v1/partner/deliveries` | Deliver sealed fields; announce files. Requires `Idempotency-Key` |
 | POST | `/api/v1/partner/deliveries/{id}/files` | Add one sealed file (one request per file) |
 | GET | `/api/v1/partner/deliveries/{id}` | Status: `uploading`, `pending`, `accepted`, `rejected`, `withdrawn`, `expired` |
+
+```json
+GET /api/v1/partner/recipients/TJ-7K4P9-2QXMA/key
+→ {"tijori_id": "TJ-7K4P9-2QXMA", "public_key": "<base64, 32 bytes>", "key_version": 2}
+```
+
+```json
+POST /api/v1/partner/deliveries   (and GET /api/v1/partner/deliveries/{id})
+→ {"id": "0f1e…e1f0", "status": "uploading", "files_expected": 2, "files_received": 0}
+```
+
+Fetch the key just before each delivery; don't keep it. If the customer sets
+up their account again, their key changes.
 
 ```json
 POST /api/v1/partner/deliveries
@@ -164,13 +197,37 @@ everything (standard, padded). Fields carry `key_version: 2`. The older v1
 envelope (no context, `info="tijori-dek-wrap-v1"`) is still accepted for
 fields only, and will be retired.
 
+### Test values
+
+Encrypt with these fixed inputs. Your output must match exactly. (Fixed
+inputs are for testing only; always use random values in real use.)
+
+```
+recipient private key (hex)  6465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80818283
+recipient public key         fZwkMWU5glwYluV/KBl3Rnk85gy+461H2p0HuF+lXio=
+delivery id                  0123456789abcdef0123456789abcdef
+field key / value            "Acknowledgement no." / "123456789012345"
+context                      dlv:0123456789abcdef0123456789abcdef|fld:Acknowledgement%20no.
+ephemeral private key        07 × 32 bytes
+dek                          08 × 32 bytes
+nonce                        09 × 12 bytes
+wrap nonce                   0a × 12 bytes
+
+→ nonce        CQkJCQkJCQkJCQkJ
+→ ciphertext   Y8/2Qy41+ZK/pI7cSsgBiQTfktmJ+cwBd/dDcqcALQ==
+→ wrapped_dek  AhO+T+rq8gTH/TNY/JwAchiB0XQngSgifsZ0839/6XttCgoKCgoKCgoKCgoKTcPB9vg/avy8dOvZNkuPW7UFgaUNgt6x6d0gmXO34TCOfUeT3btMCi3aGQHJRR6m
+```
+
+We can also give you our Python reference client (`partner_send.py`), which
+produces these values.
+
 ## Errors
 
 | Code | Meaning |
 |---|---|
 | 401 | Missing, wrong or revoked API key |
-| 403 | Category not allowed for your key, or no accepted connection (when required) |
-| 404 | Unknown or turned-off Tijori ID, or the customer blocked you |
+| 403 | Category not allowed for your key, or the customer hasn't accepted your connection |
+| 404 | Unknown Tijori ID, partner requests paused, or the customer blocked you |
 | 409 | Duplicate id, delivery no longer accepting files, all files received |
 | 410 | Delivery expired |
 | 413 / 415 / 422 | Too large / file type not allowed / malformed or unknown code |
