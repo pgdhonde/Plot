@@ -1080,6 +1080,19 @@ class Partner(Base):
     address: Mapped[str] = mapped_column(String(300), default="")
     privacy_contact: Mapped[str] = mapped_column(String(200), default="")
     grievance_contact: Mapped[str] = mapped_column(String(200), default="")
+    # ADR-017 slice 3: the firm's X25519 public key, which customers' phones
+    # encrypt shares to. The private key stays with the firm; Tijori never
+    # receives it. none → unconfirmed (registered) → confirmed (checked with
+    # the firm by the Tijori team). A new key goes back to unconfirmed.
+    enc_public_key: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    enc_key_version: Mapped[int] = mapped_column(Integer, default=0)
+    enc_key_status: Mapped[str] = mapped_column(String(16), default="none")
+    enc_key_registered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    enc_key_confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class PartnerDelivery(Base):
@@ -1163,6 +1176,101 @@ class DeliveryAttachment(Base):
     content_nonce: Mapped[bytes] = mapped_column(LargeBinary)
     content_wrapped_dek: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class PartnerRequest(Base):
+    """A firm asking a customer for documents (ADR-017 slice 3).
+
+    Item names, the reason and who it's for are sealed by the firm to the
+    customer's key; the server sees only the purpose code, item count,
+    categories and dates. open → partly_answered → answered / declined;
+    also expired, or withdrawn when the connection ends.
+    """
+
+    __tablename__ = "partner_requests"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)  # chosen by the firm
+    partner_id: Mapped[str] = mapped_column(ForeignKey("partners.id"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    purpose: Mapped[str] = mapped_column(String(24))
+    # [{id, category_code, subtype_code, category, subtype, name: sealed}]
+    items: Mapped[list] = mapped_column(JSON, default=list)
+    # item id -> "declined" or the id of the share that answered it.
+    answers: Mapped[dict] = mapped_column(JSON, default=dict)
+    reason: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # sealed
+    for_person: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # sealed
+    due_date: Mapped[str] = mapped_column(String(10))  # YYYY-MM-DD
+    status: Mapped[str] = mapped_column(String(16), default="open", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PartnerShare(Base):
+    """Items a customer shared with a firm (ADR-017 slice 3).
+
+    A snapshot: the customer's phone encrypted a fresh copy of each item to
+    the firm's confirmed key, bound to this share. uploading (files still
+    arriving; the firm can't see it) → active → revoked / expired /
+    abandoned. When it ends, the encrypted items are erased and only this
+    row and the access log stay (as history).
+    """
+
+    __tablename__ = "partner_shares"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)  # chosen by the phone
+    partner_id: Mapped[str] = mapped_column(ForeignKey("partners.id"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    request_id: Mapped[str | None] = mapped_column(
+        ForeignKey("partner_requests.id"), nullable=True, index=True
+    )
+    request_item_ids: Mapped[list] = mapped_column(JSON, default=list)
+    category: Mapped[str] = mapped_column(String)
+    purpose: Mapped[str] = mapped_column(String(24))
+    access_days: Mapped[int] = mapped_column(Integer, default=30)
+    firm_key_version: Mapped[int] = mapped_column(Integer)
+    notice_version: Mapped[str] = mapped_column(String(32), default="")
+    # [{field_key, ciphertext, nonce, wrapped_dek}], sealed to the firm key.
+    fields: Mapped[list] = mapped_column(JSON, default=list)
+    note: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # sealed to the firm
+    files_expected: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(16), default="uploading", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PartnerShareFile(Base):
+    """A file in a share: name and content sealed separately to the firm."""
+
+    __tablename__ = "partner_share_files"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)  # chosen by the phone
+    share_id: Mapped[str] = mapped_column(ForeignKey("partner_shares.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(32), default="document")
+    mime_type: Mapped[str] = mapped_column(String(100), default="application/octet-stream")
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    name_ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    name_nonce: Mapped[bytes] = mapped_column(LargeBinary)
+    name_wrapped_dek: Mapped[bytes] = mapped_column(LargeBinary)
+    content_ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    content_nonce: Mapped[bytes] = mapped_column(LargeBinary)
+    content_wrapped_dek: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class PartnerAccessLog(Base):
+    """Every time a firm fetched a share or one of its files, written by
+    Tijori itself (the firm doesn't report it). Shown to the customer."""
+
+    __tablename__ = "partner_access_log"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    share_id: Mapped[str] = mapped_column(ForeignKey("partner_shares.id"), index=True)
+    partner_id: Mapped[str] = mapped_column(ForeignKey("partners.id"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    action: Mapped[str] = mapped_column(String(24))  # opened | file_downloaded
+    file_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
 class PartnerReport(Base):

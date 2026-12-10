@@ -28,7 +28,7 @@ class PolicyBlock {
 const privacyPolicy = <PolicyBlock>[
   PolicyBlock.title('Tijori.ai Privacy Policy'),
   PolicyBlock.meta(
-      'Operated by Strategy Shastra Innovations Private Limited (brand: Tijori.ai) Version 1.2 · Last revised 10 December 2026 · Effective from 10 December 2026.'),
+      'Operated by Strategy Shastra Innovations Private Limited (brand: Tijori.ai) Version 1.3 · Last revised 10 December 2026 · Effective from 10 December 2026.'),
   PolicyBlock.h2('In short'),
   PolicyBlock.bullet(
       'Tijori.ai is a digital vault for family documents and information. It is intended for people aged 18 and over, in India.'),
@@ -179,6 +179,9 @@ const privacyPolicy = <PolicyBlock>[
   PolicyBlock.p(
       'Every Tijori account has a Tijori ID, created automatically when you set up your account. You can give it to firms such as your CA or insurer so they can ask to connect with you. A firm can send you documents only after you accept its request, and nothing is saved to your vault until you approve it. Your Tijori ID doesn’t change, but you can pause partner requests at any time in Partners; while paused, no firm can connect with you or send you anything.',
       lead: 'Your Tijori ID.'),
+  PolicyBlock.p(
+      'You can choose to share records and files with a firm you are connected to, either on your own or when the firm asks. Before anything is shared, you see what will be shared, the purpose and how long the firm can see it (7, 30 or 90 days). Your phone encrypts a fresh copy to the firm’s key, so only that firm can open it. Tijori.ai cannot. We confirm each firm’s key before you can share with it, and the app warns you if it changes. We record your consent, and we log each time the firm opens a share or downloads a file. You can see this log in Partners. You can stop sharing at any time. When you stop, or when the access period ends, we delete the shared copy from our servers. A firm may already have downloaded a copy, and what it keeps is governed by its own terms and the law. We keep the record of what was shared and the access log for 12 months after a share ends, then delete them.',
+      lead: 'Sharing with a firm.'),
   PolicyBlock.h2('Your choices and access'),
   PolicyBlock.p(
       'Here is how to exercise your rights to access and control your Personal Data.'),

@@ -19,10 +19,13 @@ there is deliberately no HTTP endpoint for it.
     python -m app.cli support-close DP-XYZ789
     python -m app.cli backfill-tijori-ids # once: a Tijori ID for every user (ADR-022)
     python -m app.cli replace-tijori-id --email a@b.com --confirm a@b.com --reason "spam"
+    python -m app.cli confirm-partner-key <partner_id> --public-key <base64 read out by the firm>
 """
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import sys
 
 from sqlalchemy import select
@@ -31,7 +34,7 @@ from app.core.db import SessionLocal, init_db
 from app.models import Partner, User
 from app.services.account_deletion import delete_account
 from app.services.audit import record_event
-from app.services import consent_ledger, support
+from app.services import consent_ledger, partner_shares, support
 from app.services.categories import CATEGORY_IDS
 from app.services.partner_inbox import run_upkeep
 from app.services.partners import (
@@ -162,6 +165,15 @@ def main(argv: list[str] | None = None) -> int:
     replace.add_argument("--confirm", required=True, help="the same email again")
     replace.add_argument("--reason", required=True, help="why, for the audit log")
 
+    # ADR-017 slice 3: confirm a firm's encryption key, checked with the firm.
+    confirm = sub.add_parser(
+        "confirm-partner-key",
+        help="after checking the whole public key with the firm by phone or in person",
+    )
+    confirm.add_argument("partner_id")
+    confirm.add_argument("--public-key", required=True,
+                         help="the base64 key exactly as the firm read it out")
+
     args = parser.parse_args(argv)
     init_db()
     db = SessionLocal()
@@ -189,7 +201,11 @@ def main(argv: list[str] | None = None) -> int:
             result = run_upkeep(db)
             print(f"expired {result['expired']}, reminded {result['reminded']} customers, "
                   f"history removed {result['history_purged']}, "
-                  f"kept messages past retention removed {result['support_purged']}")
+                  f"kept messages past retention removed {result['support_purged']}, "
+                  f"shares expired {result['shares_expired']}, unfinished shares dropped "
+                  f"{result['shares_abandoned']}, requests expired "
+                  f"{result['shares_requests_expired']}, share history removed "
+                  f"{result['shares_share_history_purged']}")
         elif args.command == "delete-account":
             ok, message = delete_account_by_email(db, args.email, args.confirm)
             print(message, file=sys.stdout if ok else sys.stderr)
@@ -284,9 +300,36 @@ def main(argv: list[str] | None = None) -> int:
                 print("not found", file=sys.stderr)
                 return 1
             partner.status = "revoked"
+            ended = partner_shares.end_for_partner(db, partner.id)
             db.commit()
-            record_event(db, None, "partner.revoked", {"partner_id": partner.id})
-            print("revoked")
+            record_event(db, None, "partner.revoked",
+                         {"partner_id": partner.id, "shares_ended": ended})
+            print(f"revoked ({ended} active shares ended)")
+        elif args.command == "confirm-partner-key":
+            partner = db.get(Partner, args.partner_id)
+            if partner is None:
+                print("not found", file=sys.stderr)
+                return 1
+            try:
+                typed = base64.b64decode(args.public_key.strip(), validate=True)
+            except (binascii.Error, ValueError):
+                print("--public-key is not base64; nothing changed", file=sys.stderr)
+                return 1
+            if partner.enc_public_key is None or typed != partner.enc_public_key:
+                record_event(db, None, "partner.key_confirm_failed",
+                             {"partner_id": partner.id})
+                print("that is not the key this firm registered; nothing changed",
+                      file=sys.stderr)
+                return 1
+            if partner.enc_key_status != "confirmed":
+                from datetime import datetime, timezone  # noqa: PLC0415
+
+                partner.enc_key_status = "confirmed"
+                partner.enc_key_confirmed_at = datetime.now(timezone.utc)
+                db.commit()
+                record_event(db, None, "partner.key_confirmed",
+                             {"partner_id": partner.id, "key_version": partner.enc_key_version})
+            print(f"confirmed key version {partner.enc_key_version}; customers can share now")
         return 0
     finally:
         db.close()

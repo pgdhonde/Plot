@@ -92,11 +92,16 @@ class _HomeShellState extends State<HomeShell> {
       if (partnerPortalEnabled &&
           (kind == 'delivery' ||
               kind == 'delivery_expiring' ||
-              kind == 'partner_connection')) {
+              kind == 'partner_connection' ||
+              kind == 'partner_request')) {
         // ADR-017: partner documents and requests live in Partners.
         Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) =>
-              PartnersScreen(initialTab: kind == 'partner_connection' ? 2 : 1),
+          builder: (_) => PartnersScreen(
+              initialTab: switch (kind) {
+            'partner_connection' => 4,
+            'partner_request' => 2,
+            _ => 1,
+          }),
         ));
       } else if (kind == 'shared' ||
           kind == 'delivery' ||

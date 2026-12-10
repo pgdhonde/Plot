@@ -4,7 +4,9 @@ Status: Proposed | Date: 2026-12-02 | Owners: Pournima | Reviewers: Pournima (pr
 > Amended by ADR-021 (partners send fixed category and sub-type codes) and
 > ADR-022 (every user gets a permanent Tijori ID at signup and can pause
 > partner requests instead of replacing or turning off the ID; a partner
-> must be accepted before it can send).
+> must be accepted before it can send). Slice 3 (approved 2026-12-10) adds
+> customer-to-partner sharing and partner requests with **one firm key**,
+> ahead of the partner server and staff keys.
 
 **HIGH RISK:** outside firms get encrypted access to customer documents.
 Adds a second app, a second server, a server-to-server link, new keys and
@@ -445,11 +447,137 @@ deleted with the account. Received documents history is kept for 12 months.
 **Rollback:** switches off → routes return 404 and the sections disappear;
 data is kept.
 
+## Slice 3: customer-to-partner sharing with one firm key (approved 2026-12-10)
+**Why now:** partners want customers to share documents with them, and the
+partner team is building its own app. The partner server, team keys and
+staff keys (decisions 2, 3 and 5) are not ready, so this slice uses **one
+encryption key per firm**, held in the firm's own system. It changes
+decision 8 to work with that key and brings it forward from phase 2.
+
+**Risk: HIGH.** Customer documents leave Tijori, encrypted to an outside
+firm. Needs an independent cryptography review before production; staging
+is allowed before the review. Legal and privacy updates before production.
+
+**Decisions:**
+1. **Firm encryption key.** The firm creates one X25519 key pair in its own
+   system. Only the **public** key is sent to Tijori
+   (`PUT /api/v1/partner/key`). Tijori never receives or stores the private
+   key.
+2. **Making sure the key is real.** At onboarding the Tijori team confirms
+   the firm's **whole public key** with the firm by phone or in person
+   (`confirm-partner-key`, audited); sharing stays off until then. The
+   customer's app **pins** the key at the first share and refuses to share
+   if it changes. If the firm's key changes, sharing **stops** until the
+   Tijori team confirms the new key and the customer accepts it. A
+   fingerprint the customer can check themselves is **not in this slice**
+   (decided 2026-12-10); a 6-digit one would be too short to be safe.
+3. **The customer shares** (from Partners → the firm → Share documents, or
+   from a record → Share with a partner): only connected firms, only the
+   firm's categories; **files and/or fields**; a **purpose**; an access
+   period of **7, 30 or 90 days (default 30)**. Review screen with notice
+   `partner-share-1.0` and the warning "ABC & Co. can download copies.
+   Revoking stops access in Tijori but can't delete copies already
+   downloaded."
+4. **Encryption on the phone.** The phone decrypts each chosen item and
+   **encrypts a fresh copy for the share**: a new key per value, sealed to
+   the pinned firm key with the customer's account key as sender (envelope
+   v2), bound to the share and the item (`shr:<share>|fld:<field key>`,
+   `shr:<share>|file:<file>|name` / `content`). The share is a **snapshot**:
+   later edits to the record don't change it, and the firm never holds a
+   key to the customer's vault copy. Tijori stores only the new ciphertext.
+   (Decided 2026-12-10 instead of re-wrapping the vault keys.)
+5. **The firm fetches** with its API key: `GET /partner/shares` (ids,
+   category, counts, dates), `GET /partner/shares/{id}` (fields and file
+   list), `GET /partner/shares/{id}/files/{file}`. **Tijori logs every
+   fetch itself** in the customer's **access log**; the firm doesn't have to
+   report downloads (decided 2026-12-10).
+6. **Revoke and expiry.** The customer can revoke at any time; shares end
+   when their access period ends. Then the API answers 410 and the wrapped
+   keys are **deleted**.
+7. **Telling the firm.** The firm checks `GET /partner/shares` and
+   `GET /partner/requests` itself. Signed webhooks come later.
+8. **Consent and legal.** New consent purpose `partner_share`, recorded in
+   the same transaction as the share. Privacy Policy update (the firm is an
+   independent data fiduciary for what it receives). Partner Agreement
+   clauses on protecting the firm key, controlling staff access, keeping
+   and deleting data.
+9. **Not in this slice:** team and staff keys, the partner server and
+   signed staff actions, webhooks. Tijori can't control which staff member
+   opens a share; the firm is accountable under the Partner Agreement.
+10. **The firm requests documents** (decision 8, adapted):
+    1. `POST /api/v1/partner/requests`, accepted connection required:
+       items (each with a suggested category and sub-type code), purpose
+       (`itr_filing`, `investment_review`, `insurance_servicing`, `kyc`,
+       `loan_application`, `legal_matter`, `other`), due date (at most 90
+       days ahead), optionally the family member it's for. Item names,
+       reason and notes are **sealed to the customer's key**; Tijori sees
+       only the purpose code, item count, categories and dates.
+    2. Limits: 20 items per request; 5 open requests per firm per customer.
+       Blocked or paused → 404.
+    3. The customer answers in Partners → the firm → Requests, per item:
+       pick an existing record (choosing fields and files), **upload new**
+       (saved to the vault in the suggested category first, then shared),
+       or decline. Optional note sealed to the **firm key**.
+    4. Same review screen and notice; approval creates a share **linked to
+       the request**.
+    5. `GET /api/v1/partner/requests/{id}`: `open`, `partly_answered`,
+       `answered`, `declined`, `expired`. Unanswered requests expire 30 days
+       after the due date.
+    6. The customer can decline the whole request, block or report the
+       firm.
+
+**Threats (slice 3):**
+
+| Threat | Mitigation | Residual risk |
+|---|---|---|
+| Tijori's server swaps the firm key | Hand confirmation of the whole key at onboarding; the customer's app pins the key; a key change stops sharing | **The customer can't check the key themselves** (no fingerprint in this slice); a swap before the first share relies on Tijori's confirmation |
+| The firm's key is wrong but not malicious (typo, wrong environment) | Hand confirmation; staging and live keys separate | None known |
+| The firm's private key leaks | Short access periods, revoke, wrapped keys deleted at expiry; the firm reports it and registers a new key | **Everything currently shared with that firm is exposed** |
+| The firm's API key alone is stolen | It fetches only ciphertext; rate limits; alerts on unusual downloads | Metadata (counts, dates, categories) |
+| Misuse by staff in the firm's app | Partner Agreement; access log shown to the customer; firm accountable as data fiduciary | **No per-staff control by Tijori** |
+| Downloaded copies kept after revoke | Warning before approval; Partner Agreement | Can't be undone |
+| A wrapped key replayed onto another share | Context bound to share and item | None known |
+| The customer shares the wrong thing | Review screen; revoke | Copies already downloaded |
+| A firm floods a customer with requests or uses misleading item names | Connection required; limits; block and report; verified firm name on every request | Hasty sharing; limited by review screen and expiry |
+| A firm asks outside its categories | Checked against the firm's categories (403) | None known |
+| Tijori sees metadata | Category, counts, sizes, dates only; names and content encrypted | As today |
+
+**Partner side:** create and protect the firm key (recommended on their
+server or a key service, not staff phones); register it and confirm the
+fingerprint; fetch, decrypt and confirm downloads. The partner guide gets a
+section with test values.
+
+**Build order:** (1) server: firm key and confirmation, shares, requests,
+partner API, revoke, expiry, access log, consent and notice versions;
+(2) customer app: Share flow, Requests, review screen, fingerprint pin,
+shared list with revoke; (3) partner guide, Privacy Policy draft (shown
+first); (4) staging, then the independent cryptography review before
+production.
+
+**Switches:** the existing `TIJORI_PARTNER_API` and `TIJORI_PARTNERS`; off
+in production.
+
+**Rollback:** switches off → routes return 404 and the sections disappear;
+shares stop being served; data is kept.
+
 ## Independent approvals and date
 Accepted in principle by the product owner on 2026-12-02 (status stays
 Proposed until the reviews below).
 
+Slice 3 (customer-to-partner sharing with one firm key) approved by the
+product owner on 2026-12-10, with access periods 7/30/90 days (default 30),
+files and fields, and partner requests in the slice. Step 1 (server)
+approved the same day with: a fresh encrypted copy per share instead of
+re-wrapping vault keys; automatic fetch logging; no customer-checkable
+fingerprint yet; notice `partner-share-1.0` as drafted. Step 3 approved
+the same day: the partner guide section "Sharing and requests" (with
+published test values) and Privacy Policy 1.3 ("Sharing with a firm"),
+current only while `TIJORI_PARTNER_API` is on.
+
 Pending:
+- independent cryptography review of slice 3 (firm key confirmation and
+  pinning, sealing a fresh copy to the firm key, share and request contexts) before
+  it is switched on in production;
 - independent security and cryptography review (firm, team and staff keys;
   signed staff actions; re-wrapping; the server-to-server link; the shared
   envelope package);

@@ -1056,6 +1056,28 @@ abstract final class SealContext {
   static String deliveryFile(String deliveryId, String fileId, String part) =>
       'dlv:${_e(deliveryId)}|file:${_e(fileId)}|${_e(part)}';
 
+  /// A field the customer shares with a firm, sealed to the firm's key
+  /// (ADR-017 slice 3).
+  static String shareField(String shareId, String fieldKey) =>
+      'shr:${_e(shareId)}|fld:${_e(fieldKey)}';
+
+  /// A file the customer shares with a firm; [part] is "name" or "content".
+  static String shareFile(String shareId, String fileId, String part) =>
+      'shr:${_e(shareId)}|file:${_e(fileId)}|${_e(part)}';
+
+  /// The customer's note to the firm with a share.
+  static String shareNote(String shareId) => 'shr:${_e(shareId)}|note';
+
+  /// What a firm asked for, sealed by the firm to the customer's key.
+  static String requestItemName(String requestId, String itemId) =>
+      'req:${_e(requestId)}|item:${_e(itemId)}|name';
+
+  static String requestReason(String requestId) =>
+      'req:${_e(requestId)}|reason';
+
+  static String requestForPerson(String requestId) =>
+      'req:${_e(requestId)}|for_person';
+
   /// The root key sent to a device being linked (ADR-007).
   static String link(String sessionId, String deviceId) =>
       'link:${_e(sessionId)}|device:${_e(deviceId)}';

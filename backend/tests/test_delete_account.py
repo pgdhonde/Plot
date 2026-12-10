@@ -173,6 +173,10 @@ HANDLED_USER_COLUMNS = {
     ("link_sessions", "user_id"),
     ("notification_preferences", "user_id"),
     ("partner_connections", "user_id"),
+    # ADR-017 slice 3 (partner_shares.on_account_deleted).
+    ("partner_access_log", "user_id"),
+    ("partner_requests", "user_id"),
+    ("partner_shares", "user_id"),
     ("partner_deliveries", "recipient_user_id"),
     ("partner_reports", "user_id"),
     ("rights_requests", "user_id"),  # kept 3 years without the account id

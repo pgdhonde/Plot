@@ -221,6 +221,146 @@ wrap nonce                   0a × 12 bytes
 We can also give you our Python reference client (`partner_send.py`), which
 produces these values.
 
+## Sharing and requests: receiving documents from customers
+
+A customer can share records and files from their Tijori with your firm,
+on their own or in answer to a request you send. Everything is encrypted on
+the customer's phone to **your firm key**. Tijori's servers cannot read it.
+
+### 1. Your firm key
+
+- **Make the key:** generate one X25519 key pair in your own system. Keep
+  the private key there. Never send it to Tijori, and never put it in a
+  staff phone or browser.
+- **Register it:** `PUT /partner/key` with
+  `{"public_key": "<base64, 32 bytes>"}`. The status starts as `unconfirmed`.
+- **Get it confirmed:** send the same base64 key to the Tijori team through
+  your agreed channel, not by email alone. We check it character by
+  character on a call and then mark it `confirmed`. Customers can share
+  with you only after that.
+- **Check the status:** `GET /partner/key` returns `public_key`,
+  `key_version` and `status` (`none`, `unconfirmed` or `confirmed`).
+- **Change the key:** registering a new key raises `key_version` and puts
+  the status back to `unconfirmed`. Customers who shared with you before see
+  a warning and have to accept the new key. Shares that already exist stay
+  sealed to the old key, so keep the old private key until those shares end.
+
+### 2. Asking a customer for documents
+
+`POST /partner/requests`
+
+```json
+{
+  "id": "<32 hex>",
+  "tijori_id": "TJ-XXXX-XXXX",
+  "purpose": "itr_filing",
+  "due_date": "2027-01-31",
+  "items": [
+    {"id": "1", "category_code": "0019", "subtype_code": "0019-00001",
+     "name": {"ciphertext": "...", "nonce": "...", "wrapped_dek": "..."}}
+  ],
+  "reason": {"ciphertext": "...", "nonce": "...", "wrapped_dek": "..."},
+  "for_person": {"ciphertext": "...", "nonce": "...", "wrapped_dek": "..."}
+}
+```
+
+- **Connection:** you must already have an accepted connection with this
+  customer.
+- **Purposes:** `itr_filing`, `investment_review`, `insurance_servicing`,
+  `kyc`, `loan_application`, `legal_matter`, `other`.
+- **Limits:** up to 20 items per request (item ids: up to 16 lowercase
+  letters or digits, different within the request), and up to 5 open
+  requests per customer. The due date can be at most 90 days ahead.
+- **Sealing:** item names, the reason and the person the request is for are
+  sealed **to the customer**, using a new throwaway key pair for each value
+  (envelope v2, exactly as for deliveries). Get the customer's public key
+  the same way as for deliveries. `reason` and `for_person` are optional.
+- **Category and sub-type codes** are not sealed. Tijori uses them to show
+  the customer what kind of document you're asking for.
+- **Expiry:** a request expires 30 days after its due date.
+- **Reading requests:** `GET /partner/requests` and
+  `GET /partner/requests/{id}` show each item's status: `open`, `shared` or
+  `declined`.
+
+```
+contexts (sealed to the customer):
+  item name    req:<request id>|item:<item id>|name
+  reason       req:<request id>|reason
+  for person   req:<request id>|for_person
+```
+
+### 3. Reading shares
+
+- **List:** `GET /partner/shares` returns summaries: `id`, `tijori_id`,
+  `request_id`, `category_code`, `purpose`, `field_count`, `file_count`,
+  `status`, `created_at` and `expires_at`.
+- **Open:** `GET /partner/shares/{id}` returns the sealed fields, the file
+  list (with sealed names), an optional sealed note, `customer_public_key`
+  and `firm_key_version`.
+- **Download a file:** `GET /partner/shares/{id}/files/{file id}` returns
+  the sealed content.
+
+A share appears only once all its files have arrived. Each value is
+envelope v2, sealed **from the customer's account key to your firm key**:
+the 32 bytes after the `0x02` in `wrapped_dek` are the customer's public
+key, not a throwaway key. Before decrypting, check that they match
+`customer_public_key`. Use the private key for `firm_key_version`.
+
+```
+contexts (sealed to your firm key):
+  field         shr:<share id>|fld:<field key>
+  file name     shr:<share id>|file:<file id>|name
+  file content  shr:<share id>|file:<file id>|content
+  note          shr:<share id>|note
+```
+
+- **Access periods:** the customer picks 7, 30 or 90 days (30 is the
+  default). When the period ends, or the customer stops sharing or
+  disconnects, the share ends and Tijori deletes the sealed copy. Download
+  what you need to keep while the share is active. Your obligations for what
+  you keep are set by your agreement with the customer and by the law.
+- **Logging:** Tijori logs every open (`opened`) and every file download
+  (`file_downloaded`). The customer can see this log in the app.
+
+### Test values
+
+Fixed inputs, for testing only. The app's own code opens these values in CI
+(`mobile/test/partner_envelope_test.dart`).
+
+```
+firm private key (hex)       6465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80818283
+firm public key              fZwkMWU5glwYluV/KBl3Rnk85gy+461H2p0HuF+lXio=
+customer private key         11 × 32 bytes
+customer public key          e06Qm75//kTEZaIgA31gjuNYl9Me+XLwf3SJLLD3PxM=
+dek / nonce / wrap nonce     08 × 32 / 09 × 12 / 0a × 12
+
+A shared field — decrypt with the firm private key:
+share id       fedcba9876543210fedcba9876543210
+context        shr:fedcba9876543210fedcba9876543210|fld:PAN%20number
+nonce          CQkJCQkJCQkJCQkJ
+ciphertext     E7+GM14y/Jmy0tRBrhNbposDBzOMKg3FO6k=
+wrapped_dek    AntOkJu+f/5ExGWiIAN9YI7jWJfTHvly8H90iSyw9z8TCgoKCgoKCgoKCgoK1JCfHEHyb7g5dfNhlJ8IuvNS/m6uQ1aw4ABIzRvmNYuW9zbNsgOts5sHtSqvD/1R
+→ "ABCDE1234F"
+
+A request item name — encrypt to the customer public key, ephemeral private key 07 × 32 bytes:
+request id     00112233445566778899aabbccddeeff
+item id / name "1" / "Form 16 for FY 2025-26"
+context        req:00112233445566778899aabbccddeeff|item:1|name
+→ nonce        CQkJCQkJCQkJCQkJ
+→ ciphertext   FJK3Gjsy+Irg+83OP6UUR5goME41F203739Tk83n8oRU0kriHno=
+→ wrapped_dek  AhO+T+rq8gTH/TNY/JwAchiB0XQngSgifsZ0839/6XttCgoKCgoKCgoKCgoKU+WlczrVIpFylC6+4pQrZcRtSZIPSzq9E3LzxhtGmcUsA13aAQuexVGoBQ+UpTj1
+```
+
+### Errors for sharing and requests
+
+| Code | Meaning |
+|---|---|
+| 403 | `the customer has not accepted a connection`, or the category isn't allowed for your key |
+| 404 | Unknown share or request, or one that isn't yours (a share still uploading is also 404) |
+| 409 | `too many open requests for this customer`, or a duplicate request id |
+| 410 | The share ended (`share expired` or `share revoked`); its contents are deleted |
+| 422 | `public_key must be 32 bytes (X25519)`, `too many items`, `item ids must be different`, `due_date must be within the next 90 days`, unknown codes |
+
 ## Errors
 
 | Code | Meaning |

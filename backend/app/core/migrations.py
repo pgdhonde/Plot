@@ -90,6 +90,12 @@ ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("address", "VARCHAR(300) NOT NULL DEFAULT ''"),
         ("privacy_contact", "VARCHAR(200) NOT NULL DEFAULT ''"),
         ("grievance_contact", "VARCHAR(200) NOT NULL DEFAULT ''"),
+        # ADR-017 slice 3: the firm's public encryption key.
+        ("enc_public_key", "BLOB"),
+        ("enc_key_version", "INTEGER NOT NULL DEFAULT 0"),
+        ("enc_key_status", "VARCHAR(16) NOT NULL DEFAULT 'none'"),
+        ("enc_key_registered_at", "DATETIME"),
+        ("enc_key_confirmed_at", "DATETIME"),
     ],
 }
 

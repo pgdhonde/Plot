@@ -112,7 +112,7 @@ void main() {
   });
 
   testWidgets('accepting shows the notice and records it', (tester) async {
-    await pump(tester, tab: 2);
+    await pump(tester, tab: 4);
     await tester.tap(find.text('Accept'));
     await tester.pumpAndSettle();
     expect(find.text(partnerConnectNotice), findsOneWidget);
@@ -128,7 +128,7 @@ void main() {
   });
 
   testWidgets('cancelling the notice changes nothing', (tester) async {
-    await pump(tester, tab: 2);
+    await pump(tester, tab: 4);
     await tester.tap(find.text('Accept'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cancel'));

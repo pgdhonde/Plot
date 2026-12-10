@@ -118,11 +118,13 @@ def purge_history(db: Session, at: datetime | None = None) -> int:
 
 def run_upkeep(db: Session, at: datetime | None = None) -> dict[str, int]:
     at = at or now()
-    from app.services import support  # noqa: PLC0415
+    from app.services import partner_shares, support  # noqa: PLC0415
 
     return {
         "expired": expire_due(db, at=at),
         "reminded": send_expiry_reminders(db, at=at),
         "history_purged": purge_history(db, at=at),
         "support_purged": support.purge_retained(db, at=at),
+        # ADR-017 slice 3: shares, unfinished uploads and requests.
+        **{f"shares_{k}": v for k, v in partner_shares.run_upkeep(db, at=at).items()},
     }

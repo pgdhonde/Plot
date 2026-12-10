@@ -40,6 +40,8 @@ NOTICES: dict[str, dict[str, str]] = {
         "privacy-1.1": "ba68c6ed0d3b3807c3894acfebcc1e7295042d97904c8c1e211444195f272843",
         # Adds Partners and your Tijori ID (ADR-017, ADR-022).
         "privacy-1.2": "6ac5c8faf3e14bcdb50083b866c9ac3b6f55ff00790ba13ebdc510b6464ffa95",
+        # Adds Sharing with a firm (ADR-017 slice 3).
+        "privacy-1.3": "30048fec2f43d5901ad170c217443908d9a9b14a6cf81e3058550e85afc513e0",
     },
     "share_review": {
         "share-review-1.0": "73031d6592f3ea612a01393bc0b134d0454085ca4c0e0f26323799e8f043158a",
@@ -48,6 +50,12 @@ NOTICES: dict[str, dict[str, str]] = {
     # (partnerConnectNotice in mobile/lib/models/partner_models.dart).
     "partner_connect": {
         "partner-connect-1.0": "eec0be0ee84b88ae4196fab6a9bbf4e0dcc8a38e9516c68618be383d5a8d0ead",
+    },
+    # ADR-017 slice 3: the review screen before sharing with a firm, with
+    # "[firm]", "[Firm]", "[purpose]" and "[date]" where the app fills them in
+    # (partnerShareNotice in mobile/lib/models/partner_models.dart).
+    "partner_share": {
+        "partner-share-1.0": "7350de16d9648ed0c7557c38637a88d6ef49eb5cec4516a5360c956245c813d2",
     },
     "terms": {},  # no Terms document yet
     # The trial notice at signup (ADR-018), with "[date]" where the app shows
@@ -61,6 +69,7 @@ CURRENT_NOTICE = {
     "share_review": "share-review-1.0",
     "trial_notice": "trial-notice-1.0",
     "partner_connect": "partner-connect-1.0",
+    "partner_share": "partner-share-1.0",
 }
 # The Privacy Notice that describes plans becomes the current one when plans
 # are switched on, so people aren't asked to agree to it before the app that
@@ -68,8 +77,9 @@ CURRENT_NOTICE = {
 PRIVACY_WITH_PLANS = "privacy-1.1"
 # The same for the Privacy Notice that describes partners and the Tijori ID:
 # current only once the partner feature is on (TIJORI_PARTNER_API=on). It
-# also covers plans, so it wins when both are on.
-PRIVACY_WITH_PARTNERS = "privacy-1.2"
+# also covers plans, so it wins when both are on. 1.3 adds sharing with a
+# firm (slice 3), which uses the same switch.
+PRIVACY_WITH_PARTNERS = "privacy-1.3"
 
 
 def current_notice(notice: str) -> str | None:
@@ -116,12 +126,18 @@ PURPOSES: dict[str, dict] = {
         title="Connecting with a partner", notice="partner_connect", user_can_withdraw=False,
         categories=[],  # the partner's allowed categories, per event
     ),
+    # ADR-017 slice 3: sharing items with a firm; withdrawn by revoking the
+    # share in Partners.
+    "partner_share": dict(
+        title="Sharing with a partner", notice="partner_share", user_can_withdraw=False,
+        categories=[],  # the share's category, per event
+    ),
 }
 # Recorded by the app; sharing_grant and partner_connection are written by
 # the server together with the change they record.
 CLIENT_PURPOSES = {"privacy_notice", "terms", "age_18_plus", "marketing_email", "trial_notice"}
 # Shown per share or per partner, not as one line in "Your consents".
-_PER_RELATIONSHIP = {"sharing_grant", "partner_connection"}
+_PER_RELATIONSHIP = {"sharing_grant", "partner_connection", "partner_share"}
 REQUIRED_AT_SIGNUP = {"privacy_notice", "age_18_plus"}
 # Also required while plans are enforced (ADR-018).
 REQUIRED_WITH_PLANS = {"trial_notice"}
@@ -343,6 +359,40 @@ def partner_connection_event(
         app_version=app_version,
         data_categories=list(categories) or ["none"],
         share_grant_id=connection_id,
+    )
+
+
+def partner_share_event(
+    db: Session,
+    *,
+    user_id: str,
+    email: str,
+    share_id: str,
+    category: str,
+    action: str,
+    affirmative_action: str,
+    notice_version: str,
+    notice_hash: str | None,
+    request: Request | None = None,
+) -> ConsentLedger:
+    """A customer sharing items with a firm, or revoking that (ADR-017
+    slice 3), written in the same transaction as the share change. The
+    share id goes in ``share_grant_id``."""
+    checked_hash = check_notice("partner_share", notice_version, notice_hash)
+    channel, app_version = client_info(request)
+    return append(
+        db,
+        account_id=user_id,
+        email=email,
+        purpose="partner_share",
+        action=action,
+        notice_version=notice_version,
+        notice_hash=checked_hash,
+        affirmative_action=affirmative_action,
+        channel=channel,
+        app_version=app_version,
+        data_categories=[category],
+        share_grant_id=share_id,
     )
 
 

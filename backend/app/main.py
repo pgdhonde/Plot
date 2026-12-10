@@ -14,6 +14,7 @@ from app.api import (
     families,
     deliveries,
     flows,
+    partner_shares,
     instructions,
     linking,
     password_reset,
@@ -181,6 +182,12 @@ def create_app() -> FastAPI:
         deliveries.router,
         prefix=prefix,
         tags=["deliveries"],
+    )
+    # ADR-017 slice 3: customer-to-partner sharing and partner requests
+    app.include_router(
+        partner_shares.router,
+        prefix=prefix,
+        tags=["partner-shares"],
     )
 
     # Messages and rights requests to Tijori (ADR-017 slice 2)

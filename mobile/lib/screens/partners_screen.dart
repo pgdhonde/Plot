@@ -11,6 +11,7 @@ import '../widgets/shared_files.dart';
 import '../widgets/tijori_id_panel.dart';
 import '../widgets/tijori_ui.dart';
 import '../widgets/voice_note.dart';
+import 'partner_share_screen.dart';
 import 'support_screens.dart';
 import 'your_consents_screen.dart';
 
@@ -21,8 +22,9 @@ import 'your_consents_screen.dart';
 class PartnersScreen extends StatefulWidget {
   const PartnersScreen({super.key, this.initialTab = 0});
 
-  /// 0 Overview, 1 Received documents, 2 Connections, 3 Privacy & Consent,
-  /// 4 Your rights, 5 Contacts & Grievance.
+  /// 0 Overview, 1 Received documents, 2 Requests, 3 Shared,
+  /// 4 Connections, 5 Privacy & Consent, 6 Your rights,
+  /// 7 Contacts & Grievance.
   final int initialTab;
 
   @override
@@ -32,9 +34,9 @@ class PartnersScreen extends StatefulWidget {
 class _PartnersScreenState extends State<PartnersScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs = TabController(
-    length: 6,
+    length: 8,
     vsync: this,
-    initialIndex: widget.initialTab.clamp(0, 5),
+    initialIndex: widget.initialTab.clamp(0, 7),
   );
   bool _loading = true;
   String? _error;
@@ -47,6 +49,9 @@ class _PartnersScreenState extends State<PartnersScreen>
   List<(String, String, DateTime)> _consents = [];
   bool _support = false;
   List<SupportThread> _threads = [];
+  // ADR-017 slice 3
+  List<PartnerRequestInfo> _requests = [];
+  List<PartnerShareInfo> _shares = [];
 
   @override
   void initState() {
@@ -80,8 +85,12 @@ class _PartnersScreenState extends State<PartnersScreen>
       final consents = await _orNull(state.loadPartnerConsentHistory);
       final support = await _orNull(state.checkSupportAvailable) ?? false;
       final threads = support ? await _orNull(state.loadSupportThreads) : null;
+      final requests = await _orNull(state.loadPartnerRequests);
+      final shares = await _orNull(state.loadPartnerShares);
       if (!mounted) return;
       setState(() {
+        _requests = requests ?? const [];
+        _shares = shares ?? const [];
         _history = history ?? const [];
         _consents = consents ?? const [];
         _support = support;
@@ -112,6 +121,8 @@ class _PartnersScreenState extends State<PartnersScreen>
       _connections.where((c) => c.isPending).toList();
   List<PartnerConnection> get _active =>
       _connections.where((c) => c.isActive).toList();
+  List<PartnerRequestInfo> get _openRequests =>
+      _requests.where((r) => r.isOpen).toList();
 
   // ------------------------------------------------------------ connections
 
@@ -143,6 +154,7 @@ class _PartnersScreenState extends State<PartnersScreen>
       return _report(c.partnerId, c.partnerName,
           canBlock: c.status != 'blocked');
     }
+    if (action == 'share') return _openShare(c);
     if (action == 'accept' && !await _confirmConnect(c)) return;
     if (action == 'block' &&
         !await _confirm(
@@ -309,6 +321,8 @@ class _PartnersScreenState extends State<PartnersScreen>
           tabs: [
             const Tab(text: 'Overview'),
             Tab(text: 'Received documents${_badge(_received.length)}'),
+            Tab(text: 'Requests${_badge(_openRequests.length)}'),
+            const Tab(text: 'Shared'),
             Tab(text: 'Connections${_badge(_pending.length)}'),
             const Tab(text: 'Privacy & Consent'),
             const Tab(text: 'Your rights'),
@@ -325,6 +339,8 @@ class _PartnersScreenState extends State<PartnersScreen>
                   children: [
                     _tabList(_overview()),
                     _tabList(_receivedTab()),
+                    _tabList(_requestsTab()),
+                    _tabList(_sharedTab()),
                     _tabList(_connectionsTab()),
                     _tabList(_privacyTab()),
                     _tabList(_rightsTab()),
@@ -416,23 +432,29 @@ class _PartnersScreenState extends State<PartnersScreen>
             onTap: () => tabs.animateTo(1),
           ),
           _CountCard(
+            label: 'Asking for documents',
+            count: _openRequests.length,
+            action: 'Answer requests',
+            onTap: () => tabs.animateTo(2),
+          ),
+          _CountCard(
             label: 'Asking to connect',
             count: _pending.length,
             action: 'Review requests',
-            onTap: () => tabs.animateTo(2),
+            onTap: () => tabs.animateTo(4),
           ),
           _CountCard(
             label: 'Connected partners',
             count: _active.length,
             action: 'Manage',
-            onTap: () => tabs.animateTo(2),
+            onTap: () => tabs.animateTo(4),
           ),
           if (_support)
             _CountCard(
               label: 'Open messages to Tijori',
               count: _threads.where((t) => t.isOpen).length,
               action: 'Contacts & Grievance',
-              onTap: () => tabs.animateTo(5),
+              onTap: () => tabs.animateTo(7),
             ),
         ],
       ),
@@ -720,6 +742,252 @@ class _PartnersScreenState extends State<PartnersScreen>
     ];
   }
 
+  // ------------------------------------------- sharing and requests (slice 3)
+
+  Future<void> _openShare(PartnerConnection c,
+      {PartnerRequestInfo? request, PartnerRequestItem? item}) async {
+    final shared = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => PartnerShareScreen(
+        partnerId: c.partnerId,
+        partnerName: c.partnerName,
+        categories: c.categories,
+        request: request,
+        item: item,
+      ),
+    ));
+    if (shared == true) {
+      _toast('Shared with ${c.partnerName}');
+      await _load();
+    }
+  }
+
+  Future<void> _answerItem(PartnerRequestInfo r, PartnerRequestItem item) async {
+    final c = _active.where((c) => c.partnerId == r.partnerId).firstOrNull;
+    if (c == null) {
+      _toast('You are no longer connected with ${r.partnerName}.');
+      return;
+    }
+    await _openShare(c, request: r, item: item);
+  }
+
+  Future<void> _declineItems(PartnerRequestInfo r,
+      {PartnerRequestItem? item}) async {
+    if (!await _confirm(
+      item == null ? 'Decline this request?' : 'Decline "${item.name}"?',
+      '${r.partnerName} is told you declined. Nothing is shared.',
+      'Decline',
+    )) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _busyId = r.id);
+    try {
+      await context.read<AppState>().declinePartnerRequest(r.id,
+          itemIds: item == null ? const [] : [item.id]);
+      _toast('Declined');
+      await _load();
+    } catch (_) {
+      _toast('Could not save your answer. Try again.');
+    } finally {
+      if (mounted) setState(() => _busyId = null);
+    }
+  }
+
+  Future<void> _revokeShare(PartnerShareInfo s) async {
+    if (!await _confirm(
+      'Stop sharing with ${s.partnerName}?',
+      'They can no longer open it in Tijori. Copies they already downloaded '
+          "can't be deleted.",
+      'Stop sharing',
+    )) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _busyId = s.id);
+    try {
+      await context.read<AppState>().revokePartnerShare(s.id);
+      _toast('Stopped sharing');
+      await _load();
+    } catch (_) {
+      _toast('Could not stop sharing. Try again.');
+    } finally {
+      if (mounted) setState(() => _busyId = null);
+    }
+  }
+
+  List<Widget> _requestsTab() {
+    final state = context.read<AppState>();
+    final earlier = _requests.where((r) => !r.isOpen).toList();
+    return [
+      const Text(
+        'Firms you are connected with can ask you for documents. You choose '
+        'what to share, or decline. Nothing is shared until you review it.',
+        style: TextStyle(color: TijoriTheme.muted, height: 1.4),
+      ),
+      const SizedBox(height: 12),
+      if (_openRequests.isEmpty)
+        const _EmptyCard('No requests waiting.')
+      else
+        for (final r in _openRequests)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Surface(
+              key: ValueKey('partner-request-${r.id}'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(r.partnerName,
+                      style: const TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w700)),
+                  Text(
+                    'For ${partnerPurposes[r.purpose] ?? r.purpose} · '
+                    'by ${_day(r.dueDate)}',
+                    style: const TextStyle(color: TijoriTheme.muted),
+                  ),
+                  if (r.forPerson != null) Text('For: ${r.forPerson}'),
+                  if (r.reason != null) ...[
+                    const SizedBox(height: 6),
+                    Text(r.reason!),
+                  ],
+                  const SizedBox(height: 6),
+                  for (final item in r.items)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(item.name),
+                      subtitle: Text(state.categoryName(item.category)),
+                      trailing: item.isOpen
+                          ? Wrap(spacing: 4, children: [
+                              TextButton(
+                                onPressed: _busyId == r.id
+                                    ? null
+                                    : () => _declineItems(r, item: item),
+                                child: const Text('Decline'),
+                              ),
+                              FilledButton(
+                                onPressed: _busyId == r.id
+                                    ? null
+                                    : () => _answerItem(r, item),
+                                child: const Text('Share'),
+                              ),
+                            ])
+                          : Text(item.status == 'shared' ? 'Shared' : 'Declined',
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Wrap(spacing: 8, children: [
+                      TextButton(
+                        onPressed: () => _report(r.partnerId, r.partnerName),
+                        child: const Text('Report'),
+                      ),
+                      TextButton(
+                        onPressed:
+                            _busyId == r.id ? null : () => _declineItems(r),
+                        child: const Text('Decline all'),
+                      ),
+                    ]),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      if (earlier.isNotEmpty) ...[
+        const SizedBox(height: 20),
+        const _SectionTitle('Earlier'),
+        Surface(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          child: Column(children: [
+            for (final r in earlier)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(r.partnerName),
+                subtitle: Text(
+                    '${r.items.length} item${r.items.length == 1 ? '' : 's'} · '
+                    '${_day(r.createdAt)}'),
+                trailing: Text(r.statusLabel),
+              ),
+          ]),
+        ),
+      ],
+    ];
+  }
+
+  List<Widget> _sharedTab() {
+    final state = context.read<AppState>();
+    return [
+      const Text(
+        'What you shared with firms. Each one ends by itself when its time is '
+        'up, or when you stop it. Tijori lists every time the firm opened it.',
+        style: TextStyle(color: TijoriTheme.muted, height: 1.4),
+      ),
+      const SizedBox(height: 12),
+      if (_active.isNotEmpty)
+        for (final c in _active)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: OutlinedButton.icon(
+              onPressed: () => _openShare(c),
+              icon: const Icon(Icons.ios_share),
+              label: Text('Share with ${c.partnerName}'),
+            ),
+          ),
+      if (_shares.isEmpty)
+        const _EmptyCard('Nothing shared yet.')
+      else
+        for (final s in _shares)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Surface(
+              key: ValueKey('partner-share-${s.id}'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Expanded(
+                      child: Text(s.partnerName,
+                          style: const TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.w700)),
+                    ),
+                    Text(s.statusLabel,
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                  ]),
+                  Text([
+                    state.categoryName(s.category),
+                    if (s.fieldCount > 0)
+                      '${s.fieldCount} detail${s.fieldCount == 1 ? '' : 's'}',
+                    if (s.filesExpected > 0)
+                      '${s.filesExpected} file${s.filesExpected == 1 ? '' : 's'}',
+                    s.isActive
+                        ? 'until ${_day(s.expiresAt)}'
+                        : 'shared ${_day(s.createdAt)}',
+                  ].join(' · '),
+                      style: const TextStyle(color: TijoriTheme.muted)),
+                  const SizedBox(height: 6),
+                  if (s.accessLog.isEmpty)
+                    const Text('Not opened yet.',
+                        style: TextStyle(color: TijoriTheme.muted))
+                  else
+                    for (final (action, at) in s.accessLog.take(5))
+                      Text(
+                          '${action == 'opened' ? 'Opened' : 'Downloaded a file'} '
+                          '· ${_day(at)}'),
+                  if (s.isActive)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed:
+                            _busyId == s.id ? null : () => _revokeShare(s),
+                        child: const Text('Stop sharing'),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+    ];
+  }
+
   List<Widget> _connectionsTab() {
     final others =
         _connections.where((c) => !c.isPending && !c.isActive).toList();
@@ -753,6 +1021,7 @@ class _PartnersScreenState extends State<PartnersScreen>
               ('Report', 'report', false),
               ('Block', 'block', false),
               ('Disconnect', 'disconnect', false),
+              ('Share documents', 'share', true),
             ],
             onAction: (a) => _decide(c, a),
           ),

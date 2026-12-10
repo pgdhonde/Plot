@@ -105,3 +105,236 @@ const partnerReportReasons = {
   'wrong_request': 'Asked for something it should not',
   'other': 'Something else',
 };
+
+// ---------------------------------------------------------------------------
+// Sharing with a partner and partner requests (ADR-017 slice 3)
+// ---------------------------------------------------------------------------
+
+/// The review screen before sharing with a firm. Its SHA-256, with the
+/// placeholders as written here, is recorded with the share (consent
+/// ledger, ADR-015); the server knows the same fingerprint
+/// (NOTICES["partner_share"]). Changing a single character needs a new
+/// version on both sides.
+const partnerShareNoticeVersion = 'partner-share-1.0';
+const partnerShareNotice =
+    "You're sharing these items with [firm] for [purpose] until [date]. "
+    "They are encrypted on this phone so only [firm] can open them; Tijori "
+    "can't read them. [Firm] can download copies. Revoking stops access in "
+    "Tijori but can't delete copies already downloaded. [Firm] is "
+    'responsible for how it uses what you share.';
+
+/// The notice as shown, with the firm, purpose and end date filled in.
+String partnerShareNoticeFor(String firm, String purpose, String date) =>
+    partnerShareNotice
+        .replaceAll('[firm]', firm)
+        .replaceAll('[Firm]', firm)
+        .replaceAll('[purpose]', purpose)
+        .replaceAll('[date]', date);
+
+/// Why a firm wants documents (a fixed list, same as the server).
+const partnerPurposes = {
+  'itr_filing': 'filing income tax',
+  'investment_review': 'an investment review',
+  'insurance_servicing': 'insurance servicing',
+  'kyc': 'KYC',
+  'loan_application': 'a loan application',
+  'legal_matter': 'a legal matter',
+  'other': 'another reason',
+};
+
+/// Access periods the customer can choose; 30 days is the default.
+const partnerShareDays = [7, 30, 90];
+
+/// The firm's encryption key, as the server gives it.
+class FirmKey {
+  const FirmKey({
+    required this.partnerId,
+    required this.publicKey,
+    required this.version,
+    required this.status,
+  });
+
+  final String partnerId;
+  final String? publicKey;
+  final int version;
+
+  /// none, unconfirmed or confirmed. Only a confirmed key can be shared to.
+  final String status;
+
+  bool get canReceive => status == 'confirmed' && publicKey != null;
+
+  /// What this phone remembers ("pins") for the firm.
+  String get pin => 'v$version:$publicKey';
+
+  factory FirmKey.fromJson(Map<String, dynamic> j) => FirmKey(
+        partnerId: j['partner_id'] as String,
+        publicKey: j['public_key'] as String?,
+        version: (j['key_version'] ?? 0) as int,
+        status: (j['status'] ?? 'none') as String,
+      );
+}
+
+/// Whether the firm's key matches what this phone pinned.
+enum FirmKeyCheck { ready, notReady, changed }
+
+/// Something shared with a firm (metadata; the items are encrypted).
+class PartnerShareInfo {
+  const PartnerShareInfo({
+    required this.id,
+    required this.partnerId,
+    required this.partnerName,
+    required this.category,
+    required this.purpose,
+    required this.accessDays,
+    required this.fieldCount,
+    required this.filesExpected,
+    required this.filesReceived,
+    required this.status,
+    required this.createdAt,
+    required this.expiresAt,
+    this.requestId,
+    this.endedAt,
+    this.accessLog = const [],
+  });
+
+  final String id;
+  final String partnerId;
+  final String partnerName;
+  final String category;
+  final String purpose;
+  final int accessDays;
+  final int fieldCount;
+  final int filesExpected;
+  final int filesReceived;
+
+  /// uploading, active, revoked, expired or abandoned.
+  final String status;
+  final DateTime createdAt;
+  final DateTime expiresAt;
+  final String? requestId;
+  final DateTime? endedAt;
+
+  /// (action, when): "opened" or "file_downloaded", newest first.
+  final List<(String, DateTime)> accessLog;
+
+  bool get isActive => status == 'active';
+
+  String get statusLabel => switch (status) {
+        'active' => 'Shared',
+        'uploading' => 'Not finished',
+        'revoked' => 'Stopped',
+        'expired' => 'Ended',
+        'abandoned' => 'Not finished',
+        _ => status,
+      };
+
+  factory PartnerShareInfo.fromJson(Map<String, dynamic> j) => PartnerShareInfo(
+        id: j['id'] as String,
+        partnerId: j['partner_id'] as String,
+        partnerName: j['partner_name'] as String,
+        category: j['category'] as String,
+        purpose: j['purpose'] as String,
+        accessDays: (j['access_days'] ?? 30) as int,
+        fieldCount: (j['field_count'] ?? 0) as int,
+        filesExpected: (j['files_expected'] ?? 0) as int,
+        filesReceived: (j['files_received'] ?? 0) as int,
+        status: j['status'] as String,
+        createdAt: DateTime.parse(j['created_at'] as String),
+        expiresAt: DateTime.parse(j['expires_at'] as String),
+        requestId: j['request_id'] as String?,
+        endedAt: j['ended_at'] == null
+            ? null
+            : DateTime.parse(j['ended_at'] as String),
+        accessLog: [
+          for (final e in (j['access_log'] as List? ?? const []))
+            (
+              (e as Map<String, dynamic>)['action'] as String,
+              DateTime.parse(e['at'] as String),
+            ),
+        ],
+      );
+}
+
+/// One thing a firm asked for, with its name opened on this phone.
+class PartnerRequestItem {
+  const PartnerRequestItem({
+    required this.id,
+    required this.category,
+    required this.subtype,
+    required this.name,
+    required this.status,
+  });
+
+  final String id;
+  final String category;
+  final String subtype;
+
+  /// What the firm called it (opened on this phone); the sub-type if it
+  /// couldn't be opened.
+  final String name;
+
+  /// open, shared or declined.
+  final String status;
+
+  bool get isOpen => status == 'open';
+}
+
+/// A firm asking for documents.
+class PartnerRequestInfo {
+  const PartnerRequestInfo({
+    required this.id,
+    required this.partnerId,
+    required this.partnerName,
+    required this.partnerKind,
+    required this.purpose,
+    required this.dueDate,
+    required this.status,
+    required this.items,
+    required this.createdAt,
+    this.reason,
+    this.forPerson,
+  });
+
+  final String id;
+  final String partnerId;
+  final String partnerName;
+  final String partnerKind;
+  final String purpose;
+  final DateTime dueDate;
+
+  /// open, partly_answered, answered, declined, expired or withdrawn.
+  final String status;
+  final List<PartnerRequestItem> items;
+  final DateTime createdAt;
+
+  /// Opened on this phone; null when the firm gave none.
+  final String? reason;
+  final String? forPerson;
+
+  bool get isOpen => status == 'open' || status == 'partly_answered';
+
+  String get statusLabel => switch (status) {
+        'open' => 'Waiting for you',
+        'partly_answered' => 'Partly answered',
+        'answered' => 'Answered',
+        'declined' => 'Declined',
+        'expired' => 'Expired',
+        'withdrawn' => 'Ended',
+        _ => status,
+      };
+}
+
+/// A file to share with a firm, already opened on this phone.
+class PartnerShareFileInput {
+  const PartnerShareFileInput({
+    required this.name,
+    required this.mimeType,
+    required this.bytes,
+    this.kind = 'document',
+  });
+
+  final String name;
+  final String mimeType;
+  final List<int> bytes;
+  final String kind;
+}

@@ -35,6 +35,7 @@ MESSAGES = {
     "shared": ("Tijori", "Something was shared with you in Tijori"),
     "delivery": ("Tijori", "A document is waiting in your Tijori inbox"),
     "partner_connection": ("Tijori", "A partner wants to connect with you on Tijori"),
+    "partner_request": ("Tijori", "A partner has asked you for documents on Tijori"),
     "delivery_expiring": (
         "Tijori", "Documents waiting for you in Tijori will be deleted in a few days",
     ),

@@ -1215,3 +1215,191 @@ class LinkPollOut(BaseModel):
     sealed: dict | None = None
     access_token: str = ""
     refresh_token: str = ""
+
+
+# =============================================================================
+# ADR-017 slice 3: customer-to-partner sharing and partner requests
+# =============================================================================
+
+PartnerPurpose = Literal[
+    "itr_filing", "investment_review", "insurance_servicing", "kyc",
+    "loan_application", "legal_matter", "other",
+]
+
+
+class SealedSmall(BaseModel):
+    """A short sealed value (an item name, a reason, a note)."""
+
+    ciphertext: str = Field(min_length=1, max_length=4 * 1024)
+    nonce: str = Field(min_length=1, max_length=64)
+    wrapped_dek: str = Field(min_length=1, max_length=512)
+
+
+class PartnerKeyIn(BaseModel):
+    public_key: str = Field(min_length=1, max_length=64)  # base64, 32 bytes
+
+
+class PartnerKeyOut(BaseModel):
+    public_key: str | None
+    key_version: int
+    status: str  # none | unconfirmed | confirmed
+
+
+class FirmKeyOut(PartnerKeyOut):
+    partner_id: str
+
+
+class PartnerRequestItemIn(BaseModel):
+    id: str = Field(pattern=r"^[0-9a-z]{1,16}$")
+    category_code: str = Field(pattern=r"^\d{4}$")
+    subtype_code: str = Field(pattern=r"^\d{4}-\d{5}$")
+    name: SealedSmall
+
+
+class PartnerRequestIn(BaseModel):
+    id: ClientId
+    tijori_id: str = Field(min_length=1, max_length=32)
+    purpose: PartnerPurpose
+    items: list[PartnerRequestItemIn] = Field(min_length=1)
+    due_date: date
+    reason: SealedSmall | None = None
+    for_person: SealedSmall | None = None
+
+
+class PartnerRequestItemOut(BaseModel):
+    id: str
+    category_code: str
+    subtype_code: str
+    status: str  # open | shared | declined
+
+
+class PartnerRequestOut(BaseModel):
+    id: str
+    tijori_id: str | None
+    purpose: str
+    due_date: str
+    status: str
+    items: list[PartnerRequestItemOut]
+    created_at: str
+
+
+class CustomerRequestItemOut(PartnerRequestItemOut):
+    category: str
+    subtype: str
+    name: dict
+
+
+class CustomerRequestOut(BaseModel):
+    id: str
+    partner_id: str
+    partner_name: str
+    partner_kind: str
+    purpose: str
+    due_date: str
+    status: str
+    items: list[CustomerRequestItemOut]
+    reason: dict | None
+    for_person: dict | None
+    created_at: str
+
+
+class RequestDeclineIn(BaseModel):
+    item_ids: list[str] = Field(default_factory=list)  # empty: the whole request
+
+
+class ShareFieldIn(BaseModel):
+    field_key: str = Field(min_length=1, max_length=80)
+    ciphertext: str = Field(min_length=1, max_length=64 * 1024)
+    nonce: str = Field(min_length=1, max_length=64)
+    wrapped_dek: str = Field(min_length=1, max_length=512)
+
+
+class PartnerShareIn(BaseModel):
+    id: ClientId
+    partner_id: str = Field(min_length=1, max_length=64)
+    # The firm key the phone encrypted to (pinned); refused if it changed.
+    firm_public_key: str = Field(min_length=1, max_length=64)
+    firm_key_version: int = Field(ge=1)
+    category: str = Field(min_length=1, max_length=64)
+    purpose: PartnerPurpose
+    access_days: Literal[7, 30, 90] = 30
+    request_id: ClientId | None = None
+    request_item_ids: list[str] = Field(default_factory=list)
+    fields: list[ShareFieldIn] = Field(default_factory=list)
+    files_expected: int = Field(default=0, ge=0)
+    note: SealedSmall | None = None
+    notice_version: str = Field(min_length=1, max_length=32)
+    notice_hash: str | None = Field(default=None, max_length=64)
+
+
+class ShareFileIn(BaseModel):
+    id: ClientId
+    kind: str = Field(default="document", max_length=32)
+    mime_type: str = Field(max_length=100)
+    size_bytes: int = Field(ge=0)
+    name: Sealed
+    content: Sealed
+
+
+class ShareRevokeIn(BaseModel):
+    notice_version: str = Field(min_length=1, max_length=32)
+    notice_hash: str | None = Field(default=None, max_length=64)
+
+
+class AccessLogOut(BaseModel):
+    action: str
+    file_id: str | None
+    at: str
+
+
+class CustomerShareOut(BaseModel):
+    id: str
+    partner_id: str
+    partner_name: str
+    category: str
+    purpose: str
+    access_days: int
+    request_id: str | None
+    field_count: int
+    files_expected: int
+    files_received: int
+    status: str
+    created_at: str
+    expires_at: str
+    ended_at: str | None
+    access_log: list[AccessLogOut]
+
+
+class PartnerShareSummaryOut(BaseModel):
+    id: str
+    tijori_id: str | None
+    request_id: str | None
+    category_code: str | None
+    purpose: str
+    field_count: int
+    file_count: int
+    status: str
+    created_at: str
+    expires_at: str
+
+
+class PartnerShareFileOut(BaseModel):
+    id: str
+    kind: str
+    mime_type: str
+    size_bytes: int
+    name: dict
+
+
+class PartnerShareOut(PartnerShareSummaryOut):
+    customer_public_key: str
+    customer_key_version: int
+    firm_key_version: int
+    fields: list[dict]
+    files: list[PartnerShareFileOut]
+    note: dict | None
+
+
+class PartnerShareFileContentOut(BaseModel):
+    id: str
+    content: dict

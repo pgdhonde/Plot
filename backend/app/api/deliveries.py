@@ -667,6 +667,11 @@ def _decide(
         ).all():
             erase(db, d, "withdrawn")
             erased += 1
+        # ADR-017 slice 3: shares with that firm end and its open requests
+        # are withdrawn.
+        from app.services import partner_shares  # noqa: PLC0415
+
+        partner_shares.end_for_connection(db, c.partner_id, user.id)
     return erased
 
 

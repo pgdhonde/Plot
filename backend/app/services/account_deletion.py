@@ -231,6 +231,10 @@ def delete_account(db: Session, user: User) -> dict[str, int]:
         )
     )
     db.execute(delete(PartnerDelivery).where(PartnerDelivery.recipient_user_id == user_id))
+    # ADR-017 slice 3: what they shared with firms and what firms asked for.
+    from app.services import partner_shares  # noqa: PLC0415
+
+    partner_shares.on_account_deleted(db, user_id)
     db.execute(delete(PartnerConnection).where(PartnerConnection.user_id == user_id))
     # ADR-017 slice 2: formal grievances and rights requests are kept for 3
     # years without the account id; other messages and firm reports go.

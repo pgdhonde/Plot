@@ -127,4 +127,59 @@ void main() {
           open(field, null), throwsA(isA<EnvelopeException>()));
     });
   });
+
+  // ADR-017 slice 3: the test values published in PARTNER_API.md ("Sharing
+  // and requests"), made by partner_send.seal_v2 with fixed inputs. The app's
+  // own contexts must give the same strings partners use.
+  group('sharing and requests, published test values', () {
+    SimpleKeyPairData pair(String priv, String pub) => SimpleKeyPairData(
+          base64Decode(priv),
+          publicKey:
+              SimplePublicKey(base64Decode(pub), type: KeyPairType.x25519),
+          type: KeyPairType.x25519,
+        );
+    final firm = pair('ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoM=',
+        'fZwkMWU5glwYluV/KBl3Rnk85gy+461H2p0HuF+lXio=');
+    final customer = pair('ERERERERERERERERERERERERERERERERERERERERERE=',
+        'e06Qm75//kTEZaIgA31gjuNYl9Me+XLwf3SJLLD3PxM=');
+
+    test('a shared field opens with the firm key, sent by the customer',
+        () async {
+      const sealed = SealedBytes(
+        ciphertext: 'E7+GM14y/Jmy0tRBrhNbposDBzOMKg3FO6k=',
+        nonce: 'CQkJCQkJCQkJCQkJ',
+        wrappedDek: 'AntOkJu+f/5ExGWiIAN9YI7jWJfTHvly8H90iSyw9z8TCgoKCgoKCgoKCgoK'
+            '1JCfHEHyb7g5dfNhlJ8IuvNS/m6uQ1aw4ABIzRvmNYuW9zbNsgOts5sHtSqvD/1R',
+      );
+      final ctx = SealContext.shareField(
+          'fedcba9876543210fedcba9876543210', 'PAN number');
+      expect(ctx, 'shr:fedcba9876543210fedcba9876543210|fld:PAN%20number');
+      // The sender inside the wrapped key is the customer's account key.
+      expect(base64Encode(base64Decode(sealed.wrappedDek).sublist(1, 33)),
+          'e06Qm75//kTEZaIgA31gjuNYl9Me+XLwf3SJLLD3PxM=');
+      final value = await CryptoService().openUnverifiedDelivery(
+          sealed: sealed, recipientKeyPair: firm, context: ctx);
+      expect(utf8.decode(value), 'ABCDE1234F');
+    });
+
+    test('a request item name opens on the customer phone', () async {
+      const sealed = SealedBytes(
+        ciphertext: 'FJK3Gjsy+Irg+83OP6UUR5goME41F203739Tk83n8oRU0kriHno=',
+        nonce: 'CQkJCQkJCQkJCQkJ',
+        wrappedDek: 'AhO+T+rq8gTH/TNY/JwAchiB0XQngSgifsZ0839/6XttCgoKCgoKCgoKCgoK'
+            'U+WlczrVIpFylC6+4pQrZcRtSZIPSzq9E3LzxhtGmcUsA13aAQuexVGoBQ+UpTj1',
+      );
+      final ctx =
+          SealContext.requestItemName('00112233445566778899aabbccddeeff', '1');
+      expect(ctx, 'req:00112233445566778899aabbccddeeff|item:1|name');
+      final value = await CryptoService().openUnverifiedDelivery(
+          sealed: sealed, recipientKeyPair: customer, context: ctx);
+      expect(utf8.decode(value), 'Form 16 for FY 2025-26');
+      // Sealed to the customer: the firm key can't open it.
+      await expectLater(
+          CryptoService().openUnverifiedDelivery(
+              sealed: sealed, recipientKeyPair: firm, context: ctx),
+          throwsA(anything));
+    });
+  });
 }

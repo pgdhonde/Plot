@@ -1174,6 +1174,13 @@ SecretKey? _userRootKey;// ignore: unused_field
   @visibleForTesting
   set debugRootKey(List<int> bytes) => _userRootKey = SecretKey(bytes);
 
+  /// Tests only: use [keyPair] as this account's key.
+  @visibleForTesting
+  Future<void> debugUseAccountKey(SimpleKeyPair keyPair) async {
+    _accountKeyPair = keyPair;
+    _accountPublicKey = await keyPair.extractPublicKey();
+  }
+
 
 
   /// Called after the UI has confirmed that the user saved the Recovery Key.
@@ -4889,6 +4896,185 @@ SecretKey? _userRootKey;// ignore: unused_field
             DateTime.parse(r['event_timestamp'] as String),
           ),
     ];
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sharing with a partner and partner requests (ADR-017 slice 3)
+  // ---------------------------------------------------------------------------
+
+  /// The firm's encryption key (only for firms the customer is connected
+  /// with).
+  Future<FirmKey> loadFirmKey(String partnerId) async {
+    final res =
+        await api.get('/partners/$partnerId/key') as Map<String, dynamic>;
+    return FirmKey.fromJson(res);
+  }
+
+  /// Ready when the key is confirmed and matches what this phone pinned (or
+  /// nothing is pinned yet); changed when the firm's key is different from
+  /// the one this phone shared to before.
+  Future<FirmKeyCheck> checkFirmKey(FirmKey key) async {
+    if (!key.canReceive) return FirmKeyCheck.notReady;
+    final seen = await store.readPinnedKey('firm:${key.partnerId}');
+    return seen == null || seen == key.pin
+        ? FirmKeyCheck.ready
+        : FirmKeyCheck.changed;
+  }
+
+  /// The customer accepted the firm's new key.
+  Future<void> acceptFirmKey(FirmKey key) =>
+      store.savePinnedKey('firm:${key.partnerId}', key.pin);
+
+  /// Shares [fields] (name → value) and [files] with a firm. Each value is
+  /// encrypted here to the firm's pinned key, with this account's key as
+  /// sender, bound to the new share: a fresh copy, so the firm never holds a
+  /// key to the vault. Files go one by one; the firm sees the share only
+  /// when all have arrived.
+  Future<PartnerShareInfo> shareWithPartner({
+    required FirmKey firmKey,
+    required String category,
+    required String purpose,
+    required Map<String, String> fields,
+    List<PartnerShareFileInput> files = const [],
+    int accessDays = 30,
+    String note = '',
+    String? requestId,
+    List<String> requestItemIds = const [],
+  }) async {
+    if (await checkFirmKey(firmKey) != FirmKeyCheck.ready) {
+      throw StateError("This partner's key isn't ready or has changed.");
+    }
+    await store.savePinnedKey('firm:${firmKey.partnerId}', firmKey.pin);
+    final (keyPair, _) = _identity();
+    final firm = SimplePublicKey(base64Decode(firmKey.publicKey!),
+        type: KeyPairType.x25519);
+    final shareId = _newId();
+    Future<Map<String, dynamic>> seal(List<int> data, String context) async =>
+        (await crypto.encryptBytes(
+          data: data,
+          context: context,
+          recipientPublicKey: firm,
+          senderKeyPair: keyPair,
+        ))
+            .toJson();
+
+    final res = await api.post('/me/partner-shares', {
+      'id': shareId,
+      'partner_id': firmKey.partnerId,
+      'firm_public_key': firmKey.publicKey,
+      'firm_key_version': firmKey.version,
+      'category': category,
+      'purpose': purpose,
+      'access_days': accessDays,
+      if (requestId != null) 'request_id': requestId,
+      'request_item_ids': requestItemIds,
+      'fields': [
+        for (final e in fields.entries)
+          {
+            'field_key': e.key,
+            ...await seal(
+                utf8.encode(e.value), SealContext.shareField(shareId, e.key)),
+          },
+      ],
+      'files_expected': files.length,
+      if (note.trim().isNotEmpty)
+        'note': await seal(
+            utf8.encode(note.trim()), SealContext.shareNote(shareId)),
+      'notice_version': partnerShareNoticeVersion,
+      'notice_hash': await noticeHash(partnerShareNotice),
+    }) as Map<String, dynamic>;
+    var info = PartnerShareInfo.fromJson(res);
+    for (final f in files) {
+      final fileId = _newId();
+      final out = await api.post('/me/partner-shares/$shareId/files', {
+        'id': fileId,
+        'kind': f.kind,
+        'mime_type': f.mimeType,
+        'size_bytes': f.bytes.length,
+        'name': await seal(utf8.encode(f.name),
+            SealContext.shareFile(shareId, fileId, 'name')),
+        'content': await seal(
+            f.bytes, SealContext.shareFile(shareId, fileId, 'content')),
+      }) as Map<String, dynamic>;
+      info = PartnerShareInfo.fromJson(out);
+    }
+    return info;
+  }
+
+  /// Everything shared with firms, newest first, with each access log.
+  Future<List<PartnerShareInfo>> loadPartnerShares() async {
+    final res = await api.get('/me/partner-shares') as List;
+    return [
+      for (final s in res) PartnerShareInfo.fromJson(s as Map<String, dynamic>),
+    ];
+  }
+
+  /// Stops a share: the firm can no longer fetch it (copies it already
+  /// downloaded can't be taken back). Recorded as a withdrawal.
+  Future<PartnerShareInfo> revokePartnerShare(String shareId) async {
+    final res = await api.post('/me/partner-shares/$shareId/revoke', {
+      'notice_version': partnerShareNoticeVersion,
+      'notice_hash': await noticeHash(partnerShareNotice),
+    }) as Map<String, dynamic>;
+    return PartnerShareInfo.fromJson(res);
+  }
+
+  /// What firms asked for, with item names, the reason and who it's for
+  /// opened on this phone.
+  Future<List<PartnerRequestInfo>> loadPartnerRequests() async {
+    final res = await api.get('/me/partner-requests') as List;
+    final (keyPair, _) = _identity();
+    Future<String?> open(Object? sealed, String context) async {
+      if (sealed is! Map<String, dynamic>) return null;
+      try {
+        return utf8.decode(await crypto.openUnverifiedDelivery(
+          sealed: SealedBytes.fromJson(sealed),
+          recipientKeyPair: keyPair,
+          context: context,
+        ));
+      } catch (_) {
+        return null;
+      }
+    }
+
+    return [
+      for (final r in res.cast<Map<String, dynamic>>())
+        PartnerRequestInfo(
+          id: r['id'] as String,
+          partnerId: r['partner_id'] as String,
+          partnerName: r['partner_name'] as String,
+          partnerKind: (r['partner_kind'] ?? '') as String,
+          purpose: r['purpose'] as String,
+          dueDate: DateTime.parse(r['due_date'] as String),
+          status: r['status'] as String,
+          createdAt: DateTime.parse(r['created_at'] as String),
+          reason: await open(
+              r['reason'], SealContext.requestReason(r['id'] as String)),
+          forPerson: await open(
+              r['for_person'], SealContext.requestForPerson(r['id'] as String)),
+          items: [
+            for (final i in (r['items'] as List).cast<Map<String, dynamic>>())
+              PartnerRequestItem(
+                id: i['id'] as String,
+                category: i['category'] as String,
+                subtype: (i['subtype'] ?? '') as String,
+                name: await open(
+                        i['name'],
+                        SealContext.requestItemName(
+                            r['id'] as String, i['id'] as String)) ??
+                    (i['subtype'] ?? 'Document') as String,
+                status: i['status'] as String,
+              ),
+          ],
+        ),
+    ];
+  }
+
+  /// Declines [itemIds] of a request, or every open item when empty.
+  Future<void> declinePartnerRequest(String requestId,
+      {List<String> itemIds = const []}) async {
+    await api
+        .post('/me/partner-requests/$requestId/decline', {'item_ids': itemIds});
   }
 
   /// Messages and rights requests are switched on on this server

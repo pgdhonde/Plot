@@ -186,7 +186,7 @@ void main() {
   });
 
   testWidgets('report and block a firm', (tester) async {
-    await pump(tester, const PartnersScreen(initialTab: 2));
+    await pump(tester, const PartnersScreen(initialTab: 4));
     await tester.tap(find.text('Report').first);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('report-dialog')), findsOneWidget);
@@ -209,7 +209,7 @@ void main() {
   });
 
   testWidgets('a report without blocking sends no notice', (tester) async {
-    await pump(tester, const PartnersScreen(initialTab: 2));
+    await pump(tester, const PartnersScreen(initialTab: 4));
     await tester.tap(find.text('Report').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Spam or unwanted messages'));
@@ -224,7 +224,7 @@ void main() {
 
   testWidgets('privacy & consent names the firm of each decision',
       (tester) async {
-    await pump(tester, const PartnersScreen(initialTab: 3));
+    await pump(tester, const PartnersScreen(initialTab: 5));
     final list = find.byKey(const ValueKey('partner-consents'));
     expect(list, findsOneWidget);
     expect(find.descendant(of: list, matching: find.text('ABC & Co.')),
@@ -235,7 +235,7 @@ void main() {
 
   testWidgets('contacts & grievance: the firm directory and messages',
       (tester) async {
-    await pump(tester, const PartnersScreen(initialTab: 5));
+    await pump(tester, const PartnersScreen(initialTab: 7));
     expect(find.text('Details given by the firm. Tijori has not checked them.'),
         findsOneWidget);
     expect(find.textContaining('grievance@abc.example'), findsOneWidget);
@@ -246,7 +246,7 @@ void main() {
   testWidgets('with messages switched off on the server, no way in',
       (tester) async {
     supportOn = false;
-    await pump(tester, const PartnersScreen(initialTab: 5));
+    await pump(tester, const PartnersScreen(initialTab: 7));
     expect(find.byKey(const ValueKey('open-messages')), findsNothing);
     await pump(tester, const PrivacyControlsScreen());
     expect(find.byKey(const ValueKey('privacy-messages')), findsNothing);
