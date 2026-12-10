@@ -8,6 +8,12 @@ on:
     branches: [main, feat/family-os-frontend-mockup]
     paths: ["mobile/**", "backend/app/**", "backend/pyproject.toml", ".github/workflows/mobile-ci.yml"]
   workflow_call:
+    inputs:
+      # ADR-017: build the website with More → Partners. release.yml turns it
+      # on for staging (develop) only; production and every other run stay off.
+      partners:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -62,6 +68,8 @@ jobs:
           --health-timeout 5s --health-retries 10
     env:
       TIJORI_TEST_DATABASE_URL: postgresql+psycopg://tijori:ci-only-password@localhost:5432/tijori_test
+      # "true" only when release.yml asks for it (staging); empty otherwise.
+      PARTNERS: ${{ inputs.partners }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
@@ -74,7 +82,9 @@ jobs:
           python-version: "3.12"
       - run: flutter pub get --enforce-lockfile
       - name: Build the website
-        run: flutter build web --no-web-resources-cdn --no-wasm-dry-run
+        run: |
+          if [ "$PARTNERS" = "true" ]; then echo "Partners: on"; DEFINES="--dart-define=TIJORI_PARTNERS=true"; else DEFINES=""; fi
+          flutter build web --no-web-resources-cdn --no-wasm-dry-run $DEFINES
       - name: Nothing loaded from outside Tijori
         run: python3 -I tool/check_web_build.py build/web
       - name: Seal the scripts and list the release check codes
@@ -83,7 +93,8 @@ jobs:
         run: |
           cp build/web/.well-known/tijori-release.json /tmp/first.json
           flutter clean && flutter pub get --enforce-lockfile
-          flutter build web --no-web-resources-cdn --no-wasm-dry-run
+          if [ "$PARTNERS" = "true" ]; then DEFINES="--dart-define=TIJORI_PARTNERS=true"; else DEFINES=""; fi
+          flutter build web --no-web-resources-cdn --no-wasm-dry-run $DEFINES
           python3 -I tool/finish_web_build.py build/web --commit "$GITHUB_SHA"
           python3 -I tool/finish_web_build.py --compare /tmp/first.json build/web/.well-known/tijori-release.json
       # ADR-008 Part 2: the browser's storage lock, in a real (headless) Chrome.
