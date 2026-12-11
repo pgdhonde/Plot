@@ -10,12 +10,134 @@ import '../theme.dart';
 import '../widgets/attachment_picker.dart';
 import '../widgets/tijori_ui.dart';
 
+/// What the customer chose to share from one category: fields and files of
+/// their own records, and new files (saved to the vault before sharing).
+class PartnerShareSelection {
+  PartnerShareSelection({required this.category});
+
+  final String category;
+
+  /// record id -> the record, chosen field keys and chosen attachments.
+  final Map<String, Record> records = {};
+  final Map<String, Set<String>> fields = {};
+  final Map<String, List<AttachmentItem>> files = {};
+  final List<PickedAttachment> newFiles = [];
+
+  int get count =>
+      fields.values.fold<int>(0, (n, s) => n + s.length) +
+      files.values.fold<int>(0, (n, s) => n + s.length) +
+      newFiles.length;
+
+  void discard() {
+    for (final f in newFiles) {
+      f.discard();
+    }
+  }
+}
+
+/// "Record title – field", unique and at most 80 characters.
+String _fieldLabel(String title, String field, Set<String> used) {
+  var base = title.isEmpty ? field : '$title – $field';
+  if (base.length > 80) base = base.substring(0, 80);
+  var label = base;
+  for (var n = 2; used.contains(label); n++) {
+    final suffix = ' ($n)';
+    label = base.length + suffix.length > 80
+        ? '${base.substring(0, 80 - suffix.length)}$suffix'
+        : '$base$suffix';
+  }
+  used.add(label);
+  return label;
+}
+
+/// Opens what [sel] holds on this phone, ready for
+/// [AppState.shareWithPartner]. New files are saved to the vault first, in
+/// a new record named after [item]'s sub-type (record titles aren't
+/// encrypted, so the firm's item name, sealed to this phone, isn't used).
+Future<(Map<String, String>, List<PartnerShareFileInput>)> openPartnerShare(
+    AppState state, PartnerShareSelection sel,
+    {PartnerRequestItem? item}) async {
+  final fields = <String, String>{};
+  final used = <String>{};
+  final files = <PartnerShareFileInput>[];
+  for (final r in sel.records.values) {
+    for (final key in sel.fields[r.id] ?? const <String>{}) {
+      final value = await state.readRecordField(r, key);
+      if (value == null) throw StateError("Couldn't open $key");
+      fields[_fieldLabel(r.title, key, used)] = value;
+    }
+    for (final a in sel.files[r.id] ?? const <AttachmentItem>[]) {
+      files.add(PartnerShareFileInput(
+        name: a.name,
+        mimeType: a.mimeType,
+        kind: a.kind,
+        bytes: await state.downloadAttachment(a),
+      ));
+    }
+  }
+  if (sel.newFiles.isNotEmpty) {
+    final record = await state.createRecord(
+      categoryId: sel.category,
+      subtype: item?.subtype ?? '',
+      title: (item?.subtype.isNotEmpty ?? false)
+          ? item!.subtype
+          : state.categoryName(sel.category),
+      fieldValues: const {},
+    );
+    for (final f in sel.newFiles) {
+      await state.uploadAttachment(
+        recordId: record.id,
+        bytes: f.bytes,
+        fileName: f.name,
+        mimeType: f.mimeType,
+        kind: f.kind,
+      );
+      files.add(PartnerShareFileInput(
+          name: f.name, mimeType: f.mimeType, kind: f.kind, bytes: f.bytes));
+    }
+  }
+  return (fields, files);
+}
+
+/// Asks before using a firm's changed key; saves it when the customer
+/// agrees. Returns true when accepted.
+Future<bool> confirmFirmKeyChange(
+    BuildContext context, String partnerName, FirmKey key) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text("$partnerName's key has changed"),
+      content: Text(
+        'The key this phone used to share with $partnerName is '
+        'different now. Firms change keys only rarely. Continue only if '
+        '$partnerName told you they changed it; if not, contact '
+        'them or Tijori first.',
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel')),
+        FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Use the new key')),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return false;
+  await context.read<AppState>().acceptFirmKey(key);
+  return true;
+}
+
 /// Share documents with a connected firm (ADR-017 slice 3), on its own or
 /// to answer items of a firm's request.
 ///
 /// The phone opens the chosen details and files and encrypts a fresh copy
 /// to the firm's key (pinned on this phone), so the firm never gets a key
 /// to the vault. Returns true when something was shared.
+///
+/// With [selectOnly] it only lets the customer pick from their records in
+/// [item]'s category and returns a [PartnerShareSelection] (nothing is
+/// sent); the request review screen shares it.
 class PartnerShareScreen extends StatefulWidget {
   const PartnerShareScreen({
     super.key,
@@ -24,6 +146,7 @@ class PartnerShareScreen extends StatefulWidget {
     required this.categories,
     this.request,
     this.item,
+    this.selectOnly = false,
   });
 
   final String partnerId;
@@ -35,6 +158,7 @@ class PartnerShareScreen extends StatefulWidget {
   /// Answering this request item (its category is then fixed).
   final PartnerRequestInfo? request;
   final PartnerRequestItem? item;
+  final bool selectOnly;
 
   @override
   State<PartnerShareScreen> createState() => _PartnerShareScreenState();
@@ -44,29 +168,31 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
   FirmKey? _key;
   FirmKeyCheck? _check;
   String? _error;
-  late String _category = widget.item?.category ?? widget.categories.first;
+  late PartnerShareSelection _sel = PartnerShareSelection(
+      category: widget.item?.category ?? widget.categories.first);
   late String _purpose = widget.request?.purpose ?? 'other';
   int _days = 30;
   final _note = TextEditingController();
-  // record id -> chosen field keys / attachments
-  final Map<String, Set<String>> _fields = {};
-  final Map<String, Set<String>> _files = {};
   final Map<String, List<AttachmentItem>> _attachments = {};
-  final List<PickedAttachment> _newFiles = [];
   bool _sharing = false;
+  bool _handedOver = false;
+
+  String get _category => _sel.category;
 
   @override
   void initState() {
     super.initState();
-    _loadKey();
+    if (widget.selectOnly) {
+      _check = FirmKeyCheck.ready; // the review screen checks the key
+    } else {
+      _loadKey();
+    }
   }
 
   @override
   void dispose() {
     _note.dispose();
-    for (final f in _newFiles) {
-      f.discard();
-    }
+    if (!_handedOver) _sel.discard();
     super.dispose();
   }
 
@@ -89,29 +215,11 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
   }
 
   Future<void> _acceptNewKey() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text("${widget.partnerName}'s key has changed"),
-        content: Text(
-          'The key this phone used to share with ${widget.partnerName} is '
-          'different now. Firms change keys only rarely. Continue only if '
-          '${widget.partnerName} told you they changed it; if not, contact '
-          'them or Tijori first.',
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Use the new key')),
-        ],
-      ),
-    );
-    if (ok != true || !mounted || _key == null) return;
-    await context.read<AppState>().acceptFirmKey(_key!);
-    setState(() => _check = FirmKeyCheck.ready);
+    if (_key == null) return;
+    if (await confirmFirmKeyChange(context, widget.partnerName, _key!) &&
+        mounted) {
+      setState(() => _check = FirmKeyCheck.ready);
+    }
   }
 
   List<Record> _records(AppState state) => [
@@ -119,10 +227,7 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
           if (r.ownerUserId.isEmpty || r.ownerUserId == state.userId) r,
       ];
 
-  int get _chosenCount =>
-      _fields.values.fold<int>(0, (n, s) => n + s.length) +
-      _files.values.fold<int>(0, (n, s) => n + s.length) +
-      _newFiles.length;
+  int get _chosenCount => _sel.count;
 
   Future<void> _loadFiles(Record r) async {
     if (_attachments.containsKey(r.id)) return;
@@ -137,7 +242,7 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
 
   Future<void> _pickNewFile() async {
     final picked = await pickAttachment(context, title: 'Upload a new file');
-    if (picked != null && mounted) setState(() => _newFiles.add(picked));
+    if (picked != null && mounted) setState(() => _sel.newFiles.add(picked));
   }
 
   static String _day(DateTime d) {
@@ -182,71 +287,12 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
     if (ok == true) await _share();
   }
 
-  /// "Record title – field", unique and at most 80 characters.
-  static String _fieldLabel(String title, String field, Set<String> used) {
-    var base = title.isEmpty ? field : '$title – $field';
-    if (base.length > 80) base = base.substring(0, 80);
-    var label = base;
-    for (var n = 2; used.contains(label); n++) {
-      final suffix = ' ($n)';
-      label = base.length + suffix.length > 80
-          ? '${base.substring(0, 80 - suffix.length)}$suffix'
-          : '$base$suffix';
-    }
-    used.add(label);
-    return label;
-  }
-
   Future<void> _share() async {
     final state = context.read<AppState>();
     setState(() => _sharing = true);
     try {
-      final fields = <String, String>{};
-      final used = <String>{};
-      final files = <PartnerShareFileInput>[];
-      for (final r in _records(state)) {
-        for (final key in _fields[r.id] ?? const <String>{}) {
-          final value = await state.readRecordField(r, key);
-          if (value == null) {
-            throw StateError("Couldn't open $key");
-          }
-          fields[_fieldLabel(r.title, key, used)] = value;
-        }
-        for (final a in _attachments[r.id] ?? const <AttachmentItem>[]) {
-          if (!(_files[r.id]?.contains(a.id) ?? false)) continue;
-          files.add(PartnerShareFileInput(
-            name: a.name,
-            mimeType: a.mimeType,
-            kind: a.kind,
-            bytes: await state.downloadAttachment(a),
-          ));
-        }
-      }
-      // New files for a request are saved to the vault first, then shared.
-      if (_newFiles.isNotEmpty) {
-        final item = widget.item;
-        final record = await state.createRecord(
-          categoryId: _category,
-          subtype: item?.subtype ?? '',
-          // Record titles aren't encrypted, so the firm's item name (sealed
-          // to this phone) is not used here; the sub-type is already known.
-          title: (item?.subtype.isNotEmpty ?? false)
-              ? item!.subtype
-              : state.categoryName(_category),
-          fieldValues: const {},
-        );
-        for (final f in _newFiles) {
-          await state.uploadAttachment(
-            recordId: record.id,
-            bytes: f.bytes,
-            fileName: f.name,
-            mimeType: f.mimeType,
-            kind: f.kind,
-          );
-          files.add(PartnerShareFileInput(
-              name: f.name, mimeType: f.mimeType, kind: f.kind, bytes: f.bytes));
-        }
-      }
+      final (fields, files) =
+          await openPartnerShare(state, _sel, item: widget.item);
       await state.shareWithPartner(
         firmKey: _key!,
         category: _category,
@@ -268,11 +314,27 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
     }
   }
 
+  void _toggleField(Record r, String key, bool on) => setState(() {
+        _sel.records[r.id] = r;
+        final set = _sel.fields.putIfAbsent(r.id, () => {});
+        on ? set.add(key) : set.remove(key);
+      });
+
+  void _toggleFile(Record r, AttachmentItem a, bool on) => setState(() {
+        _sel.records[r.id] = r;
+        final list = _sel.files.putIfAbsent(r.id, () => []);
+        list.removeWhere((x) => x.id == a.id);
+        if (on) list.add(a);
+      });
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     return Scaffold(
-      appBar: AppBar(title: Text('Share with ${widget.partnerName}')),
+      appBar: AppBar(
+          title: Text(widget.selectOnly
+              ? 'Choose from your records'
+              : 'Share with ${widget.partnerName}')),
       body: _error != null
           ? Center(child: Text(_error!))
           : _check == null
@@ -318,10 +380,13 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text(
-          'Choose what to share. It is encrypted on this phone so only this '
-          'firm can open it.',
-          style: TextStyle(color: TijoriTheme.muted, height: 1.4),
+        Text(
+          widget.selectOnly
+              ? 'Tick the details and files to send. Nothing is sent until '
+                  'you submit your response.'
+              : 'Choose what to share. It is encrypted on this phone so only '
+                  'this firm can open it.',
+          style: const TextStyle(color: TijoriTheme.muted, height: 1.4),
         ),
         const SizedBox(height: 14),
         if (item != null)
@@ -339,9 +404,9 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
                 DropdownMenuItem(value: c, child: Text(state.categoryName(c))),
             ],
             onChanged: (v) => setState(() {
-              _category = v ?? _category;
-              _fields.clear();
-              _files.clear();
+              if (v == null || v == _category) return;
+              _sel.discard();
+              _sel = PartnerShareSelection(category: v);
             }),
           ),
         const SizedBox(height: 14),
@@ -363,29 +428,44 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
                     CheckboxListTile(
                       dense: true,
                       title: Text(f.fieldKey),
-                      value: _fields[r.id]?.contains(f.fieldKey) ?? false,
-                      onChanged: (on) => setState(() {
-                        final set = _fields.putIfAbsent(r.id, () => {});
-                        on == true ? set.add(f.fieldKey) : set.remove(f.fieldKey);
-                      }),
+                      value: _sel.fields[r.id]?.contains(f.fieldKey) ?? false,
+                      onChanged: (on) => _toggleField(r, f.fieldKey, on == true),
                     ),
                   for (final a in _attachments[r.id] ?? const <AttachmentItem>[])
                     CheckboxListTile(
                       dense: true,
                       secondary: const Icon(Icons.attach_file),
                       title: Text(a.name),
-                      value: _files[r.id]?.contains(a.id) ?? false,
-                      onChanged: (on) => setState(() {
-                        final set = _files.putIfAbsent(r.id, () => {});
-                        on == true ? set.add(a.id) : set.remove(a.id);
-                      }),
+                      value: _sel.files[r.id]?.any((x) => x.id == a.id) ?? false,
+                      onChanged: (on) => _toggleFile(r, a, on == true),
                     ),
                 ],
               ),
             ),
+        if (widget.selectOnly) ...[
+          const SizedBox(height: 14),
+          FilledButton(
+            key: const ValueKey('share-select-done'),
+            onPressed: _chosenCount == 0
+                ? null
+                : () {
+                    _handedOver = true;
+                    Navigator.pop(context, _sel);
+                  },
+            child: Text(_chosenCount == 0
+                ? 'Choose something to send'
+                : 'Use these ($_chosenCount)'),
+          ),
+        ] else
+          ..._shareControls(item),
+      ],
+    );
+  }
+
+  List<Widget> _shareControls(PartnerRequestItem? item) => [
         if (item != null) ...[
           const SizedBox(height: 6),
-          for (final f in _newFiles)
+          for (final f in _sel.newFiles)
             ListTile(
               dense: true,
               leading: const Icon(Icons.upload_file),
@@ -394,7 +474,10 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
               trailing: IconButton(
                 tooltip: 'Remove',
                 icon: const Icon(Icons.close),
-                onPressed: () => setState(() => _newFiles.remove(f)),
+                onPressed: () => setState(() {
+                  _sel.newFiles.remove(f);
+                  f.discard();
+                }),
               ),
             ),
           OutlinedButton.icon(
@@ -454,7 +537,5 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
                   ? 'Choose something to share'
                   : 'Review and share ($_chosenCount)'),
         ),
-      ],
-    );
-  }
+      ];
 }

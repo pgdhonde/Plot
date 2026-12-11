@@ -11,6 +11,7 @@ import '../widgets/shared_files.dart';
 import '../widgets/tijori_id_panel.dart';
 import '../widgets/tijori_ui.dart';
 import '../widgets/voice_note.dart';
+import 'partner_request_review_screen.dart';
 import 'partner_share_screen.dart';
 import 'support_screens.dart';
 import 'your_consents_screen.dart';
@@ -761,13 +762,20 @@ class _PartnersScreenState extends State<PartnersScreen>
     }
   }
 
-  Future<void> _answerItem(PartnerRequestInfo r, PartnerRequestItem item) async {
+  Future<void> _reviewRequest(PartnerRequestInfo r) async {
     final c = _active.where((c) => c.partnerId == r.partnerId).firstOrNull;
     if (c == null) {
       _toast('You are no longer connected with ${r.partnerName}.');
       return;
     }
-    await _openShare(c, request: r, item: item);
+    final answered = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) =>
+          PartnerRequestReviewScreen(request: r, categories: c.categories),
+    ));
+    if (answered == true) {
+      _toast('Your response was sent to ${r.partnerName}');
+      await _load();
+    }
   }
 
   Future<void> _declineItems(PartnerRequestInfo r,
@@ -856,27 +864,17 @@ class _PartnersScreenState extends State<PartnersScreen>
                       title: Text(item.name),
                       subtitle: Text(state.categoryName(item.category)),
                       trailing: item.isOpen
-                          ? Wrap(spacing: 4, children: [
-                              TextButton(
-                                onPressed: _busyId == r.id
-                                    ? null
-                                    : () => _declineItems(r, item: item),
-                                child: const Text('Decline'),
-                              ),
-                              FilledButton(
-                                onPressed: _busyId == r.id
-                                    ? null
-                                    : () => _answerItem(r, item),
-                                child: const Text('Share'),
-                              ),
-                            ])
+                          ? null
                           : Text(item.status == 'shared' ? 'Shared' : 'Declined',
                               style:
                                   const TextStyle(fontWeight: FontWeight.w600)),
                     ),
                   Align(
                     alignment: Alignment.centerRight,
-                    child: Wrap(spacing: 8, children: [
+                    child: Wrap(
+                        spacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
                       TextButton(
                         onPressed: () => _report(r.partnerId, r.partnerName),
                         child: const Text('Report'),
@@ -885,6 +883,12 @@ class _PartnersScreenState extends State<PartnersScreen>
                         onPressed:
                             _busyId == r.id ? null : () => _declineItems(r),
                         child: const Text('Decline all'),
+                      ),
+                      FilledButton(
+                        key: ValueKey('partner-request-review-${r.id}'),
+                        onPressed:
+                            _busyId == r.id ? null : () => _reviewRequest(r),
+                        child: const Text('Review & respond'),
                       ),
                     ]),
                   ),

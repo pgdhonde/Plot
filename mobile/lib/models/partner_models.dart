@@ -58,15 +58,7 @@ class PartnerConnection {
   bool get isActive => status == 'active';
 
   /// "CA", "MFD" … for display.
-  String get kindLabel => switch (partnerKind.toLowerCase()) {
-        'ca' => 'Chartered accountant',
-        'mfd' => 'Mutual fund distributor',
-        'insurance' || 'insurance_planner' => 'Insurance planner',
-        'lawyer' => 'Lawyer',
-        'builder' => 'Builder',
-        '' => 'Partner',
-        final k => k[0].toUpperCase() + k.substring(1),
-      };
+  String get kindLabel => partnerKindLabel(partnerKind);
 
   String get statusLabel => switch (status) {
         'pending' => 'Waiting for you',
@@ -97,6 +89,17 @@ class PartnerConnection {
         },
       );
 }
+
+/// "CA", "MFD" … for display.
+String partnerKindLabel(String kind) => switch (kind.toLowerCase()) {
+      'ca' => 'Chartered accountant',
+      'mfd' => 'Mutual fund distributor',
+      'insurance' || 'insurance_planner' => 'Insurance planner',
+      'lawyer' => 'Lawyer',
+      'builder' => 'Builder',
+      '' => 'Partner',
+      final k => k[0].toUpperCase() + k.substring(1),
+    };
 
 /// Reasons for reporting a firm (ADR-017 slice 2).
 const partnerReportReasons = {

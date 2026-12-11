@@ -14,6 +14,7 @@ import 'package:tijori/core/crypto_service.dart';
 import 'package:tijori/core/secure_store.dart';
 import 'package:tijori/models/consent_models.dart';
 import 'package:tijori/models/partner_models.dart';
+import 'package:tijori/screens/partner_request_review_screen.dart';
 import 'package:tijori/screens/partner_share_screen.dart';
 import 'package:tijori/screens/partners_screen.dart';
 import 'package:tijori/state/app_state.dart';
@@ -320,10 +321,7 @@ void main() {
     expect(revoke.$3['notice_version'], partnerShareNoticeVersion);
   });
 
-  testWidgets('Requests: decline one item', (tester) async {
-    final s = await tester.runAsync(state);
-    requests = [
-      {
+  Map<String, dynamic> requestJson({int items = 1}) => {
         'id': 'r1',
         'partner_id': 'p1',
         'partner_name': 'ABC & Co.',
@@ -335,27 +333,121 @@ void main() {
         'reason': null,
         'for_person': null,
         'items': [
-          {
-            'id': '1',
-            'category_code': '0019',
-            'subtype_code': '0019-00002',
-            'category': 'tax',
-            'subtype': 'Form 16 / 16A',
-            'name': {'ciphertext': 'AA==', 'nonce': 'AA==', 'wrapped_dek': 'AA=='},
-            'status': 'open',
-          },
+          for (var i = 1; i <= items; i++)
+            {
+              'id': '$i',
+              'category_code': '0019',
+              'subtype_code': '0019-0000$i',
+              'category': 'tax',
+              'subtype': i == 1 ? 'Form 16 / 16A' : 'Income Tax Return (ITR)',
+              'name': {'ciphertext': 'AA==', 'nonce': 'AA==', 'wrapped_dek': 'AA=='},
+              'status': 'open',
+            },
         ],
-      },
-    ];
+      };
+
+  PartnerRequestInfo requestInfo() => PartnerRequestInfo(
+        id: 'r1',
+        partnerId: 'p1',
+        partnerName: 'ABC & Co.',
+        partnerKind: 'ca',
+        purpose: 'kyc',
+        dueDate: DateTime.utc(2026, 12, 31),
+        status: 'open',
+        createdAt: DateTime.utc(2026, 12, 10),
+        reason: 'For your KYC update',
+        items: const [
+          PartnerRequestItem(
+              id: '1', category: 'tax', subtype: 'Form 16 / 16A',
+              name: 'Form 16 from Infosys', status: 'open'),
+          PartnerRequestItem(
+              id: '2', category: 'tax', subtype: 'Income Tax Return (ITR)',
+              name: 'ITR for FY 2025-26', status: 'open'),
+        ],
+      );
+
+  FilledButton submitButton(WidgetTester tester) =>
+      tester.widget<FilledButton>(find.byKey(const ValueKey('request-submit')));
+
+  testWidgets('Requests: the card opens a review, it has no one-tap Share',
+      (tester) async {
+    final s = await tester.runAsync(state);
+    requests = [requestJson()];
     await pump(tester, s!, const PartnersScreen(initialTab: 2));
     expect(find.text('Form 16 / 16A'), findsOneWidget);
     expect(find.text('Requests (1)'), findsOneWidget);
-    await tester.tap(find.widgetWithText(TextButton, 'Decline').first);
+    expect(find.widgetWithText(FilledButton, 'Share'), findsNothing);
+    expect(find.text('Decline all'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('partner-request-review-r1')));
     await tester.pumpAndSettle();
+    expect(find.text('Review request'), findsOneWidget);
+    expect(find.byKey(const ValueKey('request-notice')), findsOneWidget);
+    expect(find.textContaining('A request alone gives ABC & Co. nothing'),
+        findsOneWidget);
+  });
+
+  testWidgets('Review: submit waits for every answer and the tick, then declines',
+      (tester) async {
+    final s = await tester.runAsync(state);
+    requests = [requestJson(items: 2)];
+    await pump(tester, s!, const PartnersScreen(initialTab: 2));
+    await tester.tap(find.byKey(const ValueKey('partner-request-review-r1')));
+    await tester.pumpAndSettle();
+    expect(submitButton(tester).onPressed, isNull);
+
+    await tester.ensureVisible(find.byKey(const ValueKey('answer-decline-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('answer-decline-1')));
+    await tester.pumpAndSettle();
+    expect(submitButton(tester).onPressed, isNull); // item 2 unanswered
+    await tester.ensureVisible(find.byKey(const ValueKey('answer-decline-2')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('answer-decline-2')));
+    await tester.pumpAndSettle();
+    expect(submitButton(tester).onPressed, isNull); // not ticked
+    await tester.ensureVisible(find.byKey(const ValueKey('request-read')));
+    await tester.tap(find.byKey(const ValueKey('request-read')));
+    await tester.pumpAndSettle();
+    expect(submitButton(tester).onPressed, isNotNull);
+
+    await tester.ensureVisible(find.byKey(const ValueKey('request-submit')));
+    await tester.tap(find.byKey(const ValueKey('request-submit')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('partner-request-confirm')), findsOneWidget);
+    expect(find.text('Declining 2'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Decline'));
     await tester.pumpAndSettle();
-    final decline = calls.firstWhere((c) => c.$2 == '/me/partner-requests/r1/decline');
-    expect(decline.$3['item_ids'], ['1']);
+    final decline =
+        calls.firstWhere((c) => c.$2 == '/me/partner-requests/r1/decline');
+    expect(decline.$3['item_ids'], ['1', '2']);
+    expect(calls.where((c) => c.$2 == '/me/partner-shares' && c.$1 == 'POST'),
+        isEmpty);
+  });
+
+  testWidgets('Review: a firm not set up can still be declined', (tester) async {
+    keyStatus = 'unconfirmed';
+    final s = await tester.runAsync(state);
+    await pump(tester, s!,
+        PartnerRequestReviewScreen(request: requestInfo(), categories: const ['tax']));
+    expect(find.byKey(const ValueKey('request-firm-not-ready')), findsOneWidget);
+    expect(find.text('Form 16 from Infosys'), findsOneWidget);
+    expect(find.textContaining('For your KYC update'), findsWidgets);
+    ChoiceChip chip(String key) =>
+        tester.widget<ChoiceChip>(find.byKey(ValueKey(key)));
+    expect(chip('answer-records-1').onSelected, isNull);
+    expect(chip('answer-upload-1').onSelected, isNull);
+    expect(chip('answer-decline-1').onSelected, isNotNull);
+  });
+
+  testWidgets('Review: a ready firm offers all three answers', (tester) async {
+    final s = await tester.runAsync(state);
+    await pump(tester, s!,
+        PartnerRequestReviewScreen(request: requestInfo(), categories: const ['tax']));
+    expect(find.byKey(const ValueKey('request-firm-not-ready')), findsNothing);
+    final chip = tester.widget<ChoiceChip>(
+        find.byKey(const ValueKey('answer-records-1')));
+    expect(chip.onSelected, isNotNull);
+    expect(find.text('Answer every item to submit'), findsOneWidget);
   });
 
   testWidgets('Share screen: a firm without a confirmed key', (tester) async {
