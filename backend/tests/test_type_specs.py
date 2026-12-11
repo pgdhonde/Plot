@@ -155,3 +155,20 @@ def test_medical_overlaps_hidden():
     assert {"Medical Reports", "Surgery / Hospitalisation", "Prescription"} <= set(shown)
     hidden = {a for t in health if t["hidden"] for a in t["aliases"]}
     assert {"Test report", "Discharge summary"} <= hidden
+
+
+def test_people_types_ask_for_name_email_and_location():
+    """Every people type asks for the person's name, email and location in
+    encrypted fields, without opening the last section (the record name
+    isn't encrypted)."""
+    names = {"relatives": "Full name", "friends": "Full name", "contacts": "Full name",
+             "caution": "Relevant person / organisation"}
+    by = {c["id"]: c for c in CATEGORIES}
+    for cid, name_key in names.items():
+        for t in by[cid]["type_specs"]:
+            first = [f["key"] for f in t["tiers"]["essential"] + t["tiers"]["helpful"]]
+            assert name_key in [f["key"] for f in t["tiers"]["essential"]], (cid, t["label"])
+            assert {"Email", "Location"} <= set(first), (cid, t["label"])
+    contact = next(t for t in by["emergency"]["type_specs"] if t["label"] == "Emergency Contact")
+    keys = [f["key"] for f in contact["tiers"]["essential"] + contact["tiers"]["helpful"]]
+    assert {"Primary contact", "Email", "Location"} <= set(keys)

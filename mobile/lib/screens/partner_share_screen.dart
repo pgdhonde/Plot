@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/record_title.dart';
 import '../models/attachment_models.dart';
 import '../models/models.dart';
 import '../models/partner_models.dart';
@@ -352,7 +353,7 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
               margin: const EdgeInsets.only(bottom: 8),
               child: ExpansionTile(
                 key: ValueKey('share-record-${r.id}'),
-                title: Text(r.title.isEmpty ? state.categoryName(r.category) : r.title),
+                title: Text(recordTitle(r, categoryName: state.categoryName(r.category))),
                 subtitle: r.subtype.isEmpty ? null : Text(r.subtype),
                 onExpansionChanged: (open) {
                   if (open) _loadFiles(r);

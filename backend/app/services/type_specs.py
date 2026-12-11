@@ -349,36 +349,36 @@ SPECS = {
 # ---------------------------------------------------------------- People
 "relatives": dict(types=[
   T(t, [t] if t != "Relative" else [],
-    e=["Relationship", "Phone|Contact number"],
-    h=["Address", "Birthday||date", "Emergency role"],
-    a=["Family tree links", "Email|Other contact methods"],
+    e=["Full name", "Relationship", "Phone|Contact number"],
+    h=["Email", "Location", "Address", "Birthday||date", "Emergency role"],
+    a=["Family tree links"],
     docs=("Photo (optional)", "Optional important documents", "Optional documents"),
-    via="Name → record name")
+    via="Name → Full name (encrypted, not the record name)")
   for t in ["Parents", "Siblings", "Extended family", "In-laws"]
 ]),
 "friends": dict(types=[
   T(t, [t],
-    e=["Relationship|Relationship / how known", "Phone|Contact"],
-    h=["Location|City", "Expertise / support|Expertise", "Family connection"],
+    e=["Full name", "Relationship|Relationship / how known", "Phone|Contact"],
+    h=["Email", "Location", "Expertise / support|Expertise", "Family connection"],
     a=["Important dates"],
     docs=("No documents needed", "Optional notes", "Optional documents"),
-    via="Name → record name")
+    via="Name → Full name (encrypted, not the record name)")
   for t in ["Close friend", "Colleague", "Mentor", "Community contact"]
 ]),
 "contacts": dict(types=[
   T("Emergency contact", ["Emergency contact"],
-    e=["Phone|Contact number", "When to contact|Reason to call"],
-    h=["Availability", "Backup contact"],
+    e=["Full name", "Phone|Contact number", "When to contact|Reason to call"],
+    h=["Email", "Location", "Availability", "Backup contact"],
     a=["Address", "Special instructions||long"],
     docs=("No documents needed", "Optional notes", "Optional documents"),
-    via="Name → record name (3 fields at first, as the sheet asks)"),
+    via="Name → Full name (encrypted, not the record name)"),
 ] + [
   T(t, [t],
-    e=["Relationship / role", "Phone"],
-    h=["Email", "When to contact", "Backup contact"],
-    a=["Location", "Address", "Help they can give"],
+    e=["Full name", "Relationship / role", "Phone"],
+    h=["Email", "Location", "When to contact", "Backup contact"],
+    a=["Address", "Help they can give"],
     docs=("No documents needed", "", ""),
-    via="Name → record name (not in the sheet: split by me)")
+    via="Name → Full name (encrypted; not in the sheet: split by me)")
   for t in ["Family coordinator", "Institution contact", "Neighbour"]
 ]),
 "providers": dict(types=[
@@ -851,7 +851,7 @@ SPECS2 = {
 "emergency": dict(types=[
   T("Emergency Contact", [],
     e=["Primary contact|Name", "Relationship", "Phone"],
-    h=["Alternate phone", "Location"],
+    h=["Email", "Location", "Alternate phone"],
     a=["Availability", "Priority||select|Call first/Call second/Backup"],
     docs=("No documents needed", "", ""),
     via="Name → a field (the contact), not Whose is it?"),
@@ -1017,9 +1017,9 @@ UNCOVERED = {
                ["Next date", "Lawyer name", "Matter summary"],
                ["Evidence location", "Parties involved", "Date of evidence"],
                "Notice, order or case filing"),
-  "caution": (["Concern summary", "Relevant person / organisation"],
-              ["Suggested precautions", "Date recorded"],
-              ["Evidence reference", "Review date", "Phone", "Occupation", "Address", "Location"],
+  "caution": (["Concern summary", "Relevant person / organisation|Name (person or organisation)"],
+              ["Phone", "Email", "Location", "Suggested precautions", "Date recorded"],
+              ["Evidence reference", "Review date", "Occupation", "Address"],
               "Evidence (optional)"),
   "recipes": (["Contributor", "Ingredients"],
               ["Cooking instructions", "Date / occasion", "Family significance"],

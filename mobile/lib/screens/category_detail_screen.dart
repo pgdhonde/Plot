@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/record_title.dart';
 import '../core/features.dart';
 import '../core/connected_information_registry.dart';
 import '../core/life_pillars.dart';
@@ -496,7 +497,7 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
     final next = open.firstOrNull;
     return _RecordView(
       record: r,
-      title: r.title.isEmpty ? widget.category.name : r.title,
+      title: recordTitle(r, categoryName: widget.category.name, values: values),
       whose: whose,
       person: person,
       tags: _tags[r.id] ?? parseTags(values?[tagsField]),

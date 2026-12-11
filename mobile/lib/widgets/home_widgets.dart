@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../core/record_title.dart';
 import '../core/features.dart';
 import '../core/connected_information_registry.dart';
 import '../core/family_worlds.dart';
@@ -409,7 +410,7 @@ class ComingUpCard extends StatelessWidget {
     String recordName(ActivityItem a) {
       final r = state.records.where((r) => r.id == a.recordId).firstOrNull;
       if (r == null) return '';
-      return r.title.isEmpty ? state.categoryName(r.category) : r.title;
+      return recordTitle(r, categoryName: state.categoryName(r.category));
     }
 
     return Card(
@@ -641,7 +642,7 @@ class RecentRecordsStrip extends StatelessWidget {
                   ),
                   const Spacer(),
                   Text(
-                    r.title.isEmpty ? state.categoryName(r.category) : r.title,
+                    recordTitle(r, categoryName: state.categoryName(r.category)),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(

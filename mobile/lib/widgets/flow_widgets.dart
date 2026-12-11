@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/record_title.dart';
 import '../models/flow_models.dart';
 import '../models/models.dart';
 import '../screens/flow_run_screen.dart';
@@ -8,7 +9,7 @@ import '../state/app_state.dart';
 import '../theme.dart';
 
 String recordLabel(AppState state, Record record) =>
-    record.title.isEmpty ? state.categoryName(record.category) : record.title;
+    recordTitle(record, categoryName: state.categoryName(record.category));
 
 void openFlowRun(BuildContext context, FlowRunItem run) {
   Navigator.of(context).push(

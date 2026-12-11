@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../core/record_title.dart';
 import '../core/date_fields.dart';
 import '../models/activity_models.dart';
 import '../models/models.dart';
@@ -55,7 +56,7 @@ Future<void> offerDateReminders(
 
   final state = context.read<AppState>();
   final name =
-      record.title.isEmpty ? state.categoryName(record.category) : record.title;
+      recordTitle(record, categoryName: state.categoryName(record.category));
   final chosen = {...dates.keys};
 
   final ok = await showDialog<bool>(
@@ -153,7 +154,7 @@ class _ActivityTileState extends State<ActivityTile> {
         state.records.where((r) => r.id == item.recordId).firstOrNull;
     final where = record == null
         ? ''
-        : ' · ${record.title.isEmpty ? state.categoryName(record.category) : record.title}';
+        : ' · ${recordTitle(record, categoryName: state.categoryName(record.category))}';
 
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 8),
@@ -436,7 +437,7 @@ class _ActivityEditorState extends State<_ActivityEditor> {
                       DropdownMenuItem(
                         value: r.id,
                         child: Text(
-                          '${r.title.isEmpty ? state.categoryName(r.category) : r.title}'
+                          '${recordTitle(r, categoryName: state.categoryName(r.category))}'
                           ' · ${state.categoryName(r.category)}',
                           overflow: TextOverflow.ellipsis,
                         ),

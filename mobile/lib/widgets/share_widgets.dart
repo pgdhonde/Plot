@@ -1201,7 +1201,11 @@ class _SharedWithYouListState extends State<SharedWithYouList> {
         : [_family!];
 
     String name(SharedWithMeItem i) =>
-        i.title.isEmpty ? state.categoryName(i.category) : i.title;
+        i.title.isNotEmpty
+            ? i.title
+            : i.subtype.isNotEmpty
+                ? i.subtype
+                : state.categoryName(i.category);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
