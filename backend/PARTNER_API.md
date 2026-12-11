@@ -237,7 +237,10 @@ the customer's phone to **your firm key**. Tijori's servers cannot read it.
 - **Get it confirmed:** send the same base64 key to the Tijori team through
   your agreed channel, not by email alone. We check it character by
   character on a call and then mark it `confirmed`. Customers can share
-  with you only after that.
+  with you only after that. On the **staging** server only, keys are
+  confirmed automatically when you register them, so you can test without
+  this step (they stay confirmed if staging later turns this off).
+  Production always needs the check.
 - **Check the status:** `GET /partner/key` returns `public_key`,
   `key_version` and `status` (`none`, `unconfirmed` or `confirmed`).
 - **Change the key:** registering a new key raises `key_version` and puts

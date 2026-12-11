@@ -23,6 +23,25 @@ def test_secure_production_settings_load():
 
 
 @pytest.mark.parametrize(
+    "environment",
+    ["production", "prod", "Staging", "STAGING", " staging", "development", ""],
+)
+def test_firm_key_autoconfirm_is_refused_outside_staging(environment):
+    with pytest.raises(ValidationError, match="AUTOCONFIRM"):
+        Settings(**{**SECURE, "environment": environment}, partner_key_autoconfirm=True)
+
+
+def test_firm_key_autoconfirm_is_allowed_on_staging():
+    s = Settings(**{**SECURE, "environment": "staging"}, partner_key_autoconfirm="on")
+    assert s.partner_key_autoconfirm is True
+
+
+def test_firm_key_autoconfirm_is_off_by_default(monkeypatch):
+    monkeypatch.delenv("TIJORI_PARTNER_KEY_AUTOCONFIRM", raising=False)
+    assert Settings(_env_file=None, **SECURE).partner_key_autoconfirm is False
+
+
+@pytest.mark.parametrize(
     "override",
     [
         {"jwt_secret": "dev-only-change-me-in-production"},

@@ -205,6 +205,74 @@ def test_firm_key_registration_and_confirmation(client):
     assert r["status"] == "confirmed" and r["key_version"] == 1
 
 
+def _audit_types(client) -> list[str]:
+    from app.models import AuditEvent  # noqa: PLC0415
+
+    return [e.type for e in _db(client).scalars(select(AuditEvent)).all()]
+
+
+def test_staging_autoconfirm_confirms_a_new_key(client, monkeypatch):
+    from app.models import AuditEvent  # noqa: PLC0415
+
+    monkeypatch.setattr(deliveries_api.settings, "partner_key_autoconfirm", True)
+    monkeypatch.setattr(deliveries_api.settings, "environment", "staging")
+    partner, key = create_partner(_db(client), "Sharma and Associates", "ca", ["tax"])
+    headers = {"X-Tijori-Partner-Key": key}
+    public = _b64(X25519PrivateKey.generate().public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw))
+    r = client.put("/api/v1/partner/key", json={"public_key": public}, headers=headers)
+    assert r.json() == {"public_key": public, "key_version": 1, "status": "confirmed"}
+    event = _db(client).scalars(select(AuditEvent).where(
+        AuditEvent.type == "partner.key_auto_confirmed")).one()
+    assert event.detail == {"partner_id": partner.id, "key_version": 1,
+                            "environment": "staging"}
+
+
+def test_staging_autoconfirm_still_warns_phones_about_a_changed_key(client, monkeypatch):
+    firm = Firm(client)
+    u = _connected(client, firm, "s3.autoconfirm.change@example.com")
+    pinned = _b64(firm.public)
+    monkeypatch.setattr(deliveries_api.settings, "partner_key_autoconfirm", True)
+    other = _b64(X25519PrivateKey.generate().public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw))
+    r = client.put("/api/v1/partner/key", json={"public_key": other},
+                   headers=firm.headers).json()
+    assert r["status"] == "confirmed" and r["key_version"] == 2
+    # The phone pinned version 1: refused until the customer accepts the change.
+    r = _share(client, u, firm, firm_public_key=pinned, firm_key_version=1)
+    assert r.status_code == 409
+
+
+def test_staging_autoconfirm_does_not_help_a_suspended_firm(client, monkeypatch):
+    firm = Firm(client, confirm=False)
+    monkeypatch.setattr(deliveries_api.settings, "partner_key_autoconfirm", True)
+    db = _db(client)
+    db.get(Partner, firm.id).status = "revoked"
+    db.commit()
+    r = client.put("/api/v1/partner/key", json={"public_key": _b64(firm.public)},
+                   headers=firm.headers)
+    assert r.status_code == 401
+
+
+def test_staging_autoconfirm_confirms_a_key_already_waiting(client, monkeypatch):
+    firm = Firm(client, confirm=False)  # registered while the setting was off
+    monkeypatch.setattr(deliveries_api.settings, "partner_key_autoconfirm", True)
+    r = client.put("/api/v1/partner/key", json={"public_key": _b64(firm.public)},
+                   headers=firm.headers).json()
+    assert r["status"] == "confirmed" and r["key_version"] == 1
+    u = _connected(client, firm, "s3.autoconfirm@example.com")
+    assert _share(client, u, firm).status_code == 201
+
+
+def test_without_autoconfirm_a_new_key_waits(client):
+    assert deliveries_api.settings.partner_key_autoconfirm is False
+    firm = Firm(client, confirm=False)  # asserts "unconfirmed"
+    r = client.put("/api/v1/partner/key", json={"public_key": _b64(firm.public)},
+                   headers=firm.headers).json()
+    assert r["status"] == "unconfirmed"
+    assert "partner.key_auto_confirmed" not in _audit_types(client)
+
+
 def test_customer_can_share_only_to_a_confirmed_key(client):
     firm = Firm(client, confirm=False)
     u = _connected(client, firm, "s3.unconfirmed@example.com")

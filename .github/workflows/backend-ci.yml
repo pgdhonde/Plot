@@ -81,6 +81,18 @@ jobs:
           if python -c "from app.core.config import Settings; Settings()"; then
             echo "Insecure production defaults were accepted" && exit 1
           fi
+      - name: Firm key auto-confirm in production must fail
+        env:
+          TIJORI_ENVIRONMENT: production
+          TIJORI_PARTNER_KEY_AUTOCONFIRM: "on"
+          TIJORI_DATABASE_URL: postgresql+psycopg://tijori@db/tijori
+        run: |
+          if out=$(python -c "from app.core.config import Settings; Settings()" 2>&1); then
+            echo "Firm key auto-confirm was accepted in production" && exit 1
+          fi
+          if ! echo "$out" | grep -q AUTOCONFIRM; then
+            echo "Refused, but not by the auto-confirm check:" && echo "$out" && exit 1
+          fi
 
   image:
     # The release builds (with the website) and scans the image itself.

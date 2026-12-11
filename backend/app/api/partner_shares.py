@@ -117,12 +117,18 @@ def register_firm_key(
     db: Session = Depends(get_db),
 ) -> PartnerKeyOut:
     """Register the firm's X25519 public key. A new key needs the Tijori
-    team's confirmation again before customers can share to it."""
+    team's confirmation again before customers can share to it, except on
+    staging with TIJORI_PARTNER_KEY_AUTOCONFIRM (refused in production by
+    the settings check)."""
     raw = _decode(body.public_key, "public_key")
     if len(raw) != 32:
         raise HTTPException(status_code=422, detail="public_key must be 32 bytes (X25519)")
     if partner.enc_public_key == raw:
-        return _key_out(partner)  # the same key again: nothing changes
+        # The same key again: nothing changes, except that staging confirms
+        # a key that is still waiting.
+        if settings.partner_key_autoconfirm and partner.enc_key_status != "confirmed":
+            _auto_confirm(db, partner)
+        return _key_out(partner)
     replaced = partner.enc_public_key is not None
     partner.enc_public_key = raw
     partner.enc_key_version = (partner.enc_key_version or 0) + 1
@@ -133,7 +139,20 @@ def register_firm_key(
     record_event(db, None, "partner.key_registered",
                  {"partner_id": partner.id, "key_version": partner.enc_key_version,
                   "replaced": replaced})
+    if settings.partner_key_autoconfirm:
+        _auto_confirm(db, partner)
     return _key_out(partner)
+
+
+def _auto_confirm(db: Session, partner: Partner) -> None:
+    """Staging only: confirm without the Tijori team's check, and say so in
+    the audit log."""
+    partner.enc_key_status = "confirmed"
+    partner.enc_key_confirmed_at = now()
+    db.commit()
+    record_event(db, None, "partner.key_auto_confirmed",
+                 {"partner_id": partner.id, "key_version": partner.enc_key_version,
+                  "environment": settings.environment})
 
 
 # =============================================================================

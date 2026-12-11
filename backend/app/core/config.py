@@ -67,6 +67,12 @@ class Settings(BaseSettings):
     # the independent review. Anything else counts as off. Sending fields
     # only (the older delivery API) works either way.
     partner_api: str = "off"
+    # Staging only (TIJORI_PARTNER_KEY_AUTOCONFIRM): a firm's encryption key
+    # counts as confirmed as soon as it is registered, without the Tijori
+    # team's check with the firm. Refused unless the environment is exactly
+    # "staging", so production always needs the check. Keys confirmed this
+    # way stay confirmed if the setting is turned off later.
+    partner_key_autoconfirm: bool = False
     # ADR-017 slice 2: messages and rights requests to Tijori, "off" | "on"
     # (TIJORI_SUPPORT). Anything else counts as off.
     support: str = "off"
@@ -178,6 +184,11 @@ class Settings(BaseSettings):
             raise ValueError(
                 "TIJORI_DATABASE_URL must point to PostgreSQL "
                 "(postgresql+psycopg://user:password@host:5432/tijori)"
+            )
+        if self.partner_key_autoconfirm and self.environment != "staging":
+            raise ValueError(
+                "TIJORI_PARTNER_KEY_AUTOCONFIRM is for staging only; firm keys "
+                "in this environment must be confirmed by the Tijori team"
             )
         if self.environment != "development":
             if self.jwt_secret == _DEV_JWT_SECRET or len(self.jwt_secret) < 32:
