@@ -81,3 +81,41 @@ the share sheet shows the note when Office files are ticked.
 
 ## Independent approvals and date
 Product owner approved the decision and the user-facing text on 2026-12-09.
+
+## Amendment 1 (2026-12-10): owners can download their own PDFs on the web
+**Context.** On the website, PDFs don't open: showing them would need a PDF
+reader loaded from outside Tijori, which the website never does (ADR-008).
+Owners, including those who accepted a firm's document (ADR-017), had no way
+to read their own PDFs on a computer.
+
+**Options.** (1) No change: rejected by the product owner. (2) Download, as
+for Office files: chosen. (3) The browser's own PDF viewer: needs a change to
+the website's security rules. (4) A PDF reader hosted by Tijori: a bigger
+change, possible later.
+
+**Decision.**
+1. On the web, the owner of a record can download its PDFs, after a warning,
+   the same way as Office files (decision 4).
+2. PDFs in records shared with you stay view-only and open only in the phone
+   app (ADR-013 decision 3b unchanged for PDFs).
+3. Nothing changes on the phone, and nothing changes on the server.
+
+**Threats and residual risk.**
+- **The downloaded copy is unencrypted on the computer.** Tijori can't
+  protect it, delete it, or stop it from being copied or synced (for
+  example, to a cloud drive). The owner is warned before every download.
+- **A PDF can carry harmful content** (scripts or links) that a desktop PDF
+  reader may act on. This matters most for PDFs from firms. Tijori can't
+  scan the contents, because the server only sees encrypted data. Residual
+  risk: accepted, the same as for Office files.
+- **A shared or public computer** may keep the file in Downloads. The
+  warning says so.
+
+**Rollback.** Remove PDFs from the web download rule. No data changes.
+
+**Tests.** On the web, an owner's PDF shows the warning and downloads only
+after "Download". A PDF in a record shared with you still shows the "open the
+Tijori app on your phone" message. Nothing changes on the phone.
+
+**Approval.** Product owner approved the amendment and the warning text on
+2026-12-10.

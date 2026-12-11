@@ -147,6 +147,34 @@ const sharedOfficeDownloadWarning =
     "will be downloaded to your computer. Once it's there, Tijori can't stop "
     'it from being saved, copied or forwarded.';
 
+/// The warning before an owner's PDF downloads on the website (ADR-020
+/// amendment 1). True when the person chose to go ahead.
+Future<bool> confirmPdfDownload(BuildContext context) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      key: const ValueKey('pdf-download-warning'),
+      title: const Text('Download this file?'),
+      content: const Text(pdfDownloadWarning),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel')),
+        FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Download')),
+      ],
+    ),
+  );
+  return ok == true;
+}
+
+const pdfDownloadWarning =
+    "Tijori can't show PDFs on the website, so this file will be downloaded "
+    "to your computer without encryption. Once it's there, Tijori can't "
+    'protect it or stop it from being copied, synced or forwarded. Avoid '
+    'downloading on a shared or public computer.';
+
 /// Shown to the owner in the share sheet when Office files are ticked.
 const shareOfficeNote =
     'People you share with can open Word, Excel and PowerPoint files in other '

@@ -36,6 +36,10 @@ class AttachmentItem {
   /// CSV or plain text (ADR-020).
   bool get isText => isTextMime(mimeType);
 
+  /// A PDF. On the web, owners download it after a warning (ADR-020
+  /// amendment 1).
+  bool get isPdf => mimeType == 'application/pdf';
+
   String get sizeLabel {
     if (sizeBytes >= 1024 * 1024) {
       return '${(sizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB';

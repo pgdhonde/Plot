@@ -90,6 +90,12 @@ class _AttachmentsSectionState extends State<AttachmentsSection> {
   }
 
   Future<void> _open(AttachmentItem item) async {
+    // The website can't show PDFs; the owner may download one after a
+    // warning (ADR-020 amendment 1).
+    if (AppPlatform.isWeb && item.isPdf && !await confirmPdfDownload(context)) {
+      return;
+    }
+    if (!mounted) return;
     try {
       final bytes = await context.read<AppState>().downloadAttachment(item);
       if (!mounted) return;
@@ -109,9 +115,9 @@ class _AttachmentsSectionState extends State<AttachmentsSection> {
         ));
         return;
       }
-      // PDFs and Office files open in the phone's own apps; on the web only
-      // Office files download (ADR-020).
-      if (AppPlatform.isWeb && !item.isOffice) {
+      // PDFs and Office files open in the phone's own apps; on the web they
+      // download (ADR-020 and its amendment 1).
+      if (AppPlatform.isWeb && !item.isOffice && !item.isPdf) {
         _toast('Could not open the file');
         return;
       }
