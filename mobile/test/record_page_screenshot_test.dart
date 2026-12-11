@@ -112,7 +112,7 @@ void main() {
     }
 
     await capture('1_top');
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -620));
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -620));
     await tester.pump(const Duration(seconds: 1));
     await capture('2_scrolled');
   });

@@ -104,18 +104,37 @@ void main() {
     expect(shown('Flat 1203, Worli'), findsOneWidget);
   });
 
-  testWidgets('tabs switch between Kya Hai and Share; no Readiness tab',
+  testWidgets('four question cards; Share and Documents buttons; no Readiness',
       (tester) async {
     await _pump(tester, {'Address / location': 'Flat 1203, Worli'});
-    expect(find.text('Kaun Karega'), findsNothing); // renamed to Share
+    expect(find.text('THE TIJORI FRAMEWORK'), findsOneWidget);
+    for (final q in ['Kya Hai', 'Kya Karna Hai', 'Kaun Karega', 'Kab']) {
+      expect(find.text(q), findsWidgets);
+    }
     expect(find.text('Who can see this'), findsNothing);
-    await tester.ensureVisible(find.text('Share').last);
-    await tester.tap(find.text('Share').last);
+    await tester.ensureVisible(find.byKey(const ValueKey('open-share')));
+    await tester.tap(find.byKey(const ValueKey('open-share')));
     await tester.pumpAndSettle();
     expect(find.text('Who can see this'), findsOneWidget);
-    // The Readiness tab, its summary box and its ribbon are gone.
+    // Kaun Karega: the people responsible for its tasks.
+    await tester.ensureVisible(find.byKey(const ValueKey('question-people')));
+    await tester.tap(find.byKey(const ValueKey('question-people')));
+    await tester.pumpAndSettle();
+    expect(find.text('Family owners & trusted support'), findsOneWidget);
+    // Kab: tasks by date.
+    await tester.ensureVisible(find.byKey(const ValueKey('question-when')));
+    await tester.tap(find.byKey(const ValueKey('question-when')));
+    await tester.pumpAndSettle();
+    expect(find.text('Coming up'), findsOneWidget);
+    // Kya Karna Hai: no Guided plans on the record page.
+    await tester.ensureVisible(find.byKey(const ValueKey('question-todo')));
+    await tester.tap(find.byKey(const ValueKey('question-todo')));
+    await tester.pumpAndSettle();
+    expect(find.text('Guided plans'), findsNothing);
+    // The readiness ring, tab, summary box and ribbon are gone.
     expect(find.text('★ Readiness'), findsNothing);
     expect(find.text('Readiness'), findsNothing);
+    expect(find.text('READINESS'), findsNothing);
     expect(find.textContaining('Legacy readiness'), findsNothing);
   });
 
@@ -133,8 +152,8 @@ void main() {
   testWidgets("someone else's record: only their shared files, view only",
       (tester) async {
     Future<void> documents() async {
-      await tester.ensureVisible(find.text('Documents').last);
-      await tester.tap(find.text('Documents').last);
+      await tester.ensureVisible(find.byKey(const ValueKey('open-documents')));
+      await tester.tap(find.byKey(const ValueKey('open-documents')));
       await tester.pump(const Duration(seconds: 1));
     }
 
@@ -154,8 +173,8 @@ void main() {
 
   testWidgets('my own record still lets me attach files', (tester) async {
     await _pump(tester, {'Address / location': 'Flat 1203, Worli'});
-    await tester.ensureVisible(find.text('Documents').last);
-    await tester.tap(find.text('Documents').last);
+    await tester.ensureVisible(find.byKey(const ValueKey('open-documents')));
+    await tester.tap(find.byKey(const ValueKey('open-documents')));
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Attach'), findsOneWidget);
     expect(find.text('Shared files'), findsNothing);

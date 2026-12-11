@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart'
 
 
 
+import '../core/record_title.dart';
 import '../core/door_sounds.dart';
 import '../core/features.dart';
 import '../core/vault_doors.dart';
@@ -2398,6 +2399,11 @@ SecretKey? _userRootKey;// ignore: unused_field
     ];
   }
 
+  /// How many files a record has, without opening them (the record page's
+  /// Documents button).
+  Future<int> countAttachments(String recordId) async =>
+      (await api.get('/records/$recordId/attachments') as List).length;
+
   /// Downloads and decrypts an attachment's content on this device.
   Future<Uint8List> downloadAttachment(AttachmentItem item) async {
     final (keyPair, _) = _identity();
@@ -2688,7 +2694,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     try {
       await reminders.sync(activities, {
         for (final r in records)
-          r.id: r.title.isEmpty ? categoryName(r.category) : r.title,
+          r.id: recordTitle(r, categoryName: categoryName(r.category)),
       });
     } catch (_) {
       // Reminders are best effort; never block the app on them.

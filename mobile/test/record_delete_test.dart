@@ -80,9 +80,7 @@ void main() {
   testWidgets('the owner deletes a record after confirming', (tester) async {
     final (state, calls) = await _pump(tester, 'u1');
 
-    await tester.tap(find.byTooltip('More'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete record'));
+    await tester.tap(find.byTooltip('Delete record'));
     await tester.pumpAndSettle();
     expect(find.text('Delete "Worli flat"?'), findsOneWidget);
     expect(find.textContaining('cannot be undone'), findsOneWidget);
@@ -92,9 +90,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls.where((c) => c.method == 'DELETE'), isEmpty);
 
-    await tester.tap(find.byTooltip('More'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete record'));
+    await tester.tap(find.byTooltip('Delete record'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
     await tester.pumpAndSettle();
@@ -111,9 +107,7 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('More'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete record'));
+    await tester.tap(find.byTooltip('Delete record'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
     await tester.pumpAndSettle();
@@ -132,9 +126,7 @@ void main() {
   testWidgets('with the delete check off, no password is asked',
       (tester) async {
     final (state, calls) = await _pump(tester, 'u1', askBeforeDelete: false);
-    await tester.tap(find.byTooltip('More'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete record'));
+    await tester.tap(find.byTooltip('Delete record'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
     await tester.pumpAndSettle();
@@ -146,6 +138,8 @@ void main() {
 
   testWidgets('a record shared with me has no delete option', (tester) async {
     await _pump(tester, 'someone-else');
-    expect(find.byTooltip('More'), findsNothing);
+    expect(find.byTooltip('Delete record'), findsNothing);
+    // Edit is still there for the details they can see.
+    expect(find.byTooltip('Edit'), findsOneWidget);
   });
 }
