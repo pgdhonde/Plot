@@ -17,16 +17,15 @@ class PartnerShareSelection {
 
   final String category;
 
-  /// record id -> the record, chosen field keys and chosen attachments.
+  /// record id -> the record, its field keys and its attachments. A chosen
+  /// record always goes with all of them: there is no per-detail choice.
   final Map<String, Record> records = {};
   final Map<String, Set<String>> fields = {};
   final Map<String, List<AttachmentItem>> files = {};
   final List<PickedAttachment> newFiles = [];
 
-  int get count =>
-      fields.values.fold<int>(0, (n, s) => n + s.length) +
-      files.values.fold<int>(0, (n, s) => n + s.length) +
-      newFiles.length;
+  /// Records chosen plus new files to upload.
+  int get count => records.length + newFiles.length;
 
   void discard() {
     for (final f in newFiles) {
@@ -171,7 +170,7 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
   late PartnerShareSelection _sel = PartnerShareSelection(
       category: widget.item?.category ?? widget.categories.first);
   late String _purpose = widget.request?.purpose ?? 'other';
-  int _days = 30;
+  static const _days = partnerShareAccessDays;
   final _note = TextEditingController();
   final Map<String, List<AttachmentItem>> _attachments = {};
   bool _sharing = false;
@@ -255,7 +254,7 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
   }
 
   Future<void> _review() async {
-    final until = _day(DateTime.now().add(Duration(days: _days)));
+    final until = _day(DateTime.now().add(const Duration(days: _days)));
     final purpose = partnerPurposes[_purpose] ?? _purpose;
     final ok = await showDialog<bool>(
       context: context,
@@ -314,18 +313,24 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
     }
   }
 
-  void _toggleField(Record r, String key, bool on) => setState(() {
-        _sel.records[r.id] = r;
-        final set = _sel.fields.putIfAbsent(r.id, () => {});
-        on ? set.add(key) : set.remove(key);
+  /// Ticking a record chooses all its details and all its files.
+  Future<void> _toggleRecord(Record r, bool on) async {
+    if (!on) {
+      setState(() {
+        _sel.records.remove(r.id);
+        _sel.fields.remove(r.id);
+        _sel.files.remove(r.id);
       });
-
-  void _toggleFile(Record r, AttachmentItem a, bool on) => setState(() {
-        _sel.records[r.id] = r;
-        final list = _sel.files.putIfAbsent(r.id, () => []);
-        list.removeWhere((x) => x.id == a.id);
-        if (on) list.add(a);
-      });
+      return;
+    }
+    await _loadFiles(r);
+    if (!mounted) return;
+    setState(() {
+      _sel.records[r.id] = r;
+      _sel.fields[r.id] = {for (final f in r.fields) f.fieldKey};
+      _sel.files[r.id] = [...?_attachments[r.id]];
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -382,10 +387,11 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
       children: [
         Text(
           widget.selectOnly
-              ? 'Tick the details and files to send. Nothing is sent until '
-                  'you submit your response.'
-              : 'Choose what to share. It is encrypted on this phone so only '
-                  'this firm can open it.',
+              ? 'Tick the records to send, with all their details and files. '
+                  'Nothing is sent until you submit your response.'
+              : 'Choose which records to share. Each goes with all its '
+                  'details and files, encrypted on this phone so only this '
+                  'firm can open it.',
           style: const TextStyle(color: TijoriTheme.muted, height: 1.4),
         ),
         const SizedBox(height: 14),
@@ -416,30 +422,20 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
           for (final r in records)
             Card(
               margin: const EdgeInsets.only(bottom: 8),
-              child: ExpansionTile(
+              child: CheckboxListTile(
                 key: ValueKey('share-record-${r.id}'),
-                title: Text(recordTitle(r, categoryName: state.categoryName(r.category))),
-                subtitle: r.subtype.isEmpty ? null : Text(r.subtype),
-                onExpansionChanged: (open) {
-                  if (open) _loadFiles(r);
-                },
-                children: [
-                  for (final f in r.fields)
-                    CheckboxListTile(
-                      dense: true,
-                      title: Text(f.fieldKey),
-                      value: _sel.fields[r.id]?.contains(f.fieldKey) ?? false,
-                      onChanged: (on) => _toggleField(r, f.fieldKey, on == true),
-                    ),
-                  for (final a in _attachments[r.id] ?? const <AttachmentItem>[])
-                    CheckboxListTile(
-                      dense: true,
-                      secondary: const Icon(Icons.attach_file),
-                      title: Text(a.name),
-                      value: _sel.files[r.id]?.any((x) => x.id == a.id) ?? false,
-                      onChanged: (on) => _toggleFile(r, a, on == true),
-                    ),
-                ],
+                value: _sel.records.containsKey(r.id),
+                onChanged: (on) => _toggleRecord(r, on == true),
+                title: Text(recordTitle(r,
+                    categoryName: state.categoryName(r.category))),
+                subtitle: Text([
+                  if (r.subtype.isNotEmpty) r.subtype,
+                  '${r.fields.length} '
+                      '${r.fields.length == 1 ? 'detail' : 'details'}',
+                  if (_attachments[r.id] case final files?
+                      when files.isNotEmpty)
+                    '${files.length} ${files.length == 1 ? 'file' : 'files'}',
+                ].join(' · ')),
               ),
             ),
         if (widget.selectOnly) ...[
@@ -501,19 +497,6 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
           onChanged: widget.request == null
               ? (v) => setState(() => _purpose = v ?? _purpose)
               : null,
-        ),
-        const SizedBox(height: 14),
-        const Text('How long they can open it',
-            style: TextStyle(fontWeight: FontWeight.w600)),
-        const SizedBox(height: 6),
-        SegmentedButton<int>(
-          key: const ValueKey('share-days'),
-          segments: [
-            for (final d in partnerShareDays)
-              ButtonSegment(value: d, label: Text('$d days')),
-          ],
-          selected: {_days},
-          onSelectionChanged: (s) => setState(() => _days = s.first),
         ),
         const SizedBox(height: 14),
         TextField(

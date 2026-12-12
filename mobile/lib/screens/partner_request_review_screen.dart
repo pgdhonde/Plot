@@ -68,7 +68,7 @@ class _PartnerRequestReviewScreenState
   bool _keyFailed = false;
   _Answer? _answer;
   PartnerShareSelection? _pick;
-  int _days = 30;
+  static const _days = partnerShareAccessDays;
   final _note = TextEditingController();
   bool _read = false;
   bool _sending = false;
@@ -188,7 +188,7 @@ class _PartnerRequestReviewScreenState
 
   Future<void> _submit() async {
     final declining = _answer == _Answer.decline;
-    final until = _day(DateTime.now().add(Duration(days: _days)));
+    final until = _day(DateTime.now().add(const Duration(days: _days)));
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -395,17 +395,6 @@ class _PartnerRequestReviewScreenState
       if (_answer == _Answer.upload) ..._uploadArea(),
       if (_answer == _Answer.existing) ..._existingArea(),
       if (_answer != _Answer.decline) ...[
-        _label('How long they can open it'),
-        SegmentedButton<int>(
-          key: const ValueKey('request-days'),
-          segments: [
-            for (final d in partnerShareDays)
-              ButtonSegment(value: d, label: Text('$d days')),
-          ],
-          selected: {_days},
-          onSelectionChanged: (s) => setState(() => _days = s.first),
-        ),
-        const SizedBox(height: 14),
         _label('Message to partner (optional)'),
         TextField(
           key: const ValueKey('request-note'),

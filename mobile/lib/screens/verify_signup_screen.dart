@@ -8,7 +8,6 @@ import '../core/api_client.dart';
 import '../models/signup_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
-import '../widgets/tijori_ui.dart';
 
 /// Second signup step: enter the codes sent by email and by SMS. The account
 /// is created only once both are verified.
@@ -55,9 +54,7 @@ class _VerifySignupScreenState extends State<VerifySignupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return LavenderPage(
-        child: Scaffold(
-      backgroundColor: Colors.transparent,
+    return Scaffold(
       appBar: AppBar(title: const Text('Verify your details')),
       body: SafeArea(
         child: Center(
@@ -131,7 +128,7 @@ class _VerifySignupScreenState extends State<VerifySignupScreen> {
           ),
         ),
       ),
-    ));
+    );
   }
 }
 
@@ -260,100 +257,98 @@ class _CodeCardState extends State<_CodeCard> {
 
   @override
   Widget build(BuildContext context) {
-    return Surface(
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              IconTile(widget.icon,
-                  size: 40,
-                  bg: TijoriTheme.softAccent,
-                  fg: TijoriTheme.accentInk),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.title,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    Text(
-                      widget.sentTo,
-                      style: const TextStyle(color: TijoriTheme.muted),
-                    ),
-                    if (widget.hint != null && !widget.verified)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Text(
-                          widget.hint!,
-                          style: const TextStyle(
-                            color: TijoriTheme.muted,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              if (widget.verified)
-                const Icon(Icons.check_circle, color: Color(0xFF1E8E3E)),
-            ],
-          ),
-          if (!widget.verified) ...[
-            const SizedBox(height: 12),
-            TextField(
-              controller: _code,
-              enabled: !_busy,
-              keyboardType: TextInputType.number,
-              autofillHints: widget.channel == 'mobile'
-                  ? const [AutofillHints.oneTimeCode]
-                  : null,
-              inputFormatters: [
-                FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(6),
-              ],
-              style: const TextStyle(fontSize: 22, letterSpacing: 8),
-              decoration: InputDecoration(
-                hintText: '••••••',
-                errorText: _error,
-                border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(16)),
-              ),
-              onSubmitted: (_) => _submit(),
-              onChanged: (v) {
-                if (v.length == 6) _submit();
-              },
-            ),
-            const SizedBox(height: 8),
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Row(
               children: [
-                TextButton(
-                  onPressed: _busy || _cooldown > 0 ? null : _resend,
-                  child: Text(
-                    _cooldown > 0 ? 'Resend in ${_cooldown}s' : 'Resend code',
+                Icon(widget.icon),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.title,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        widget.sentTo,
+                        style: const TextStyle(color: TijoriTheme.muted),
+                      ),
+                      if (widget.hint != null && !widget.verified)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            widget.hint!,
+                            style: const TextStyle(
+                              color: TijoriTheme.muted,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-                const Spacer(),
-                FilledButton(
-                  onPressed: _busy ? null : _submit,
-                  child: _busy
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Text('Verify'),
-                ),
+                if (widget.verified)
+                  const Icon(Icons.check_circle, color: Color(0xFF1E8E3E)),
               ],
             ),
+            if (!widget.verified) ...[
+              const SizedBox(height: 12),
+              TextField(
+                controller: _code,
+                enabled: !_busy,
+                keyboardType: TextInputType.number,
+                autofillHints: widget.channel == 'mobile'
+                    ? const [AutofillHints.oneTimeCode]
+                    : null,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(6),
+                ],
+                style: const TextStyle(fontSize: 22, letterSpacing: 8),
+                decoration: InputDecoration(
+                  hintText: '••••••',
+                  errorText: _error,
+                  border: const OutlineInputBorder(),
+                ),
+                onSubmitted: (_) => _submit(),
+                onChanged: (v) {
+                  if (v.length == 6) _submit();
+                },
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  TextButton(
+                    onPressed: _busy || _cooldown > 0 ? null : _resend,
+                    child: Text(
+                      _cooldown > 0 ? 'Resend in ${_cooldown}s' : 'Resend code',
+                    ),
+                  ),
+                  const Spacer(),
+                  FilledButton(
+                    onPressed: _busy ? null : _submit,
+                    child: _busy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text('Verify'),
+                  ),
+                ],
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

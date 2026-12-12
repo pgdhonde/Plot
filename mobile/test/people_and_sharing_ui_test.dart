@@ -303,6 +303,20 @@ void main() {
       expect(pending.onChanged, isNull);
     });
 
+    testWidgets('every detail is shared: no detail choice and no end date',
+        (tester) async {
+      await openShare(tester, _state([]));
+      // The detail is listed, not offered as a tick box.
+      expect(find.byKey(const ValueKey('share-detail-Address')),
+          findsOneWidget);
+      expect(find.widgetWithText(CheckboxListTile, 'Address'), findsNothing);
+      // The only tick boxes are the people.
+      expect(find.byType(CheckboxListTile), findsNWidgets(3));
+      // No end date to set.
+      expect(find.text('No end date'), findsNothing);
+      expect(find.byIcon(Icons.timer_outlined), findsNothing);
+    });
+
     testWidgets('a person can be added from here, already with people listed',
         (tester) async {
       final requests = <http.Request>[];

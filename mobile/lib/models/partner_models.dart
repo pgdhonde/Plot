@@ -145,8 +145,10 @@ const partnerPurposes = {
   'other': 'another reason',
 };
 
-/// Access periods the customer can choose; 30 days is the default.
-const partnerShareDays = [7, 30, 90];
+/// How long a firm can open what is shared: a fixed 30 days, not chosen
+/// by the customer (one of ADR-017's 7/30/90 periods; the server accepts
+/// only those).
+const partnerShareAccessDays = 30;
 
 /// The firm's encryption key, as the server gives it.
 class FirmKey {

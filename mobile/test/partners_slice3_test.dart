@@ -13,6 +13,7 @@ import 'package:tijori/core/api_client.dart';
 import 'package:tijori/core/crypto_service.dart';
 import 'package:tijori/core/secure_store.dart';
 import 'package:tijori/models/consent_models.dart';
+import 'package:tijori/models/models.dart';
 import 'package:tijori/models/partner_models.dart';
 import 'package:tijori/screens/partner_request_review_screen.dart';
 import 'package:tijori/screens/partner_share_screen.dart';
@@ -475,6 +476,40 @@ void main() {
     final button = tester.widget<FilledButton>(
         find.byKey(const ValueKey('share-review-button')));
     expect(button.onPressed, isNull);
-    expect(find.text('30 days'), findsOneWidget);
+    // A fixed 30 days: no period to choose.
+    expect(find.byKey(const ValueKey('share-days')), findsNothing);
+    expect(find.text('30 days'), findsNothing);
+  });
+
+  testWidgets('Share screen: a ticked record goes whole, no detail choice',
+      (tester) async {
+    final s = await tester.runAsync(state);
+    s!.records = [
+      Record(
+        id: 'r9',
+        familyId: 'f1',
+        category: 'tax',
+        subtype: '',
+        title: 'ITR 2025',
+        ownerUserId: '',
+        fields: [
+          for (final k in ['PAN', 'Acknowledgement'])
+            EncryptedField(
+                fieldKey: k,
+                ciphertext: 'x',
+                nonce: 'n',
+                wrappedDek: 'w',
+                keyVersion: 1),
+        ],
+      ),
+    ];
+    await pump(tester, s,
+        const PartnerShareScreen(partnerId: 'p1', partnerName: 'ABC & Co.', categories: ['tax']));
+    // The record is one tick box; its details are not offered one by one.
+    expect(find.byType(CheckboxListTile), findsOneWidget);
+    expect(find.textContaining('2 details'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('share-record-r9')));
+    await tester.pumpAndSettle();
+    expect(find.text('Review and share (1)'), findsOneWidget);
   });
 }

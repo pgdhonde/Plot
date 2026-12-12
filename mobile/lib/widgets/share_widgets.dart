@@ -257,15 +257,13 @@ class _ShareSheetState extends State<_ShareSheet> {
     }
   }
 
+  /// Every detail of the record is shared; there is no per-detail choice.
   late final List<String> _fields = [
     for (final f in widget.record.fields) f.fieldKey,
   ];
-  late final Set<String> _chosen = {..._fields};
 
-  /// The record's attached files; all ticked by default (ADR-013). null
-  /// while loading.
+  /// The record's attached files, all shared (ADR-013). null while loading.
   List<AttachmentItem>? _files;
-  final Set<String> _chosenFiles = {};
 
   @override
   void initState() {
@@ -279,10 +277,7 @@ class _ShareSheetState extends State<_ShareSheet> {
           .read<AppState>()
           .loadAttachments(widget.record.id, record: widget.record);
       if (!mounted) return;
-      setState(() {
-        _files = files;
-        _chosenFiles.addAll(files.map((f) => f.id));
-      });
+      setState(() => _files = files);
     } catch (_) {
       if (mounted) setState(() => _files = const []);
     }
@@ -295,13 +290,7 @@ class _ShareSheetState extends State<_ShareSheet> {
       .connectedRecords(widget.record.id)
       .where((r) => r.fields.isNotEmpty)
       .toList();
-  // Linked entries are shared only when ticked (nothing by default), and
-  // then only the details ticked under them.
-  final Set<String> _chosenConnected = {};
-  late final Map<String, Set<String>> _connectedFields = {
-    for (final r in _connected) r.id: {for (final f in r.fields) f.fieldKey},
-  };
-  DateTime? _expires;
+  // Linked entries are shared too, with all their details.
   String _purpose = '';
   bool _saving = false;
   String? _error;
@@ -311,9 +300,7 @@ class _ShareSheetState extends State<_ShareSheet> {
       ? null // the hint above explains it
       : _personIds.isEmpty
           ? 'Choose who to share with'
-          : _chosen.isEmpty
-              ? 'Choose at least one detail to share'
-              : null;
+          : null;
 
   Future<void> _submit() async {
     if (_blocked case final reason?) {
@@ -347,14 +334,12 @@ class _ShareSheetState extends State<_ShareSheet> {
           await state.shareRecord(
             record: widget.record,
             email: c.email,
-            fieldKeys: _fields.where(_chosen.contains).toList(),
-            expiresAt: _expires,
+            fieldKeys: _fields,
+            // Shared until they stop it: no end date.
+            expiresAt: null,
             purpose: _purpose,
             // Files still loading: leave them out rather than guess.
-            files: [
-              for (final f in _files ?? const <AttachmentItem>[])
-                if (_chosenFiles.contains(f.id)) f,
-            ],
+            files: _files ?? const <AttachmentItem>[],
           );
         } on ApiException {
           notDone.add(c);
@@ -362,20 +347,12 @@ class _ShareSheetState extends State<_ShareSheet> {
         }
         done.add(c);
         final failed = await state.shareConnectedRecords(
-          connected: [
-            for (final r in _connected)
-              if (_chosenConnected.contains(r.id) &&
-                  _connectedFields[r.id]!.isNotEmpty)
-                r,
-          ],
+          connected: _connected,
           email: c.email,
-          expiresAt: _expires,
+          expiresAt: null,
           fieldKeys: {
             for (final r in _connected)
-              r.id: [
-                for (final f in r.fields)
-                  if (_connectedFields[r.id]!.contains(f.fieldKey)) f.fieldKey,
-              ],
+              r.id: [for (final f in r.fields) f.fieldKey],
           },
         );
         connectedFailed += failed.length;
@@ -595,14 +572,13 @@ class _ShareSheetState extends State<_ShareSheet> {
                   ],
                 ),
               ),
+            // Every detail is shared: listed, not chosen.
             for (final f in _fields)
-              CheckboxListTile(
+              ListTile(
+                key: ValueKey('share-detail-$f'),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                value: _chosen.contains(f),
-                onChanged: (v) => setState(
-                  () => v == true ? _chosen.add(f) : _chosen.remove(f),
-                ),
+                leading: const Icon(Icons.check, size: 18),
                 title: Text(f),
               ),
             if (_files == null || _files!.isNotEmpty) ...[
@@ -627,21 +603,17 @@ class _ShareSheetState extends State<_ShareSheet> {
                 )
               else
                 for (final f in _files!)
-                  CheckboxListTile(
+                  ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    value: _chosenFiles.contains(f.id),
-                    onChanged: (v) => setState(() => v == true
-                        ? _chosenFiles.add(f.id)
-                        : _chosenFiles.remove(f.id)),
-                    secondary: Icon(attachmentIcon(f.mimeType), size: 20),
+                    leading: Icon(attachmentIcon(f.mimeType), size: 20),
                     title: Text(f.name,
                         maxLines: 1, overflow: TextOverflow.ellipsis),
                     subtitle: Text(f.sizeLabel),
                   ),
               // ADR-020: Office files can leave Tijori on their phone.
               if (_files != null &&
-                  _files!.any((f) => f.isOffice && _chosenFiles.contains(f.id)))
+                  _files!.any((f) => f.isOffice))
                 Container(
                   key: const ValueKey('share-office-note'),
                   margin: const EdgeInsets.only(top: 6),
@@ -659,19 +631,15 @@ class _ShareSheetState extends State<_ShareSheet> {
               const Text('Connected information',
                   style: TextStyle(fontWeight: FontWeight.w600)),
               const Text(
-                'Linked to this record. Nothing here is shared unless you '
-                'tick it — then choose which of its details they see.',
+                'Linked to this record. These are shared too, with all their '
+                'details.',
                 style: TextStyle(color: TijoriTheme.muted, fontSize: 12),
               ),
-              for (final r in _connected) ...[
-                CheckboxListTile(
+              for (final r in _connected)
+                ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
-                  value: _chosenConnected.contains(r.id),
-                  onChanged: (v) => setState(() => v == true
-                      ? _chosenConnected.add(r.id)
-                      : _chosenConnected.remove(r.id)),
-                  secondary: Icon(
+                  leading: Icon(
                     ConnectedInformationRegistry.iconForCategory(
                       _categoryIcon(context, r.category),
                     ),
@@ -684,54 +652,7 @@ class _ShareSheetState extends State<_ShareSheet> {
                     ].where((s) => s.isNotEmpty).join(' → '),
                   ),
                 ),
-                if (_chosenConnected.contains(r.id))
-                  for (final f in r.fields)
-                    CheckboxListTile(
-                      dense: true,
-                      visualDensity: VisualDensity.compact,
-                      contentPadding: const EdgeInsets.only(left: 40),
-                      value: _connectedFields[r.id]!.contains(f.fieldKey),
-                      onChanged: (v) => setState(() => v == true
-                          ? _connectedFields[r.id]!.add(f.fieldKey)
-                          : _connectedFields[r.id]!.remove(f.fieldKey)),
-                      title: Text(f.fieldKey,
-                          style: const TextStyle(fontSize: 13.5)),
-                    ),
-              ],
             ],
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () async {
-                      final now = DateTime.now();
-                      final picked = await showDatePicker(
-                        context: context,
-                        initialDate:
-                            _expires ?? now.add(const Duration(days: 30)),
-                        firstDate: now,
-                        lastDate: DateTime(now.year + 10),
-                        helpText: 'Stop sharing after',
-                      );
-                      if (picked != null) setState(() => _expires = picked);
-                    },
-                    icon: const Icon(Icons.timer_outlined),
-                    label: Text(
-                      _expires == null
-                          ? 'No end date'
-                          : 'Until ${DateFormat('d MMM yyyy').format(_expires!)}',
-                    ),
-                  ),
-                ),
-                if (_expires != null)
-                  IconButton(
-                    tooltip: 'No end date',
-                    onPressed: () => setState(() => _expires = null),
-                    icon: const Icon(Icons.close),
-                  ),
-              ],
-            ),
             const SizedBox(height: 8),
             // The share-review notice (ADR-015): each share is recorded
             // against this exact text.
@@ -839,13 +760,14 @@ class _GrantSheetState extends State<_GrantSheet> {
                 '${g.files.length} ${g.files.length == 1 ? 'file' : 'files'} '
                 '(view only)',
               ),
-            const SizedBox(height: 8),
-            Text(
-              g.expiresAt == null
-                  ? 'No end date'
-                  : 'Until ${DateFormat('d MMM yyyy').format(g.expiresAt!)}',
-              style: const TextStyle(color: TijoriTheme.muted),
-            ),
+            // New shares have no end date; older ones may still have one.
+            if (g.expiresAt != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Until ${DateFormat('d MMM yyyy').format(g.expiresAt!)}',
+                style: const TextStyle(color: TijoriTheme.muted),
+              ),
+            ],
             if (_hasConnected)
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
