@@ -595,9 +595,12 @@ class _Rail extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('✦',
-                    style: TextStyle(fontSize: 22, color: TijoriTheme.accent)),
-                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Image.asset('assets/images/art_plan.png',
+                      width: 64, height: 64, excludeFromSemantics: true),
+                ),
+                const SizedBox(height: 6),
                 const Text('Every detail matters.',
                     style: TextStyle(
                         fontWeight: FontWeight.w800, color: Color(0xFF2D3657))),
@@ -610,11 +613,13 @@ class _Rail extends StatelessWidget {
                 FilledButton(
                   style: FilledButton.styleFrom(
                     minimumSize: const Size(64, 38),
-                    textStyle: const TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w800),
                   ),
                   onPressed: () => showQuickAdd(context),
-                  child: const Text('+ Add something important'),
+                  // Size set on the text, so it keeps the theme's font: a
+                  // button text style without a font drew nothing on the web.
+                  child: const Text('+ Add something important',
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
                 ),
               ],
             ),

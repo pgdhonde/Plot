@@ -818,6 +818,55 @@ class IconTile extends StatelessWidget {
   }
 }
 
+/// The illustrations made so far, by category id; other categories keep
+/// their icon until theirs arrive.
+const _categoryArt = {
+  'bank': 'assets/images/art_bank.png',
+  'investments': 'assets/images/art_investments.png',
+  'loans': 'assets/images/art_loans.png',
+};
+
+/// A category's illustration if it has one, otherwise its [IconTile].
+class CategoryBadge extends StatelessWidget {
+  const CategoryBadge({
+    super.key,
+    required this.categoryId,
+    required this.icon,
+    this.size = 43,
+    this.bg = const Color(0xFFF0F3FC),
+    this.fg = TijoriTheme.accent,
+  });
+
+  final String categoryId;
+  final IconData icon;
+  final double size;
+  final Color bg;
+  final Color fg;
+
+  @override
+  Widget build(BuildContext context) {
+    final art = _categoryArt[categoryId];
+    if (art == null) return IconTile(icon, size: size, bg: bg, fg: fg);
+    // Drawn a little larger than the tile, as the art has soft edges, but
+    // laid out at the tile's size so no card grows.
+    final s = size + 14;
+    return SizedBox.square(
+      dimension: size,
+      child: OverflowBox(
+        maxWidth: s,
+        maxHeight: s,
+        child: Image.asset(art,
+            width: s,
+            height: s,
+            excludeFromSemantics: true,
+            // Never leave a hole if the image can't be read.
+            errorBuilder: (_, __, ___) =>
+                IconTile(icon, size: size, bg: bg, fg: fg)),
+      ),
+    );
+  }
+}
+
 enum AttentionTone { coral, lilac, blue }
 
 /// One of the three "What needs a little attention?" tiles.

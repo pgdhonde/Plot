@@ -270,8 +270,10 @@ class _CategoryTile extends StatelessWidget {
         children: [
           Row(
             children: [
-              IconTile(
-                ConnectedInformationRegistry.iconForCategory(category.icon),
+              CategoryBadge(
+                categoryId: category.id,
+                icon:
+                    ConnectedInformationRegistry.iconForCategory(category.icon),
                 size: 42,
                 bg: TijoriTheme.softAccent,
                 fg: TijoriTheme.accentInk,
