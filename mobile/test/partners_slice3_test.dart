@@ -369,85 +369,93 @@ void main() {
   FilledButton submitButton(WidgetTester tester) =>
       tester.widget<FilledButton>(find.byKey(const ValueKey('request-submit')));
 
-  testWidgets('Requests: the card opens a review, it has no one-tap Share',
+  Future<void> showField(WidgetTester tester, Finder f) async {
+    await tester.scrollUntilVisible(f, 200,
+        scrollable: find.descendant(
+            of: find.byType(PartnerRequestReviewScreen),
+            matching: find.byType(Scrollable)).first);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('Requests: each item opens its own review, no one-tap Share',
       (tester) async {
     final s = await tester.runAsync(state);
-    requests = [requestJson()];
+    requests = [requestJson(items: 2)];
     await pump(tester, s!, const PartnersScreen(initialTab: 2));
     expect(find.text('Form 16 / 16A'), findsOneWidget);
     expect(find.text('Requests (1)'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, 'Share'), findsNothing);
     expect(find.text('Decline all'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('partner-request-review-r1')));
+    expect(find.text('Review & respond'), findsNWidgets(2));
+    await tester.tap(find.byKey(const ValueKey('partner-request-review-r1-2')));
     await tester.pumpAndSettle();
-    expect(find.text('Review request'), findsOneWidget);
-    expect(find.byKey(const ValueKey('request-notice')), findsOneWidget);
+    expect(find.text('Review partner document request'), findsOneWidget);
+    expect(find.text('Pending your response'), findsOneWidget);
+    expect(find.text('Income Tax Return (ITR)'), findsWidgets);
+    expect(find.text('Digital Privacy Notice'), findsOneWidget);
     expect(find.textContaining('A request alone gives ABC & Co. nothing'),
         findsOneWidget);
+    // Upload is the default answer for a ready firm.
+    await showField(tester, find.byKey(const ValueKey('request-choose-file')));
+    expect(find.text('Upload a document for this request'), findsOneWidget);
+    expect(find.byKey(const ValueKey('request-choose-file')), findsOneWidget);
   });
 
-  testWidgets('Review: submit waits for every answer and the tick, then declines',
+  testWidgets('Review: decline needs the tick, then declines only that item',
       (tester) async {
     final s = await tester.runAsync(state);
     requests = [requestJson(items: 2)];
     await pump(tester, s!, const PartnersScreen(initialTab: 2));
-    await tester.tap(find.byKey(const ValueKey('partner-request-review-r1')));
+    await tester.tap(find.byKey(const ValueKey('partner-request-review-r1-2')));
     await tester.pumpAndSettle();
-    expect(submitButton(tester).onPressed, isNull);
+    expect(submitButton(tester).onPressed, isNull); // no file chosen yet
 
-    await tester.ensureVisible(find.byKey(const ValueKey('answer-decline-1')));
+    await showField(tester, find.byKey(const ValueKey('request-response')));
+    await tester.tap(find.byKey(const ValueKey('request-response')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('answer-decline-1')));
+    await tester.tap(find.text('Decline this request').last);
     await tester.pumpAndSettle();
-    expect(submitButton(tester).onPressed, isNull); // item 2 unanswered
-    await tester.ensureVisible(find.byKey(const ValueKey('answer-decline-2')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('answer-decline-2')));
-    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('request-note')), findsNothing);
     expect(submitButton(tester).onPressed, isNull); // not ticked
-    await tester.ensureVisible(find.byKey(const ValueKey('request-read')));
+    await showField(tester, find.byKey(const ValueKey('request-read')));
     await tester.tap(find.byKey(const ValueKey('request-read')));
     await tester.pumpAndSettle();
     expect(submitButton(tester).onPressed, isNotNull);
 
-    await tester.ensureVisible(find.byKey(const ValueKey('request-submit')));
     await tester.tap(find.byKey(const ValueKey('request-submit')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('partner-request-confirm')), findsOneWidget);
-    expect(find.text('Declining 2'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Decline'));
     await tester.pumpAndSettle();
     final decline =
         calls.firstWhere((c) => c.$2 == '/me/partner-requests/r1/decline');
-    expect(decline.$3['item_ids'], ['1', '2']);
+    expect(decline.$3['item_ids'], ['2']);
     expect(calls.where((c) => c.$2 == '/me/partner-shares' && c.$1 == 'POST'),
         isEmpty);
+    expect(find.text('Review partner document request'), findsNothing);
   });
 
   testWidgets('Review: a firm not set up can still be declined', (tester) async {
     keyStatus = 'unconfirmed';
     final s = await tester.runAsync(state);
+    final r = requestInfo();
     await pump(tester, s!,
-        PartnerRequestReviewScreen(request: requestInfo(), categories: const ['tax']));
+        PartnerRequestReviewScreen(request: r, item: r.items.first, categories: const ['tax']));
     expect(find.byKey(const ValueKey('request-firm-not-ready')), findsOneWidget);
     expect(find.text('Form 16 from Infosys'), findsOneWidget);
-    expect(find.textContaining('For your KYC update'), findsWidgets);
-    ChoiceChip chip(String key) =>
-        tester.widget<ChoiceChip>(find.byKey(ValueKey(key)));
-    expect(chip('answer-records-1').onSelected, isNull);
-    expect(chip('answer-upload-1').onSelected, isNull);
-    expect(chip('answer-decline-1').onSelected, isNotNull);
-  });
-
-  testWidgets('Review: a ready firm offers all three answers', (tester) async {
-    final s = await tester.runAsync(state);
-    await pump(tester, s!,
-        PartnerRequestReviewScreen(request: requestInfo(), categories: const ['tax']));
-    expect(find.byKey(const ValueKey('request-firm-not-ready')), findsNothing);
-    final chip = tester.widget<ChoiceChip>(
-        find.byKey(const ValueKey('answer-records-1')));
-    expect(chip.onSelected, isNotNull);
-    expect(find.text('Answer every item to submit'), findsOneWidget);
+    await showField(tester, find.text('For your KYC update'));
+    expect(find.text('For your KYC update'), findsOneWidget); // specific reason
+    // Decline is chosen; sharing answers are greyed out.
+    await showField(tester, find.byKey(const ValueKey('request-response')));
+    expect(find.text('Decline this request'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('request-response')));
+    await tester.pumpAndSettle();
+    final upload = tester.widget<DropdownMenuItem<Object>>(find
+        .ancestor(
+            of: find.text('Upload a document for this request').last,
+            matching: find.byWidgetPredicate((w) => w is DropdownMenuItem))
+        .first);
+    expect(upload.enabled, isFalse);
   });
 
   testWidgets('Share screen: a firm without a confirmed key', (tester) async {

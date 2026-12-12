@@ -762,17 +762,16 @@ class _PartnersScreenState extends State<PartnersScreen>
     }
   }
 
-  Future<void> _reviewRequest(PartnerRequestInfo r) async {
+  Future<void> _reviewRequest(
+      PartnerRequestInfo r, PartnerRequestItem item) async {
     final c = _active.where((c) => c.partnerId == r.partnerId).firstOrNull;
     if (c == null) {
       _toast('You are no longer connected with ${r.partnerName}.');
       return;
     }
-    final answered = await Navigator.of(context).push<bool>(MaterialPageRoute(
-      builder: (_) =>
-          PartnerRequestReviewScreen(request: r, categories: c.categories),
-    ));
-    if (answered == true) {
+    final answered = await showPartnerRequestReview(context,
+        request: r, item: item, categories: c.categories);
+    if (answered) {
       _toast('Your response was sent to ${r.partnerName}');
       await _load();
     }
@@ -864,17 +863,21 @@ class _PartnersScreenState extends State<PartnersScreen>
                       title: Text(item.name),
                       subtitle: Text(state.categoryName(item.category)),
                       trailing: item.isOpen
-                          ? null
+                          ? FilledButton(
+                              key: ValueKey(
+                                  'partner-request-review-${r.id}-${item.id}'),
+                              onPressed: _busyId == r.id
+                                  ? null
+                                  : () => _reviewRequest(r, item),
+                              child: const Text('Review & respond'),
+                            )
                           : Text(item.status == 'shared' ? 'Shared' : 'Declined',
                               style:
                                   const TextStyle(fontWeight: FontWeight.w600)),
                     ),
                   Align(
                     alignment: Alignment.centerRight,
-                    child: Wrap(
-                        spacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
+                    child: Wrap(spacing: 8, children: [
                       TextButton(
                         onPressed: () => _report(r.partnerId, r.partnerName),
                         child: const Text('Report'),
@@ -883,12 +886,6 @@ class _PartnersScreenState extends State<PartnersScreen>
                         onPressed:
                             _busyId == r.id ? null : () => _declineItems(r),
                         child: const Text('Decline all'),
-                      ),
-                      FilledButton(
-                        key: ValueKey('partner-request-review-${r.id}'),
-                        onPressed:
-                            _busyId == r.id ? null : () => _reviewRequest(r),
-                        child: const Text('Review & respond'),
                       ),
                     ]),
                   ),
