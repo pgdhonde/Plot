@@ -306,16 +306,17 @@ class SpotlightButton extends StatelessWidget {
 // Surfaces
 // =============================================================================
 
-/// The white card with a large radius and a whisper of shadow.
+/// The frosted white card: a large radius, a thin white edge and a soft
+/// violet shadow over the lavender page.
 class Surface extends StatelessWidget {
   const Surface({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(20),
-    this.color = Colors.white,
-    this.borderColor = TijoriTheme.line,
+    this.color = TijoriTheme.glass,
+    this.borderColor = TijoriTheme.glassEdge,
     this.gradient,
-    this.radius = 22,
+    this.radius = 24,
     this.onTap,
   });
 

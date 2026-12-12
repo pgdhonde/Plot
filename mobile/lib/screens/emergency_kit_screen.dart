@@ -335,33 +335,94 @@ class _EmergencyKitScreenState extends State<EmergencyKitScreen> {
   }
 }
 
-/// Home-screen reminder while there is no usable Emergency Kit.
+/// Home-screen reminder while there is no usable Emergency Kit: a violet
+/// card with the kit illustration and a cream "Save now" pill.
 class EmergencyKitBanner extends StatelessWidget {
   const EmergencyKitBanner({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: const Color(0xFFFFF4E5),
-      child: InkWell(
-        onTap: () => openEmergencyKit(context),
-        child: const Padding(
-          padding: EdgeInsets.fromLTRB(16, 12, 16, 12),
-          child: Row(
-            children: [
-              Icon(Icons.health_and_safety_outlined, color: Color(0xFFB26A00)),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Save your Emergency Kit. Without it, losing this phone '
-                  'means losing your data.',
-                ),
+    final radius = BorderRadius.circular(24);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 6),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF8C6CF7), Color(0xFF5B3FD9)],
+          ),
+          boxShadow: const [
+            BoxShadow(
+                color: Color(0x406A4FE6), blurRadius: 22, offset: Offset(0, 8)),
+          ],
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: radius,
+            onTap: () => openEmergencyKit(context),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+              child: Row(
+                children: [
+                  Image.asset(
+                    'assets/images/art_emergency_kit.png',
+                    width: 64,
+                    height: 64,
+                    excludeFromSemantics: true,
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Save your Emergency Kit.',
+                            style: TextStyle(
+                                fontFamily: 'serif',
+                                fontSize: 17,
+                                fontWeight: FontWeight.w600,
+                                height: 1.15,
+                                color: Colors.white)),
+                        SizedBox(height: 3),
+                        Text(
+                          'Without it, losing this phone means losing your '
+                          'data.',
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              height: 1.3,
+                              color: Color(0xE6FFFFFF)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: const ShapeDecoration(
+                      color: Color(0xFFFFF3E3),
+                      shape: StadiumBorder(),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Save now',
+                            style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF3B2A86))),
+                        SizedBox(width: 4),
+                        Icon(Icons.arrow_forward_rounded,
+                            size: 15, color: Color(0xFF3B2A86)),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              SizedBox(width: 8),
-              Text('Save now',
-                  style: TextStyle(
-                      fontWeight: FontWeight.w700, color: Color(0xFFB26A00))),
-            ],
+            ),
           ),
         ),
       ),

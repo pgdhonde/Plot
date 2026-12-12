@@ -172,11 +172,13 @@ class _HomeShellState extends State<HomeShell> {
     };
 
     if (wide) {
-      return CallbackShortcuts(
+      return LavenderPage(
+          child: CallbackShortcuts(
         bindings: shortcuts,
         child: Focus(
           autofocus: true,
           child: Scaffold(
+            backgroundColor: Colors.transparent,
             body: Row(
               children: [
                 _Rail(index: _index, onSelect: _go),
@@ -195,12 +197,14 @@ class _HomeShellState extends State<HomeShell> {
             ),
           ),
         ),
-      );
+      ));
     }
 
-    return CallbackShortcuts(
+    return LavenderPage(
+        child: CallbackShortcuts(
       bindings: shortcuts,
       child: Scaffold(
+        backgroundColor: Colors.transparent,
         appBar: AppBar(
           titleSpacing: 14,
           title: Row(
@@ -218,32 +222,97 @@ class _HomeShellState extends State<HomeShell> {
           ),
           actions: [
             IconButton(
-              icon: const Icon(Icons.search),
+              icon: const Icon(Icons.search_rounded, size: 26),
               tooltip: 'Search',
               onPressed: _search,
             ),
             const Padding(
               padding: EdgeInsets.only(right: 12, left: 2),
-              child: _PlusButton(size: 36),
+              child: _PlusButton(size: 40),
             ),
           ],
         ),
         body: body,
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: _index,
-          onDestinationSelected: _go,
-          destinations: [
-            for (final d in _destinations)
-              NavigationDestination(
-                icon: Icon(d.icon),
-                selectedIcon: Icon(d.selectedIcon),
-                label: d.short,
-              ),
-          ],
+        // White, rounded at the top, floating a little over the page.
+        bottomNavigationBar: DecoratedBox(
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+            boxShadow: [
+              BoxShadow(
+                  color: Color(0x1A6A4FE6),
+                  blurRadius: 24,
+                  offset: Offset(0, -6)),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+            child: NavigationBar(
+              selectedIndex: _index,
+              onDestinationSelected: _go,
+              destinations: [
+                for (final d in _destinations)
+                  NavigationDestination(
+                    icon: Icon(d.icon),
+                    selectedIcon: Icon(d.selectedIcon),
+                    label: d.short,
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
+    ));
+  }
+}
+
+/// The lavender page behind the home screens, with a faint wave.
+class LavenderPage extends StatelessWidget {
+  const LavenderPage({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: const BoxDecoration(gradient: TijoriTheme.page),
+      child: CustomPaint(painter: const _WavePainter(), child: child),
     );
   }
+}
+
+class _WavePainter extends CustomPainter {
+  const _WavePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final soft = Paint()..color = const Color(0x59FFFFFF);
+    final violet = Paint()..color = const Color(0x0F7B5CF0);
+    // A wide white swell across the upper part of the page...
+    canvas.drawPath(
+      Path()
+        ..moveTo(0, h * 0.16)
+        ..cubicTo(w * 0.3, h * 0.08, w * 0.6, h * 0.30, w, h * 0.18)
+        ..lineTo(w, h * 0.34)
+        ..cubicTo(w * 0.65, h * 0.44, w * 0.35, h * 0.24, 0, h * 0.32)
+        ..close(),
+      soft,
+    );
+    // ...and a faint violet one lower down.
+    canvas.drawPath(
+      Path()
+        ..moveTo(0, h * 0.70)
+        ..cubicTo(w * 0.35, h * 0.62, w * 0.65, h * 0.82, w, h * 0.72)
+        ..lineTo(w, h)
+        ..lineTo(0, h)
+        ..close(),
+      violet,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _WavePainter oldDelegate) => false;
 }
 
 const _todo = 2;
@@ -261,13 +330,15 @@ class _Dest {
 }
 
 const _destinations = [
-  _Dest(Icons.wb_sunny_outlined, Icons.wb_sunny, 'Today', 'Today',
+  _Dest(Icons.home_outlined, Icons.home_rounded, 'Today', 'Today',
       'Your family compass', 'A little more certainty, every day'),
   _Dest(Icons.grid_view_outlined, Icons.grid_view_rounded, 'Kya Hai', 'Kya Hai',
       'Records · instructions · people', 'Everything we have'),
-  _Dest(Icons.task_alt_outlined, Icons.task_alt, 'To-Do', 'Family To-Do',
+  _Dest(Icons.check_circle_outline, Icons.check_circle, 'To-Do',
+      'Family To-Do',
       'All tasks · live progress', 'One step at a time'),
-  _Dest(Icons.person_outline, Icons.person, 'Account', 'Account',
+  _Dest(Icons.person_outline_rounded, Icons.person_rounded, 'Account',
+      'Account',
       'Profile, security & privacy', 'You and your devices'),
 ];
 
@@ -281,25 +352,14 @@ class _Logo extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: compact ? 32 : 40,
-          height: compact ? 32 : 40,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            gradient: TijoriTheme.glyph,
-            borderRadius: BorderRadius.circular(compact ? 10 : 13),
-            boxShadow: const [
-              BoxShadow(
-                  color: Color(0x355062DB),
-                  blurRadius: 21,
-                  offset: Offset(0, 7)),
-            ],
-          ),
-          child: Text('✳',
-              style:
-                  TextStyle(color: Colors.white, fontSize: compact ? 18 : 22)),
+        Image.asset(
+          'assets/images/art_logo.png',
+          width: compact ? 34 : 42,
+          height: compact ? 34 : 42,
+          // Decorative: the name beside it is what screen readers hear.
+          excludeFromSemantics: true,
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: 8),
         // Shrinks rather than overflowing a narrow space.
         Flexible(
           child: Column(
@@ -310,16 +370,16 @@ class _Logo extends StatelessWidget {
                 const TextSpan(children: [
                   TextSpan(text: 'tijori'),
                   TextSpan(
-                      text: '.', style: TextStyle(color: Color(0xFF6276F5))),
+                      text: '.ai', style: TextStyle(color: TijoriTheme.accent)),
                 ]),
                 maxLines: 1,
                 overflow: TextOverflow.fade,
                 softWrap: false,
                 style: TextStyle(
-                  fontSize: compact ? 21 : 27,
+                  fontSize: compact ? 20 : 25,
                   height: 1,
                   fontWeight: FontWeight.w800,
-                  letterSpacing: -1.6,
+                  letterSpacing: -1.2,
                   color: const Color(0xFF20293D),
                 ),
               ),
@@ -333,7 +393,7 @@ class _Logo extends StatelessWidget {
                         fontSize: 8,
                         letterSpacing: 1.5,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF9BA4B6))),
+                        color: Color(0xFFA49CC0))),
               ],
             ],
           ),
@@ -357,11 +417,14 @@ class _FamilyChip extends StatelessWidget {
       borderRadius: BorderRadius.circular(20),
       onTap: () => showFamilySwitcher(context),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: BoxDecoration(
-          color: const Color(0xFFF8F9FC),
+          color: Colors.white,
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: TijoriTheme.line),
+          boxShadow: const [
+            BoxShadow(
+                color: Color(0x146A4FE6), blurRadius: 12, offset: Offset(0, 3)),
+          ],
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -390,34 +453,35 @@ class _FamilyChip extends StatelessWidget {
   }
 }
 
-/// The round indigo "+" — add something important.
+/// The rounded violet "+" — add something important.
 class _PlusButton extends StatelessWidget {
-  const _PlusButton({this.size = 41});
+  const _PlusButton({this.size = 44});
 
   final double size;
 
   @override
   Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(size * 0.34);
     return Tooltip(
       message: 'Add something important',
       child: InkWell(
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: radius,
         onTap: () => showQuickAdd(context),
         child: Container(
           width: size,
           height: size,
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
-                colors: [Color(0xFF5B71FA), Color(0xFF3E55D9)]),
-            borderRadius: BorderRadius.circular(11),
+            gradient: TijoriTheme.glyph,
+            borderRadius: radius,
             boxShadow: const [
               BoxShadow(
-                  color: Color(0x3B4962F5),
-                  blurRadius: 17,
+                  color: Color(0x4D6A4FE6),
+                  blurRadius: 16,
                   offset: Offset(0, 6)),
             ],
           ),
-          child: const Icon(Icons.add, color: Colors.white),
+          child: Icon(Icons.add_rounded,
+              color: Colors.white, size: size * 0.62),
         ),
       ),
     );
@@ -448,14 +512,10 @@ class _Rail extends StatelessWidget {
       return Padding(
         padding: const EdgeInsets.only(bottom: 3),
         child: Material(
-          color: on ? const Color(0xFFECF0FF) : Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(13),
-            side: BorderSide(
-                color: on ? const Color(0xFFDCE4FF) : Colors.transparent),
-          ),
+          color: on ? TijoriTheme.softAccent : Colors.transparent,
+          shape: const StadiumBorder(),
           child: InkWell(
-            borderRadius: BorderRadius.circular(13),
+            customBorder: const StadiumBorder(),
             onTap: () => onSelect(i),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
@@ -463,9 +523,7 @@ class _Rail extends StatelessWidget {
                 children: [
                   Icon(on ? d.selectedIcon : d.icon,
                       size: 21,
-                      color: on
-                          ? const Color(0xFF4A5CDD)
-                          : const Color(0xFF798198)),
+                      color: on ? TijoriTheme.accent : const Color(0xFF8A84A0)),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -476,16 +534,16 @@ class _Rail extends StatelessWidget {
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,
                                 color: on
-                                    ? const Color(0xFF3348AC)
-                                    : const Color(0xFF646D80))),
+                                    ? TijoriTheme.accentInk
+                                    : const Color(0xFF5F5A75))),
                         Text(d.subtitle,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                                 fontSize: 10,
                                 color: on
-                                    ? const Color(0xFF7787C2)
-                                    : const Color(0xFFA0A7B3))),
+                                    ? const Color(0xFF8B7BD0)
+                                    : const Color(0xFFA6A1B8))),
                       ],
                     ),
                   ),
@@ -500,8 +558,9 @@ class _Rail extends StatelessWidget {
     return Container(
       width: 242,
       decoration: const BoxDecoration(
-        color: Color(0xFFFCFDFF),
-        border: Border(right: BorderSide(color: Color(0xFFE7E9EE))),
+        color: TijoriTheme.glass,
+        border: Border(right: BorderSide(color: TijoriTheme.glassEdge)),
+        boxShadow: TijoriTheme.cardShadow,
       ),
       padding: const EdgeInsets.fromLTRB(14, 28, 14, 15),
       child: Column(
@@ -529,15 +588,15 @@ class _Rail extends StatelessWidget {
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               gradient: const LinearGradient(
-                  colors: [Color(0xFFF0F2FF), Color(0xFFFFF9F6)]),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: const Color(0xFFE3E7F8)),
+                  colors: [Color(0xFFF0EBFF), Color(0xFFFFF7F2)]),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: const Color(0xFFE6DFFB)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Text('✦',
-                    style: TextStyle(fontSize: 22, color: Color(0xFF5970E7))),
+                    style: TextStyle(fontSize: 22, color: TijoriTheme.accent)),
                 const SizedBox(height: 4),
                 const Text('Every detail matters.',
                     style: TextStyle(
@@ -551,7 +610,6 @@ class _Rail extends StatelessWidget {
                 FilledButton(
                   style: FilledButton.styleFrom(
                     minimumSize: const Size(64, 38),
-                    backgroundColor: const Color(0xFF4459D8),
                     textStyle: const TextStyle(
                         fontSize: 12, fontWeight: FontWeight.w800),
                   ),
@@ -584,10 +642,6 @@ class _WideHeader extends StatelessWidget {
     return Container(
       height: 78,
       padding: const EdgeInsets.symmetric(horizontal: 35),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(bottom: BorderSide(color: Color(0xFFE8ECF2))),
-      ),
       child: Row(
         children: [
           Expanded(
@@ -616,19 +670,25 @@ class _WideHeader extends StatelessWidget {
             ),
           ),
           InkWell(
-            borderRadius: BorderRadius.circular(13),
+            borderRadius: BorderRadius.circular(22),
             onTap: onSearch,
             child: Container(
               width: 220,
               padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
               decoration: BoxDecoration(
-                color: const Color(0xFFF8F9FC),
-                borderRadius: BorderRadius.circular(13),
-                border: Border.all(color: const Color(0xFFE7EAF0)),
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(22),
+                boxShadow: const [
+                  BoxShadow(
+                      color: Color(0x126A4FE6),
+                      blurRadius: 14,
+                      offset: Offset(0, 4)),
+                ],
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.search, size: 18, color: Color(0xFF61488A)),
+                  const Icon(Icons.search_rounded,
+                      size: 18, color: TijoriTheme.accent),
                   const SizedBox(width: 9),
                   const Expanded(
                     child: Text('Search anything',

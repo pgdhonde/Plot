@@ -16,28 +16,28 @@ TextStyle get _buttonText => TextStyle(
       fontFamilyFallback: _fontFallback,
     );
 
-/// Tijori's look: the calm, editorial "V18" style of the family prototype —
-/// soft grey-white pages, white cards with large radii, an indigo accent and
-/// a deep navy spotlight with a peach call to action.
+/// Tijori's look: soft lavender pages with a faint wave, frosted white cards
+/// with large radii, a violet accent with gradient pill buttons, and a deep
+/// navy spotlight with a peach call to action.
 class TijoriTheme {
   // Core palette.
   static const Color brand = Color(0xFF1C2435); // headings, deep ink
-  static const Color accent = Color(0xFF4B60E3); // indigo actions
+  static const Color accent = Color(0xFF6A4FE6); // violet actions
   static const Color ink = Color(0xFF20283A);
   static const Color muted = Color(0xFF7D8697);
-  static const Color bg = Color(0xFFF7F8FA);
-  static const Color line = Color(0xFFE6E9F0);
+  static const Color bg = Color(0xFFF4F1FE);
+  static const Color line = Color(0xFFE8E3F6);
 
   // Supporting tones.
   static const Color overline = Color(0xFF828C9F);
-  static const Color softAccent = Color(0xFFEFF2FF); // pale indigo fill
-  static const Color accentInk = Color(0xFF3754BF); // indigo on pale fill
-  static const Color serifAccent = Color(0xFF6879B7); // italic headline words
+  static const Color softAccent = Color(0xFFEDE8FF); // pale violet fill
+  static const Color accentInk = Color(0xFF4E36C2); // violet on pale fill
+  static const Color serifAccent = Color(0xFF7562C4); // italic headline words
   static const Color peach = Color(0xFFFFD0B3);
   static const Color peachInk = Color(0xFF182750);
   static const Color chipActive = Color(0xFF263657);
-  static const Color ringFill = Color(0xFF677AE5);
-  static const Color ringTrack = Color(0xFFEDF0F8);
+  static const Color ringFill = Color(0xFF7B62EA);
+  static const Color ringTrack = Color(0xFFEEEAF8);
   static const Color live = Color(0xFF63846A);
 
   /// The navy spotlight used for the most important card on a screen.
@@ -52,11 +52,29 @@ class TijoriTheme {
   static const LinearGradient glyph = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [Color(0xFF6376FF), Color(0xFF3952C9)],
+    colors: [Color(0xFF8C6CF7), Color(0xFF5B3FD9)],
   );
 
+  /// Primary buttons: a violet pill.
+  static const LinearGradient button = LinearGradient(
+    begin: Alignment.centerLeft,
+    end: Alignment.centerRight,
+    colors: [Color(0xFF7B5CF0), Color(0xFF5B4FE0)],
+  );
+
+  /// The page behind everything on the home screens.
+  static const LinearGradient page = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [Color(0xFFF1EDFF), Color(0xFFF7F4FF), Color(0xFFEFEAFE)],
+  );
+
+  /// Frosted card fill and edge.
+  static const Color glass = Color(0xE6FFFFFF);
+  static const Color glassEdge = Color(0xF2FFFFFF);
+
   static const List<BoxShadow> cardShadow = [
-    BoxShadow(color: Color(0x0A1E3151), blurRadius: 29, offset: Offset(0, 8)),
+    BoxShadow(color: Color(0x146A4FE6), blurRadius: 30, offset: Offset(0, 10)),
   ];
 
   static ThemeData build() {
@@ -71,44 +89,65 @@ class TijoriTheme {
       fontFamily: _fontFamily,
       fontFamilyFallback: _fontFallback,
     );
-    final shape12 =
-        RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
+    const pill = StadiumBorder();
     return base.copyWith(
       textTheme: base.textTheme.apply(bodyColor: ink, displayColor: ink),
+      // No white bar: the lavender page shows through.
       appBarTheme: const AppBarTheme(
-        backgroundColor: Colors.white,
+        backgroundColor: Colors.transparent,
         foregroundColor: ink,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
-        shape: Border(bottom: BorderSide(color: line)),
       ),
       cardTheme: CardThemeData(
-        color: Colors.white,
+        color: glass,
         elevation: 0,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: line),
+          borderRadius: BorderRadius.circular(24),
+          side: const BorderSide(color: glassEdge),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: accent,
           // Height only. A width of infinity (Size.fromHeight) crashes any
           // FilledButton placed in a Row; full-width buttons come from
           // stretched Columns instead.
           minimumSize: const Size(64, 50),
-          shape: shape12,
+          shape: pill,
           textStyle: _buttonText,
+        ).copyWith(
+          // The gradient is painted under the ink, so taps still ripple.
+          backgroundColor: WidgetStateProperty.resolveWith((s) =>
+              s.contains(WidgetState.disabled)
+                  ? const Color(0x1F1C2435)
+                  : Colors.transparent),
+          backgroundBuilder: (context, states, child) =>
+              states.contains(WidgetState.disabled)
+                  ? child!
+                  : Ink(
+                      decoration: const ShapeDecoration(
+                        gradient: button,
+                        shape: pill,
+                        shadows: [
+                          BoxShadow(
+                              color: Color(0x336A4FE6),
+                              blurRadius: 16,
+                              offset: Offset(0, 6)),
+                        ],
+                      ),
+                      child: child,
+                    ),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: const Color(0xFF34435B),
-          side: const BorderSide(color: Color(0xFFDFE5EF)),
-          shape: shape12,
+          foregroundColor: accentInk,
+          backgroundColor: Colors.white,
+          side: const BorderSide(color: Color(0xFFCFC3F7)),
+          shape: pill,
           textStyle: _buttonText,
         ),
       ),
@@ -134,8 +173,9 @@ class TijoriTheme {
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
         indicatorColor: softAccent,
+        indicatorShape: const StadiumBorder(),
         elevation: 0,
-        height: 66,
+        height: 70,
         labelTextStyle: WidgetStateProperty.resolveWith((s) => TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w700,
@@ -158,15 +198,15 @@ class TijoriTheme {
         fillColor: Colors.white,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: Color(0xFFDFE5F0)),
+          borderSide: const BorderSide(color: Color(0xFFE3DEF3)),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: Color(0xFFDFE5F0)),
+          borderSide: const BorderSide(color: Color(0xFFE3DEF3)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: Color(0xFFA1B3EC), width: 1.5),
+          borderSide: const BorderSide(color: Color(0xFFB4A3F2), width: 1.5),
         ),
       ),
     );
