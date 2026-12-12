@@ -824,6 +824,27 @@ const _categoryArt = {
   'bank': 'assets/images/art_bank.png',
   'investments': 'assets/images/art_investments.png',
   'loans': 'assets/images/art_loans.png',
+  'property': 'assets/images/art_cat_property.png',
+  'insurance': 'assets/images/art_cat_insurance.png',
+  'vehicles': 'assets/images/art_cat_vehicles.png',
+  'savings': 'assets/images/art_cat_savings.png',
+  'crypto': 'assets/images/art_cat_crypto.png',
+  'collectibles': 'assets/images/art_cat_collectibles.png',
+  'companies': 'assets/images/art_cat_companies.png',
+  'legal': 'assets/images/art_cat_legal.png',
+  'wills': 'assets/images/art_cat_wills.png',
+  'emergency': 'assets/images/art_cat_emergency.png',
+  'caution': 'assets/images/art_cat_caution.png',
+  'relatives': 'assets/images/art_cat_relatives.png',
+  'friends': 'assets/images/art_cat_friends.png',
+  'providers': 'assets/images/art_cat_providers.png',
+  'health': 'assets/images/art_cat_health.png',
+  'pets': 'assets/images/art_cat_pets.png',
+  'recipes': 'assets/images/art_cat_recipes.png',
+  'tax': 'assets/images/art_cat_tax.png',
+  'career': 'assets/images/art_cat_career.png',
+  'utilities': 'assets/images/art_cat_utilities.png',
+  'memories': 'assets/images/art_cat_memories.png',
 };
 
 /// A category's illustration if it has one, otherwise its [IconTile].
@@ -1000,4 +1021,54 @@ class ResponsiveGrid extends StatelessWidget {
       );
     });
   }
+}
+
+/// The lavender page behind the home and sign-up screens, with a faint
+/// wave.
+class LavenderPage extends StatelessWidget {
+  const LavenderPage({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: const BoxDecoration(gradient: TijoriTheme.page),
+      child: CustomPaint(painter: const _WavePainter(), child: child),
+    );
+  }
+}
+
+class _WavePainter extends CustomPainter {
+  const _WavePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final soft = Paint()..color = const Color(0x59FFFFFF);
+    final violet = Paint()..color = const Color(0x0F7B5CF0);
+    // A wide white swell across the upper part of the page...
+    canvas.drawPath(
+      Path()
+        ..moveTo(0, h * 0.16)
+        ..cubicTo(w * 0.3, h * 0.08, w * 0.6, h * 0.30, w, h * 0.18)
+        ..lineTo(w, h * 0.34)
+        ..cubicTo(w * 0.65, h * 0.44, w * 0.35, h * 0.24, 0, h * 0.32)
+        ..close(),
+      soft,
+    );
+    // ...and a faint violet one lower down.
+    canvas.drawPath(
+      Path()
+        ..moveTo(0, h * 0.70)
+        ..cubicTo(w * 0.35, h * 0.62, w * 0.65, h * 0.82, w, h * 0.72)
+        ..lineTo(w, h)
+        ..lineTo(0, h)
+        ..close(),
+      violet,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _WavePainter oldDelegate) => false;
 }

@@ -128,15 +128,11 @@ class TijoriTheme {
               states.contains(WidgetState.disabled)
                   ? child!
                   : Ink(
+                      // No shadow: the button's Material clips it to a
+                      // square, which showed as a pale box.
                       decoration: const ShapeDecoration(
                         gradient: button,
                         shape: pill,
-                        shadows: [
-                          BoxShadow(
-                              color: Color(0x336A4FE6),
-                              blurRadius: 16,
-                              offset: Offset(0, 6)),
-                        ],
                       ),
                       child: child,
                     ),

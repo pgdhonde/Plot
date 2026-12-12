@@ -13,6 +13,7 @@ import '../core/platform.dart';
 import '../core/screen_security.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/tijori_ui.dart';
 import 'lock_screen.dart';
 
 /// Shows the system print dialog for the kit; it also offers "Save as PDF".
@@ -193,15 +194,22 @@ class _EmergencyKitScreenState extends State<EmergencyKitScreen> {
         if (didPop) return;
         widget.atSignup ? _skip() : _confirmLeave();
       },
-      child: Scaffold(
+      child: LavenderPage(
+          child: Scaffold(
+        backgroundColor: Colors.transparent,
         appBar: AppBar(title: const Text('Your Emergency Kit')),
         // No screenshots of the codes (ADR-009).
         body: SecureContent(
           screenshotWarning: "Screenshots of backup codes aren't safe. "
               'Delete it from your photos and keep the printed kit instead.',
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
             children: [
+              Center(
+                child: Image.asset('assets/images/art_emergency_kit.png',
+                    width: 120, height: 120, excludeFromSemantics: true),
+              ),
+              const SizedBox(height: 8),
               const Text(
                 'If you lose this phone, these codes get you back in. '
                 'Save or print them now and keep them somewhere safe.',
@@ -213,94 +221,110 @@ class _EmergencyKitScreenState extends State<EmergencyKitScreen> {
                 style: TextStyle(color: TijoriTheme.muted),
               ),
               const SizedBox(height: 18),
-              LayoutBuilder(
-                builder: (context, c) {
-                  final perRow = c.maxWidth >= 420 ? 2 : 1;
-                  return Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: [
-                      for (final (i, code) in widget.codes.indexed)
-                        SizedBox(
-                          width: (c.maxWidth - (perRow - 1) * 10) / perRow,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 12),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF7F9FE),
-                              border: Border.all(color: TijoriTheme.line),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Row(
-                              children: [
-                                SizedBox(
-                                  width: 26,
-                                  child: Text('${i + 1}.',
-                                      style: const TextStyle(
-                                          color: TijoriTheme.muted)),
-                                ),
-                                Flexible(
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.centerLeft,
-                                    child: Text(
-                                      code,
-                                      style: const TextStyle(
-                                        fontFamily: 'monospace',
-                                        fontSize: 16.5,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: 0.5,
+              Surface(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    LayoutBuilder(
+                      builder: (context, c) {
+                        final perRow = c.maxWidth >= 420 ? 2 : 1;
+                        return Wrap(
+                          spacing: 10,
+                          runSpacing: 10,
+                          children: [
+                            for (final (i, code) in widget.codes.indexed)
+                              SizedBox(
+                                width: (c.maxWidth - (perRow - 1) * 10) / perRow,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 14, vertical: 12),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF7F5FF),
+                                    border: Border.all(color: TijoriTheme.line),
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      SizedBox(
+                                        width: 26,
+                                        child: Text('${i + 1}.',
+                                            style: const TextStyle(
+                                                color: TijoriTheme.muted)),
                                       ),
-                                    ),
+                                      Flexible(
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          alignment: Alignment.centerLeft,
+                                          child: Text(
+                                            code,
+                                            style: const TextStyle(
+                                              fontFamily: 'monospace',
+                                              fontSize: 16.5,
+                                              fontWeight: FontWeight.w700,
+                                              letterSpacing: 0.5,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ],
-                            ),
-                          ),
-                        ),
-                    ],
-                  );
-                },
-              ),
-              const SizedBox(height: 18),
-              FilledButton.icon(
-                onPressed: _printing ? null : _print,
-                icon: const Icon(Icons.print_outlined),
-                label: Text(_printing ? 'Preparing…' : 'Save or print'),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: _copy,
-                icon: const Icon(Icons.copy_outlined),
-                label: const Text('Copy codes'),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'Best kept on paper (a bank locker or with your will) and in a '
-                'password manager. Never in your photos.',
-                style: TextStyle(fontSize: 12.5, color: TijoriTheme.muted),
-              ),
-              const Divider(height: 36),
-              const Text('Check you saved them',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 4),
-              const Text('Type the last 4 characters of code 3.',
-                  style: TextStyle(color: TijoriTheme.muted)),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _check,
-                textCapitalization: TextCapitalization.characters,
-                maxLength: 4,
-                onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(
-                  labelText: 'Last 4 characters of code 3',
-                  counterText: '',
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 18),
+                    FilledButton.icon(
+                      onPressed: _printing ? null : _print,
+                      icon: const Icon(Icons.print_outlined),
+                      label: Text(_printing ? 'Preparing…' : 'Save or print'),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: _copy,
+                      icon: const Icon(Icons.copy_outlined),
+                      label: const Text('Copy codes'),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Best kept on paper (a bank locker or with your will) and in a '
+                      'password manager. Never in your photos.',
+                      style: TextStyle(fontSize: 12.5, color: TijoriTheme.muted),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 12),
-              FilledButton(
-                onPressed: _confirmed ? _done : null,
-                child: const Text("I've saved my Emergency Kit"),
+              const SizedBox(height: 16),
+              Surface(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text('Check you saved them',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 4),
+                    const Text('Type the last 4 characters of code 3.',
+                        style: TextStyle(color: TijoriTheme.muted)),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _check,
+                      textCapitalization: TextCapitalization.characters,
+                      maxLength: 4,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        labelText: 'Last 4 characters of code 3',
+                        counterText: '',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: _confirmed ? _done : null,
+                      child: const Text("I've saved my Emergency Kit"),
+                    ),
+                  ],
+                ),
               ),
               if (widget.atSignup) ...[
                 const SizedBox(height: 4),
@@ -309,7 +333,7 @@ class _EmergencyKitScreenState extends State<EmergencyKitScreen> {
             ],
           ),
         ),
-      ),
+      )),
     );
   }
 

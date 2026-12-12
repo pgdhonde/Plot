@@ -9,6 +9,7 @@ import '../core/platform.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/tijori_ui.dart';
 import '../widgets/vault_doors_layer.dart';
 import 'categories_screen.dart';
 import 'confirm_person_screen.dart';
@@ -266,54 +267,6 @@ class _HomeShellState extends State<HomeShell> {
   }
 }
 
-/// The lavender page behind the home screens, with a faint wave.
-class LavenderPage extends StatelessWidget {
-  const LavenderPage({super.key, required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: const BoxDecoration(gradient: TijoriTheme.page),
-      child: CustomPaint(painter: const _WavePainter(), child: child),
-    );
-  }
-}
-
-class _WavePainter extends CustomPainter {
-  const _WavePainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width, h = size.height;
-    final soft = Paint()..color = const Color(0x59FFFFFF);
-    final violet = Paint()..color = const Color(0x0F7B5CF0);
-    // A wide white swell across the upper part of the page...
-    canvas.drawPath(
-      Path()
-        ..moveTo(0, h * 0.16)
-        ..cubicTo(w * 0.3, h * 0.08, w * 0.6, h * 0.30, w, h * 0.18)
-        ..lineTo(w, h * 0.34)
-        ..cubicTo(w * 0.65, h * 0.44, w * 0.35, h * 0.24, 0, h * 0.32)
-        ..close(),
-      soft,
-    );
-    // ...and a faint violet one lower down.
-    canvas.drawPath(
-      Path()
-        ..moveTo(0, h * 0.70)
-        ..cubicTo(w * 0.35, h * 0.62, w * 0.65, h * 0.82, w, h * 0.72)
-        ..lineTo(w, h)
-        ..lineTo(0, h)
-        ..close(),
-      violet,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _WavePainter oldDelegate) => false;
-}
 
 const _todo = 2;
 const _records = 1;
