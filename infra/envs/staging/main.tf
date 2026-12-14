@@ -70,11 +70,15 @@ module "staging" {
   db_multi_az         = false
   deletion_protection = true
   # GitHub's immutable form: owner@owner-id/name@repo-id (see deploy_role.tf).
-  github_repo           = "pgdhonde@137496222/Plot@1411638635"
-  deploy_branch         = "develop"
-  alert_email           = var.alert_email
-  image_tag             = var.image_tag
-  start_app             = var.start_app
+  github_repo   = "pgdhonde@137496222/Plot@1411638635"
+  deploy_branch = "develop"
+  alert_email   = var.alert_email
+  image_tag     = var.image_tag
+  start_app     = var.start_app
+  # Cost (14 Dec 2026): peak use was 37% of 0.5 vCPU and ~130 MB of 1 GB.
+  app_cpu               = 256 # 0.25 vCPU
+  app_memory            = 512 # 0.5 GB
+  app_spot              = true
   enable_migration_task = var.enable_migration_task
   app_settings          = var.app_settings
 }

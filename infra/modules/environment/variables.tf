@@ -86,6 +86,12 @@ variable "app_memory" {
   default = 1024
 }
 
+variable "app_spot" {
+  description = "true: the web server runs on Fargate Spot (about 70% cheaper; AWS may restart it with 2 minutes' notice). Staging only, never production."
+  type        = bool
+  default     = false
+}
+
 variable "app_settings" {
   description = "Non-secret TIJORI_* settings (copy from the Render service). Never put secrets here."
   type        = map(string)

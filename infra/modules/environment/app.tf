@@ -196,6 +196,13 @@ resource "aws_ecs_cluster" "this" {
   name = local.name
 }
 
+resource "aws_ecs_cluster_capacity_providers" "this" {
+  cluster_name       = aws_ecs_cluster.this.name
+  capacity_providers = ["FARGATE", "FARGATE_SPOT"]
+  # No default strategy: the daily jobs and the migration task keep
+  # launch_type = "FARGATE" (normal, not Spot).
+}
+
 resource "aws_ecs_task_definition" "app" {
   family                   = local.name
   requires_compatibilities = ["FARGATE"]
@@ -234,12 +241,18 @@ resource "aws_ecs_service" "app" {
   name                               = local.name
   cluster                            = aws_ecs_cluster.this.id
   task_definition                    = aws_ecs_task_definition.app.arn
-  launch_type                        = "FARGATE"
   desired_count                      = var.start_app ? 1 : 0
   deployment_minimum_healthy_percent = 100
   deployment_maximum_percent         = 200
   health_check_grace_period_seconds  = 60
   enable_execute_command             = true
+
+  capacity_provider_strategy {
+    capacity_provider = var.app_spot ? "FARGATE_SPOT" : "FARGATE"
+    weight            = 1
+  }
+  # Needed to switch capacity provider in place (a rolling restart, no gap).
+  force_new_deployment = true
 
   deployment_circuit_breaker {
     enable   = true
@@ -263,5 +276,5 @@ resource "aws_ecs_service" "app" {
     ignore_changes = [task_definition]
   }
 
-  depends_on = [aws_lb_listener.https]
+  depends_on = [aws_lb_listener.https, aws_ecs_cluster_capacity_providers.this]
 }
