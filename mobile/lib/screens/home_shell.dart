@@ -9,6 +9,7 @@ import '../core/platform.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/app_tour.dart';
 import '../widgets/vault_doors_layer.dart';
 import 'categories_screen.dart';
 import 'confirm_person_screen.dart';
@@ -77,11 +78,16 @@ class _HomeShellState extends State<HomeShell> {
         final pw = state.signupPassword;
         // Shown once, saved or not; afterwards the banner reminds them.
         state.finishSignupKit();
-        openEmergencyKit(context, password: pw, atSignup: true);
+        await openEmergencyKit(context, password: pw, atSignup: true);
+        // Then the app tour, once.
+        if (!mounted || !state.pendingAppTour) return;
+        state.pendingAppTour = false;
+        await _runTour();
       }
 
       WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(offer()));
     }
+    _app = state..tourRequests.addListener(_onTourRequest);
     // Push arrived while the app is open: show it like a normal notification.
     _subs.add(state.push.foreground.listen(
       (n) => state.reminders.showEvent(n.$1, n.$2),
@@ -121,6 +127,7 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   void dispose() {
+    _app.tourRequests.removeListener(_onTourRequest);
     for (final s in _subs) {
       s.cancel();
     }
@@ -128,6 +135,88 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void _go(int i) => setState(() => _index = i);
+
+  // The buttons the app tour points at. Only one layout is built at a time,
+  // so each key is used once.
+  final _navBarKey = GlobalKey();
+  final _plusKey = GlobalKey();
+  final _familyKey = GlobalKey();
+  final _railKeys = List.generate(_destinations.length, (_) => GlobalKey());
+  bool _touring = false;
+  late final AppState _app;
+
+  void _onTourRequest() => unawaited(_runTour());
+
+  /// Tab [i] on screen: its side-menu item, or its slice of the bottom bar.
+  Rect? _tabRect(int i) {
+    final rail = rectOfKey(_railKeys[i]);
+    if (rail != null) return rail;
+    final bar = rectOfKey(_navBarKey);
+    if (bar == null) return null;
+    final w = bar.width / _destinations.length;
+    return Rect.fromLTWH(bar.left + i * w + 4, bar.top + 6, w - 8,
+        bar.height - 12);
+  }
+
+  /// The spotlight tour of the main buttons, on Today. "Add something" at
+  /// the end opens the add menu.
+  Future<void> _runTour() async {
+    if (_touring || !mounted) return;
+    _touring = true;
+    try {
+      if (_index != 0) setState(() => _index = 0);
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      final result = await showAppTour(context, [
+        TourStep(
+          id: 'today',
+          title: 'Today',
+          text: "Your family compass: what's ready, what's missing, and "
+              'what to do next.',
+          target: () => _tabRect(0),
+        ),
+        TourStep(
+          id: 'add',
+          title: 'Add something important',
+          text: "A policy, bank account, ID, will or contact. It's "
+              "encrypted on your device before it's saved.",
+          target: () => rectOfKey(_plusKey),
+        ),
+        TourStep(
+          id: 'records',
+          title: 'Kya Hai',
+          text: 'Everything your family has, by category: records, '
+              'instructions and people.',
+          target: () => _tabRect(_records),
+        ),
+        TourStep(
+          id: 'todo',
+          title: 'Family To-Do',
+          text: 'Tasks you give each other, and approvals, with live '
+              'progress.',
+          target: () => _tabRect(_todo),
+        ),
+        TourStep(
+          id: 'family',
+          title: 'Your family',
+          text: 'Tap to switch between families you belong to.',
+          target: () => rectOfKey(_familyKey),
+        ),
+        TourStep(
+          id: 'account',
+          title: 'Account',
+          text: 'Your devices, Emergency Kit, privacy and plan. You can '
+              'replay this tour from here.',
+          target: () => _tabRect(_destinations.length - 1),
+        ),
+      ]);
+      if (result == TourResult.addSomething && mounted) {
+        await showQuickAdd(context);
+      }
+    } finally {
+      _touring = false;
+    }
+  }
 
   void _search() => Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => const SearchScreen()),
@@ -179,13 +268,15 @@ class _HomeShellState extends State<HomeShell> {
           child: Scaffold(
             body: Row(
               children: [
-                _Rail(index: _index, onSelect: _go),
+                _Rail(index: _index, onSelect: _go, itemKeys: _railKeys),
                 Expanded(
                   child: Column(
                     children: [
                       _WideHeader(
                         dest: _destinations[_index],
                         onSearch: _search,
+                        plusKey: _plusKey,
+                        familyKey: _familyKey,
                       ),
                       Expanded(child: body),
                     ],
@@ -209,9 +300,12 @@ class _HomeShellState extends State<HomeShell> {
               const SizedBox(width: 10),
               if (state.activeFamily != null)
                 Flexible(
-                  child: _FamilyChip(
-                    name: state.activeFamily!.name,
-                    guest: state.activeFamily!.isGuest,
+                  child: KeyedSubtree(
+                    key: _familyKey,
+                    child: _FamilyChip(
+                      name: state.activeFamily!.name,
+                      guest: state.activeFamily!.isGuest,
+                    ),
                   ),
                 ),
             ],
@@ -222,14 +316,16 @@ class _HomeShellState extends State<HomeShell> {
               tooltip: 'Search',
               onPressed: _search,
             ),
-            const Padding(
-              padding: EdgeInsets.only(right: 12, left: 2),
-              child: _PlusButton(size: 36),
+            Padding(
+              padding: const EdgeInsets.only(right: 12, left: 2),
+              child: KeyedSubtree(
+                  key: _plusKey, child: const _PlusButton(size: 36)),
             ),
           ],
         ),
         body: body,
         bottomNavigationBar: NavigationBar(
+          key: _navBarKey,
           selectedIndex: _index,
           onDestinationSelected: _go,
           destinations: [
@@ -426,10 +522,14 @@ class _PlusButton extends StatelessWidget {
 
 /// The light left-hand menu on wide screens.
 class _Rail extends StatelessWidget {
-  const _Rail({required this.index, required this.onSelect});
+  const _Rail(
+      {required this.index, required this.onSelect, required this.itemKeys});
 
   final int index;
   final ValueChanged<int> onSelect;
+
+  /// One per tab, for the app tour.
+  final List<GlobalKey> itemKeys;
 
   @override
   Widget build(BuildContext context) {
@@ -448,6 +548,7 @@ class _Rail extends StatelessWidget {
       return Padding(
         padding: const EdgeInsets.only(bottom: 3),
         child: Material(
+          key: itemKeys[i],
           color: on ? const Color(0xFFECF0FF) : Colors.transparent,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(13),
@@ -575,10 +676,19 @@ class _Rail extends StatelessWidget {
 /// The frosted header above wide screens: where you are, search, add and
 /// the family switcher.
 class _WideHeader extends StatelessWidget {
-  const _WideHeader({required this.dest, required this.onSearch});
+  const _WideHeader({
+    required this.dest,
+    required this.onSearch,
+    required this.plusKey,
+    required this.familyKey,
+  });
 
   final _Dest dest;
   final VoidCallback onSearch;
+
+  /// For the app tour.
+  final GlobalKey plusKey;
+  final GlobalKey familyKey;
 
   @override
   Widget build(BuildContext context) {
@@ -653,10 +763,11 @@ class _WideHeader extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
-          const _PlusButton(),
+          KeyedSubtree(key: plusKey, child: const _PlusButton()),
           const SizedBox(width: 12),
           if (state.activeFamily != null)
             ConstrainedBox(
+              key: familyKey,
               constraints: const BoxConstraints(maxWidth: 200),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,

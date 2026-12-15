@@ -148,6 +148,13 @@ class MoreScreen extends StatelessWidget {
                     ),
                     const Divider(),
                     ListTile(
+                      leading: const Icon(Icons.tour_outlined),
+                      title: const Text('Take the app tour'),
+                      subtitle: const Text('A quick look at the main buttons'),
+                      onTap: state.requestAppTour,
+                    ),
+                    const Divider(),
+                    ListTile(
                       leading: const Icon(Icons.privacy_tip_outlined),
                       title: const Text('Privacy policy'),
                       subtitle: const Text('How Tijori handles your information'),

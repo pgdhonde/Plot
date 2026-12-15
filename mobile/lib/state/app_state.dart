@@ -341,6 +341,7 @@ SecretKey? _userRootKey;// ignore: unused_field
       // looks only then. Cleared below if sign-up fails.
       pendingEmergencyKit = true;
       pendingSignupPlan = pricingEnabled && !AppPlatform.isWeb;
+      pendingAppTour = true;
       await _onTokens(res as Map<String, dynamic>);
       doors.hold();
       await _bindDeviceStorageToUser();
@@ -351,6 +352,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     if (!authenticated) {
       pendingEmergencyKit = false;
       pendingSignupPlan = false;
+      pendingAppTour = false;
     }
     // Signed in: the doors open on the app. Failed: no doors.
     if (authenticated && error == null) {
@@ -1512,6 +1514,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     backupCodes = null;
     pendingEmergencyKit = false;
     pendingSignupPlan = false;
+    pendingAppTour = false;
     _signupPassword = null;
     _pendingEnrolment = null;
     locked = false;
@@ -2810,6 +2813,16 @@ SecretKey? _userRootKey;// ignore: unused_field
     pendingSignupPlan = false;
     notifyListeners();
   }
+
+  /// True right after signup: the app tour runs once, after the Emergency
+  /// Kit. Memory only: if the app is closed first, Account → "Take the app
+  /// tour" still has it.
+  bool pendingAppTour = false;
+
+  /// Asks the home screen to run the app tour (Account → Take the app tour).
+  final tourRequests = ValueNotifier<int>(0);
+
+  void requestAppTour() => tourRequests.value++;
 
   /// The password typed at signup, in memory only (see [startSignup]).
   String? _signupPassword;
