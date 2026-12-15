@@ -1,282 +1,152 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tijori.ai: your family's important information, safe and ready</title>
-<meta name="description" content="Tijori keeps your family's insurance, property, bank accounts, investments, medical records and documents in one place, encrypted on your phone.">
-<meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#111F44">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23263A74'/%3E%3Cpath d='M20 28v-6a12 12 0 0124 0v6' fill='none' stroke='%23fff' stroke-width='5'/%3E%3Crect x='14' y='28' width='36' height='24' rx='5' fill='%23fff'/%3E%3Ccircle cx='32' cy='40' r='4' fill='%23263A74'/%3E%3C/svg%3E">
-<style>
-  :root {
-    --brand: #1C2435;
-    --ink: #20283A;
-    --muted: #5F6878;
-    --bg: #F7F8FA;
-    --line: #E6E9F0;
-    --accent: #4B60E3;
-    --accent-ink: #3754BF;
-    --soft: #EFF2FF;
-    --hero-1: #111F44;
-    --hero-2: #263A74;
-    --hero-3: #4A519A;
-    --card: #FFFFFF;
-  }
-  * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
-  body {
-    margin: 0;
-    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", sans-serif;
-    color: var(--ink);
-    background: var(--bg);
-    line-height: 1.6;
-    -webkit-font-smoothing: antialiased;
-  }
-  a { color: inherit; }
-  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+<!DOCTYPE html>
 
-  /* Top bar */
-  header.top {
-    position: sticky; top: 0; z-index: 10;
-    background: rgba(17, 31, 68, 0.92);
-    backdrop-filter: saturate(140%) blur(8px);
-    color: #fff;
-  }
-  header.top .wrap { display: flex; align-items: center; gap: 16px; height: 64px; }
-  .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 19px; text-decoration: none; letter-spacing: 0.2px; }
-  .logo svg { width: 30px; height: 30px; }
-  .top nav { margin-left: auto; display: flex; gap: 10px; align-items: center; }
-  .top nav a { text-decoration: none; font-weight: 600; font-size: 15px; padding: 8px 12px; border-radius: 10px; }
-  .top nav a.ghost:hover { background: rgba(255,255,255,0.1); }
-  .top nav a.solid { background: #fff; color: var(--hero-1); }
+<html lang="en-IN"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/><meta content="#102b4d" name="theme-color"/><title>Tijori.ai — Your family, always prepared.</title><meta content="Organise your family's records, contacts, instructions and reminders in one private place, encrypted on your device. 34 categories and a 60-day free trial." name="description"/><meta content="no-referrer" name="referrer"/><link href="https://tijori.ai/" rel="canonical"/><link href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23263A74'/%3E%3Cpath d='M20 28v-6a12 12 0 0124 0v6' fill='none' stroke='%23fff' stroke-width='5'/%3E%3Crect x='14' y='28' width='36' height='24' rx='5' fill='%23fff'/%3E%3Ccircle cx='32' cy='40' r='4' fill='%23263A74'/%3E%3C/svg%3E" rel="icon"/><meta content="website" property="og:type"/><meta content="Tijori.ai" property="og:site_name"/><meta content="Tijori.ai — Your family, always prepared." property="og:title"/><meta content="Organise your family's records, contacts, instructions and reminders in one private place, encrypted on your device. 34 categories and a 60-day free trial." property="og:description"/><meta content="https://tijori.ai/" property="og:url"/><meta content="summary" name="twitter:card"/><script defer src="/assets/site.js"></script><style>
+:root{--navy:#102b4d;--ink:#142d47;--muted:#53667a;--blue:#235b9b;--pale:#eef5fc;--gold:#b68535;--cream:#fff8eb;--line:#dce5ef;--white:#fff;--green:#16765b;--shadow:0 22px 65px #142e4a13}*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:98px}body{margin:0;font-family:Inter, 'Segoe UI',Arial,sans-serif;color:var(--ink);background:#fff;font-size:17px;line-height:1.55}h1,h2,h3,p,figure{margin:0}h1,h2,h3{line-height:1.13;letter-spacing:-.035em}h1{font-size:clamp(43px,5.1vw,76px);font-weight:740;letter-spacing:-.058em}h2{font-size:clamp(34px,4.2vw,54px);font-weight:730}h3{font-size:23px}a{color:inherit;text-decoration:none}button,input{font:inherit}button,a,input,summary{ -webkit-tap-highlight-color:transparent}button{cursor:pointer}button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #d39c43;outline-offset:4px}button{color:inherit}svg{display:block}img{max-width:100%}.wrap{width:min(1220px,100% - 72px);margin:auto}.section{padding:82px 0}.eyebrow{color:var(--blue);font-size:12px;text-transform:uppercase;letter-spacing:.15em;font-weight:800;display:flex;align-items:center;gap:9px;margin-bottom:16px}.eyebrow:before{content:'';width:24px;height:2px;background:#c2984e}.sub{font-size:19px;color:var(--muted);max-width:740px;margin-top:15px}.muted{color:var(--muted)}.small{font-size:13px}.heading{margin-bottom:32px}.btn{display:inline-flex;align-items:center;justify-content:center;gap:12px;min-height:52px;padding:13px 21px;border-radius:10px;background:var(--navy);color:white;font-weight:700;border:1px solid transparent;transition:transform .18s,background .18s;font-size:15px;text-align:center}.btn:hover{transform:translateY(-2px);background:#244e7d}.btn.secondary{background:white;color:var(--navy);border-color:#c5d5e4}.btn.secondary:hover{background:#edf4fc}.btn.gold{background:#f0ca85;color:#182c45}.btn.gold:hover{background:#ffe1a9}.textlink{font-size:15px;color:var(--blue);font-weight:700;text-decoration:underline;text-underline-offset:4px}.actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:26px}.topline{background:#112c4c;color:#e6eff9;font-size:12px;text-align:center;padding:7px 16px;letter-spacing:.035em}.nav{position:sticky;top:0;z-index:20;background:#ffffffed;backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}.nav .wrap{display:flex;align-items:center;justify-content:space-between;gap:20px;height:74px}.brand img{width:157px;display:block}.navlinks{display:flex;gap:25px;align-items:center;font-size:14px;font-weight:650}.nav .btn{min-height:43px;padding:9px 17px}.hero{background:radial-gradient(ellipse at 87% 28%,#e4effc 0,transparent 51%),linear-gradient(115deg,#fff 20%,#f7fbff);padding:70px 0 65px;overflow:hidden}.hero-layout{display:grid;grid-template-columns:1.03fr 1fr;gap:55px;align-items:center}.hero h1 span{color:#2861a2}.hero .lead{font-size:21px;color:#435b72;max-width:590px;margin-top:22px}.hero .trust{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;color:#45617a;margin-top:23px}.trust span:before{content:'✓';color:var(--green);font-weight:800;margin-right:7px}.kicker{display:inline-flex;gap:8px;align-items:center;font-size:13px;color:#34608c;font-weight:750;background:#e8f1fb;border-radius:50px;padding:7px 13px;margin-bottom:18px}.kicker b{color:#af7826}.product-wrap{position:relative;isolation:isolate;padding:20px 0 0 0}.product-wrap:before{content:'';position:absolute;inset:0 -25px 20px;background:repeating-radial-gradient(circle at center,#8eb1d41c 0 1px,transparent 1px 23px);z-index:-1;border-radius:50%}.app{background:#fff;border:1px solid #c8d9ed;border-radius:20px;box-shadow:0 24px 60px #1c4c7c25;overflow:hidden}.app-top{display:flex;align-items:center;justify-content:space-between;padding:17px 20px;background:#102c4d;color:white;font-size:13px}.app-top strong{font-size:18px}.app-top .live{color:#cce5d8;font-size:12px}.app-body{padding:21px}.app-label{font-size:11px;text-transform:uppercase;letter-spacing:.11em;color:#61778f;font-weight:750}.app-title{display:flex;align-items:center;gap:11px;margin:8px 0 15px}.app-title .symbol{font-size:25px;background:#e6f0ff;border-radius:12px;width:49px;height:49px;display:grid;place-items:center}.app-title strong{font-size:23px;letter-spacing:-.04em}.app-title small{display:block;font-size:13px;color:var(--muted)}.fields{display:grid;grid-template-columns:1fr 1fr;gap:9px}.field{padding:13px 12px;border:1px solid var(--line);border-radius:11px;min-height:94px;background:#f7faff}.field:nth-child(2){background:#fff8e9;border-color:#edddba}.field:nth-child(3){background:#f1f8f4;border-color:#d9e9df}.field:nth-child(4){background:#f5f1fc;border-color:#e4dcf0}.field b{display:block;font-size:12px;color:#3c5a7b;margin-bottom:6px}.field strong{font-size:15px;line-height:1.35;display:block}.app-bottom{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 19px;background:#f5f8fc;border-top:1px solid var(--line);font-size:12px}.avatar{border-radius:50%;display:inline-grid;place-items:center;background:#e2eafa;color:#2d4d72;font-weight:750;width:32px;height:32px;font-size:12px;margin-right:6px}.safe-label{font-size:12px;color:#136b50;font-weight:750}.demo-caption{text-align:center;color:#526b85;font-size:12px;margin-top:12px}.benefitbar{border-block:1px solid var(--line);background:#fff}.benefitbar .wrap{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;padding:22px 0}.benefitbar .item{display:flex;gap:12px;align-items:center}.benefitbar .item strong{display:block;font-size:16px}.benefitbar .item small{display:block;color:var(--muted);font-size:13px}.roundicon{flex:none;width:43px;height:43px;border-radius:13px;display:grid;place-items:center;background:#edf4fe;font-size:23px}.three{display:grid;grid-template-columns:repeat(3,1fr);gap:17px}.problem{border:1px solid var(--line);border-radius:18px;padding:25px;display:flex;flex-direction:column;background:white;gap:12px}.problem .roundicon{background:#fff4e1}.problem h3{font-size:22px}.problem p{font-size:16px;color:var(--muted)}.answer{margin-top:auto;background:#f0f7f4;padding:12px 14px;border-radius:9px;font-size:14px;color:#205b47;font-weight:650}.bluewash{background:#f1f6fc}.scenario{display:grid;grid-template-columns:.85fr 1.15fr;gap:35px;align-items:start}.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px}.tab{border:1px solid #c8d7e6;background:#fff;border-radius:10px;padding:10px 14px;font-size:14px;font-weight:700}.tab[aria-pressed=true]{background:var(--navy);color:white;border-color:var(--navy)}.scenario-text{padding:25px 0}.scenario-text h3{font-size:30px;margin-bottom:12px}.scenario-text p{color:var(--muted);margin-bottom:17px}.result{border-left:3px solid #bd924b;padding:13px 16px;background:#fff9ee;border-radius:0 9px 9px 0;font-size:16px}.mini-steps{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:25px}.mini-steps div{font-size:13px;color:#4b6075}.mini-steps b{display:block;color:var(--navy);font-size:15px}.categorytools{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap;margin-bottom:22px}.search{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #c7d5e4;border-radius:10px;padding:0 13px;min-width:240px}.search input{border:0;outline:0;background:transparent;width:100%;padding:11px 0;color:var(--navy)}.categorytools .tabs{margin:0}.catgroups{display:grid;gap:15px}.catgroup{border:1px solid var(--line);border-radius:15px;overflow:hidden;display:grid;grid-template-columns:175px 1fr;background:#fafcff}.catlabel{padding:18px 16px;background:var(--wash);color:var(--tone);display:flex;flex-direction:column;justify-content:center}.catlabel b{font-size:19px;line-height:1.2}.catlabel small{font-size:12px;margin-top:6px}.catlabel .tagline{font-weight:500;opacity:.85}@media(max-width:760px){.catlabel .tagline{display:none}}.catitems{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;padding:14px}.catitem{border:0;background:transparent;border-radius:10px;padding:10px 5px;display:grid;justify-items:center;align-content:start;gap:7px;min-height:81px;text-align:center;font-size:13px;font-weight:650;line-height:1.3}.catitem:hover,.catitem[aria-pressed=true]{background:var(--wash);color:var(--tone)}.catitem svg{width:26px;height:26px;stroke:var(--tone);stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round}.category-note{padding:15px 18px;background:#edf4fb;border:1px solid #d7e5f2;border-radius:10px;margin-top:15px;font-size:15px}.hidden,[hidden]{display:none!important}.family-layout{display:grid;grid-template-columns:.85fr 1.15fr;gap:40px;align-items:center}.family-figure{border:1px solid #d9e4ef;background:white;border-radius:18px;padding:23px;box-shadow:var(--shadow)}.households{display:grid;grid-template-columns:1fr 1fr;gap:13px}.household{padding:14px 12px;border:1px solid #d3e0eb;border-radius:12px;background:#f6faff;text-align:center}.household .em{font-size:27px;display:block}.household b{display:block;font-size:16px}.household small{font-size:12px;color:var(--muted);display:block}.sharing-arrows{display:grid;grid-template-columns:1fr 1fr;gap:13px;text-align:center;color:#286d56;font-size:12px;font-weight:650;padding:9px 0}.sharing-arrows span:after{content:'↓';display:block;font-size:25px;line-height:1}.family-center{background:var(--navy);color:white;max-width:330px;margin:auto;padding:15px;border-radius:13px;text-align:center}.family-center small{display:block;color:#d6e5f4}.family-down{text-align:center;font-size:23px;color:#ae8137}.family-next{border:1px dashed #cfb377;background:#fffaed;text-align:center;border-radius:11px;padding:10px;font-size:15px}.family-caption{font-size:13px;color:var(--muted);text-align:center;margin-top:13px}.checklines{display:grid;gap:13px;margin-top:23px}.checklines div{display:flex;gap:10px;font-size:16px;align-items:start}.checklines div:before{content:'✓';color:var(--green);font-weight:800}.legacy{margin-top:32px;background:white;border:1px solid #d7e2ec;border-radius:17px;overflow:hidden}.legacy summary{cursor:pointer;padding:20px 24px;font-weight:750;list-style:none;display:flex;justify-content:space-between;gap:10px;align-items:center}.legacy summary:after{content:'+';font-size:25px;color:#2e5a87}.legacy[open] summary:after{content:'−'}.legacy-body{padding:0 24px 24px}.legacy-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:18px 0}.gen{padding:16px 12px;border:1px solid #d8e2eb;border-radius:12px;background:#f7fafc;min-height:129px}.gen small{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}.gen b{display:block;font-size:16px;margin:5px 0}.gen p{font-size:13px;color:#4d6276}.gen.active{background:#fff4da;border-color:#c9a45e;box-shadow:0 0 0 2px #e5ca9638}.legacy-controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.legacy-controls .btn{min-height:40px;padding:8px 13px}.legacy-status{padding:12px 16px;background:#eef5fc;border-radius:9px;margin-top:13px;font-size:15px}.privacy{background:linear-gradient(125deg,#102c4c,#173b61);color:#fff}.privacy .eyebrow{color:#f1cb87}.privacy .sub{color:#d7e5f4}.privacy .three{margin-top:30px}.privacy-card{border:1px solid #ffffff35;background:#ffffff0b;border-radius:16px;padding:23px}.privacy-card .roundicon{background:#ffffff13}.privacy-card h3{margin:15px 0 10px}.privacy-card p{font-size:15px;color:#deebf8}.privacy-foot{margin-top:19px;color:#c5d9ec;font-size:13px}.privacy-foot a{color:#fff;text-decoration:underline;text-underline-offset:3px}.quiz-layout{display:grid;grid-template-columns:.9fr 1.1fr;gap:40px;align-items:center}.quiz{border:1px solid #d5e0ec;border-radius:18px;padding:23px;background:#fff;box-shadow:var(--shadow)}.quiz-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.quiz-head strong{font-size:27px;color:var(--navy)}.progress{height:8px;background:#e9eff5;border-radius:100px;margin:12px 0 19px;overflow:hidden}.progress span{display:block;width:0;height:100%;background:#238263;border-radius:100px;transition:width .25s}.quiz label{display:flex;align-items:start;gap:12px;padding:12px 0;border-bottom:1px solid #edf1f5;font-size:16px;cursor:pointer}.quiz input{width:20px;height:20px;accent-color:#24745d;flex:none;margin:3px 0 0}.quiz-result{margin:16px 0 0;background:#eef5fc;border-radius:10px;padding:12px;font-size:14px}.quiz-reset{border:0;background:none;text-decoration:underline;color:var(--blue);padding:0;font-size:13px}.plans{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:35px}.plan{border:1px solid var(--line);border-radius:17px;padding:22px 19px;display:flex;flex-direction:column;background:#fff;position:relative}.plan h3{font-size:21px;min-height:47px}.price{font-size:37px;font-weight:760;letter-spacing:-.06em;margin:10px 0}.price small{font-size:14px;letter-spacing:0;font-weight:500}.plan p{font-size:15px;color:var(--muted);margin-bottom:20px}.plan .btn{margin-top:auto;min-height:46px;font-size:14px;padding:10px}.plan.featured{border:2px solid #2d5c91;background:#f2f7fd}.plan-note{font-size:13px;color:var(--muted);margin-top:15px}.faq{max-width:880px;margin:auto}.faq details{padding:17px 0;border-bottom:1px solid #d6e2ed}.faq summary{cursor:pointer;font-weight:700;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:15px}.faq summary:after{content:'+';font-size:22px;color:var(--blue)}.faq details[open] summary:after{content:'−'}.faq details p{margin-top:9px;color:var(--muted);font-size:16px}.finale{background:#fff6e7;padding:65px 0}.final-layout{display:grid;grid-template-columns:1fr .8fr;gap:35px;align-items:center}.final-photo{height:265px;border-radius:20px;overflow:hidden;background:#e9d5b3}.final-photo img{width:100%;height:100%;object-fit:cover;object-position:center 28%;display:block}.foot{background:#102b4d;color:#dce7f4;padding:30px 0}.foot .wrap{display:flex;justify-content:space-between;gap:25px;flex-wrap:wrap;align-items:center}.foot a{text-decoration:underline;text-underline-offset:3px}.foot strong{font-size:19px;color:white}.foot .small{color:#c0d3e7}.mobile-cta{display:none}.no-results{padding:16px;color:var(--muted)}@media(max-width:1020px){.wrap{width:min(100% - 48px,1220px)}.navlinks{gap:15px}.hero-layout{gap:30px}.plans{grid-template-columns:repeat(2,1fr)}.catgroup{grid-template-columns:145px 1fr}.categorytools .tabs{gap:5px}.categorytools .tab{padding:8px 10px}}@media(max-width:760px){body{font-size:16px;padding-bottom:72px}.wrap{width:calc(100% - 36px)}.topline{font-size:11px}.nav .wrap{height:62px}.brand img{width:128px}.navlinks{display:none}.nav .btn{font-size:13px;min-height:39px;padding:8px 12px}.section{padding:53px 0}.hero{padding:36px 0}.hero-layout,.scenario,.family-layout,.quiz-layout,.final-layout{grid-template-columns:1fr;gap:24px}.hero .lead{font-size:18px;margin-top:15px}.actions{margin-top:20px}.hero .trust{gap:5px 13px}.product-wrap{padding:5px 0 0}.benefitbar .wrap{grid-template-columns:1fr;gap:13px;padding:18px 0}.three{grid-template-columns:1fr;gap:12px}.heading{margin-bottom:24px}.sub{font-size:17px}.scenario-text{padding:0}.scenario-text h3{font-size:26px}.catgroup{grid-template-columns:1fr}.catlabel{flex-direction:row;align-items:center;justify-content:space-between;padding:12px 15px}.catlabel small{margin:0}.catitems{grid-template-columns:repeat(3,minmax(0,1fr));padding:8px}.search{width:100%}.legacy-grid{grid-template-columns:1fr 1fr}.legacy summary{padding:16px}.legacy-body{padding:0 16px 16px}.plans{gap:11px}.plan{padding:17px 13px}.plan h3{font-size:18px}.price{font-size:31px}.plan p{font-size:14px}.finale{padding:45px 0}.final-photo{height:195px}.mobile-cta{display:flex;position:fixed;bottom:0;left:0;right:0;z-index:30;background:#fff;border-top:1px solid var(--line);padding:10px 16px max(10px,env(safe-area-inset-bottom));gap:9px}.mobile-cta .btn{flex:1;min-height:44px;padding:8px 10px;font-size:13px}.foot{padding:25px 0}.mini-steps{gap:8px}.app-body{padding:15px}.field{padding:10px;min-height:86px}.app-title strong{font-size:21px}.app-top{padding:14px}.app-bottom{padding:11px 13px}.privacy .three{margin-top:22px}}@media(max-width:360px){.plans{grid-template-columns:1fr}.plan h3{min-height:0}.field strong{font-size:14px}.hero h1{font-size:39px}}@media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 
-  /* Hero */
-  .hero {
-    background: linear-gradient(135deg, var(--hero-1), var(--hero-2) 55%, var(--hero-3));
-    color: #fff;
-    padding: 72px 0 84px;
-  }
-  .hero h1 { font-size: clamp(32px, 5vw, 52px); line-height: 1.12; margin: 0 0 20px; max-width: 760px; letter-spacing: -0.5px; }
-  .hero h1 em { font-style: italic; color: #C9D1FF; font-weight: 700; }
-  .hero p.lead { font-size: clamp(17px, 2vw, 20px); max-width: 680px; color: #DCE1F5; margin: 0 0 32px; }
-  .cta { display: flex; flex-wrap: wrap; gap: 12px; }
-  .btn {
-    display: inline-flex; align-items: center; gap: 10px;
-    padding: 14px 22px; border-radius: 14px;
-    font-weight: 700; font-size: 16px; text-decoration: none;
-    transition: transform .15s ease, box-shadow .15s ease;
-  }
-  .btn:hover { transform: translateY(-1px); }
-  .btn:focus-visible, .top nav a:focus-visible { outline: 3px solid #FFD0B3; outline-offset: 2px; }
-  .btn.play { background: #fff; color: var(--hero-1); box-shadow: 0 8px 24px rgba(0,0,0,0.2); }
-  .btn.play svg { width: 22px; height: 22px; }
-  .btn.web { border: 2px solid rgba(255,255,255,0.55); color: #fff; }
-  .hero .note { margin-top: 18px; font-size: 14px; color: #B9C2E6; }
+/* Updated pricing and download experience */
+.newplans{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.newplan{padding:20px 15px;border-radius:15px;min-width:0}.newplan h3{min-height:0;margin-top:7px;font-size:21px}.plan-kicker{font-size:12px;color:var(--muted);min-height:36px}.newplan .price{font-size:clamp(30px,3vw,41px);white-space:nowrap;margin:8px 0 15px}.newplan .price small{display:block;font-size:13px;margin-top:2px}.newplan ul{padding:0;margin:0 0 18px;list-style:none;font-size:14px}.newplan li{padding:5px 0}.newplan li:before{content:'✓';color:var(--green);margin-right:7px;font-weight:800}.premium-plan{background:var(--navy);color:white;border-color:var(--navy)}.premium-plan .plan-kicker,.premium-plan .price small{color:#d8e6f3}.premium-plan li:before{color:#e8c584}.compare-heading{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap;margin:35px 0 12px}.compare-heading h3{font-size:27px}.paid-toggle{font-size:14px;display:flex;align-items:center;gap:7px;cursor:pointer}.paid-toggle input{accent-color:var(--navy);width:18px;height:18px}.comparison-scroll{overflow-x:auto;border:1px solid #cddbea;border-radius:14px;background:white;box-shadow:0 8px 30px #102b4d09}#comparison-table{border-collapse:separate;border-spacing:0;width:100%;min-width:700px;font-size:14px}#comparison-table th,#comparison-table td{padding:13px 12px;text-align:center;border-bottom:1px solid #e2e9f1;vertical-align:middle}#comparison-table thead th{background:#173958;color:white;font-size:15px;font-weight:700}#comparison-table thead th span{display:block;font-size:12px;font-weight:500;color:#dce9f7;margin-top:4px}#comparison-table th:first-child{text-align:left;position:sticky;left:0;z-index:1;min-width:185px;width:23%;box-shadow:2px 0 0 #dce5ef}#comparison-table tbody th{background:#fff;font-weight:650}#comparison-table tbody tr:nth-child(even) td,#comparison-table tbody tr:nth-child(even) th{background:#f8fbff}#comparison-table tbody td.col-3{background:#eaf3fe}#comparison-table thead th.col-3{background:#28609a}#comparison-table tr:last-child>*{border-bottom:0}#comparison-table.paid-only .col-1{display:none}#comparison-table.paid-only{min-width:620px}.yesmark{color:#126a50;font-weight:650}.nomark{color:#68798b}.swipe-hint{display:none;margin-bottom:8px}.sr-only{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}.download-section{background:radial-gradient(ellipse at 90% 30%,#285988,#102b4d 62%);color:white}.download-layout{display:grid;grid-template-columns:1.2fr .8fr;gap:clamp(25px,6vw,90px);align-items:center}.download-section .eyebrow{color:#f0ca85}.download-section .sub{color:#dce8f5}.download-steps{display:grid;gap:10px;margin:25px 0}.download-steps>div{display:flex;align-items:center;gap:11px;color:#e8f0fa;font-size:15px}.download-steps b{display:grid;place-items:center;width:28px;height:28px;border:1px solid #7498ba;border-radius:50%;flex:none;color:#f0ca85}.play-btn{gap:12px;text-align:left}.play-btn span{font-size:19px;line-height:1.15}.play-btn small{display:block;font-size:9px;letter-spacing:.08em}.download-note{font-size:13px;margin-top:12px;color:#c5d9ef}.qr-panel{background:white;color:var(--navy);padding:24px;border-radius:21px;max-width:350px;width:100%;margin:auto;text-align:center;box-shadow:0 20px 55px #051c3a55}.qr-label{font-size:12px;font-weight:800;letter-spacing:.12em;color:#235b9b}.qr-panel a{display:block;background:white;padding:12px;margin:8px auto;max-width:270px}.qr-panel img{display:block;width:100%;height:auto;aspect-ratio:1}.qr-panel figcaption b{display:block;font-size:24px}.qr-panel figcaption span{display:block;font-size:14px;color:var(--muted);margin-top:5px}.navlinks{gap:17px}@media(max-width:1100px){.newplans{grid-template-columns:repeat(2,minmax(0,1fr))}.swipe-hint{display:block}}@media(max-width:760px){.newplans{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.newplan{padding:17px 12px}.newplan h3{font-size:18px}.newplan .price{font-size:31px}.newplan .btn{font-size:13px}.download-layout{grid-template-columns:1fr}.qr-panel{max-width:315px}.download-section h2{font-size:39px}.comparison-scroll th:first-child{min-width:150px!important;max-width:150px;font-size:13px}.compare-heading h3{font-size:23px}}@media(max-width:360px){.newplans{grid-template-columns:1fr}.newplan:last-child{grid-column:auto}}
+</style><!-- Lucide icons license
+ISC License
 
-  /* Sections */
-  section { padding: 72px 0; }
-  section.alt { background: #fff; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-  .overline { text-transform: uppercase; letter-spacing: 1.6px; font-size: 13px; font-weight: 700; color: var(--accent-ink); margin: 0 0 8px; }
-  h2 { font-size: clamp(26px, 3.4vw, 36px); line-height: 1.2; margin: 0 0 14px; color: var(--brand); letter-spacing: -0.3px; }
-  .sub { color: var(--muted); max-width: 640px; margin: 0 0 36px; font-size: 17px; }
+Copyright (c) 2026 Lucide Icons and Contributors
 
-  .grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
-  .card {
-    background: var(--card); border: 1px solid var(--line); border-radius: 18px;
-    padding: 24px; box-shadow: 0 8px 29px rgba(30, 49, 81, 0.04);
-  }
-  section.alt .card { background: var(--bg); }
-  .card h3 { margin: 14px 0 6px; font-size: 18px; color: var(--brand); }
-  .card p { margin: 0; color: var(--muted); font-size: 15.5px; }
-  .icon {
-    width: 44px; height: 44px; border-radius: 12px; background: var(--soft);
-    display: grid; place-items: center; color: var(--accent-ink);
-  }
-  .icon svg { width: 24px; height: 24px; }
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
 
-  /* Steps */
-  ol.steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); counter-reset: s; }
-  ol.steps li { counter-increment: s; background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 24px; }
-  ol.steps li::before {
-    content: counter(s); display: grid; place-items: center;
-    width: 36px; height: 36px; border-radius: 50%;
-    background: var(--accent); color: #fff; font-weight: 800; margin-bottom: 12px;
-  }
-  ol.steps strong { display: block; color: var(--brand); font-size: 17px; margin-bottom: 4px; }
-  ol.steps span { color: var(--muted); font-size: 15.5px; }
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-  /* Planners */
-  .pro {
-    background: linear-gradient(135deg, var(--hero-1), var(--hero-2));
-    color: #fff; border-radius: 24px; padding: 40px;
-    display: flex; flex-wrap: wrap; gap: 24px; align-items: center; justify-content: space-between;
-  }
-  .pro h2 { color: #fff; }
-  .pro p { color: #DCE1F5; margin: 0; max-width: 620px; font-size: 17px; }
-  .pro .btn.play { flex-shrink: 0; }
+—-
 
-  footer { padding: 36px 0 48px; color: var(--muted); font-size: 14.5px; }
-  footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; }
-  footer nav { display: flex; flex-wrap: wrap; gap: 20px; }
-  footer a { text-decoration: none; font-weight: 600; color: var(--ink); }
-  footer a:hover { color: var(--accent-ink); }
-  footer .copy { margin-left: auto; }
+The following Lucide icons are derived from the Feather project:
 
-  @media (max-width: 640px) {
-    .top nav a.ghost { display: none; }
-    .hero { padding: 48px 0 60px; }
-    section { padding: 52px 0; }
-    .pro { padding: 28px; }
-    .btn { width: 100%; justify-content: center; }
-    footer .copy { margin-left: 0; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    html { scroll-behavior: auto; }
-    .btn { transition: none; }
-  }
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--><style id="floating-download-style">
+.float-download{position:fixed;right:24px;bottom:24px;z-index:90;display:block;width:min(395px,calc(100vw - 32px));font-family:inherit;}
+.float-download .float-link{display:flex;align-items:center;justify-content:space-between;gap:18px;min-height:126px;padding:9px 9px 9px 26px;border:1px solid #ffffff15;border-radius:28px;background:linear-gradient(115deg,#344151 0%,#202a37 73%,#1b242e 100%);color:#fff;text-decoration:none;box-shadow:0 14px 32px #17243242,0 3px 9px #1724321a;transition:box-shadow .2s,transform .2s;}
+.float-download .float-link:hover{transform:translateY(-3px);box-shadow:0 18px 38px #17243250;}
+.float-download .float-copy{display:flex;flex-direction:column;gap:13px;min-width:0;}
+.float-download .float-title{font-size:clamp(18px,2.1vw,27px);line-height:1.13;letter-spacing:-.035em;font-weight:750;white-space:nowrap;color:#fff;}
+.float-download .float-subtitle{font-size:17px;line-height:1.3;font-weight:400;color:#b7c3d1;}
+.float-download .float-qr{display:grid;place-items:center;flex:0 0 108px;width:108px;height:108px;background:#fff;border-radius:18px;padding:10px;}
+.float-download .float-qr img{display:block;width:100%;height:100%;object-fit:contain;}
+.float-download .float-link:focus-visible{outline:3px solid #dfb76d;outline-offset:4px;}
+@media(max-width:760px){.float-download{right:12px;bottom:calc(73px + env(safe-area-inset-bottom,0px));width:min(360px,calc(100vw - 24px));}.float-download .float-link{min-height:96px;padding:7px 7px 7px 19px;gap:10px;border-radius:21px;}.float-download .float-title{font-size:22px;}.float-download .float-subtitle{font-size:15px;}.float-download .float-copy{gap:7px;}.float-download .float-qr{flex-basis:88px;width:88px;height:88px;padding:6px;border-radius:13px;}}
+@media(max-width:350px){.float-download .float-title{font-size:18px;}.float-download .float-subtitle{font-size:13px;}.float-download .float-link{padding-left:12px;}}
+@media(max-height:480px) and (orientation:landscape){.float-download{width:330px;}.float-download .float-link{min-height:88px;padding:7px 7px 7px 18px;border-radius:20px;}.float-download .float-title{font-size:21px;}.float-download .float-subtitle{font-size:15px;}.float-download .float-qr{flex-basis:80px;width:80px;height:80px;padding:6px;border-radius:12px;}}
+@media(prefers-reduced-motion:reduce){.float-download .float-link{transition:none;transform:none;}}
+@media(max-width:760px){.float-download{display:none;}}
 </style>
-</head>
-<body>
-
-<header class="top">
-  <div class="wrap">
-    <a class="logo" href="/" aria-label="Tijori.ai home">
-      <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4B60E3"/><path d="M20 28v-6a12 12 0 0124 0v6" fill="none" stroke="#fff" stroke-width="5"/><rect x="14" y="28" width="36" height="24" rx="5" fill="#fff"/><circle cx="32" cy="40" r="4" fill="#4B60E3"/></svg>
-      Tijori.ai
-    </a>
-    <nav aria-label="Main">
-      <a class="ghost" href="https://app.tijori.in/">Sign in on the web</a>
-      <a class="solid" href="https://play.google.com/store/apps/details?id=ai.tijori.tijori">Get the app</a>
-    </nav>
-  </div>
-</header>
-
-<main>
-  <section class="hero">
-    <div class="wrap">
-      <h1>Your family's important information. <em>Safe, organised, and ready</em> when it's needed.</h1>
-      <p class="lead">Tijori keeps your family's insurance, property, bank accounts, investments, medical records and documents in one place. Everything is encrypted on your phone, so only you and the people you choose can read it.</p>
-      <div class="cta">
-        <a class="btn play" href="https://play.google.com/store/apps/details?id=ai.tijori.tijori">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#34A853" d="M3.6 1.8 13.8 12 3.6 22.2c-.4-.2-.6-.7-.6-1.2V3c0-.5.2-1 .6-1.2z"/><path fill="#FBBC04" d="m17.2 8.6-3.4 3.4 3.4 3.4 3.9-2.2c.9-.5.9-1.9 0-2.4z"/><path fill="#4285F4" d="M3.6 1.8c.3-.2.8-.2 1.2 0l12.4 6.8-3.4 3.4z"/><path fill="#EA4335" d="M13.8 12l3.4 3.4-12.4 6.8c-.4.2-.9.2-1.2 0z"/></svg>
-          Get it on Google Play
-        </a>
-        <a class="btn web" href="https://app.tijori.in/">Sign in on the web &rarr;</a>
-      </div>
-      <p class="note">New to Tijori? Create your account in the app; then you can also use it on a computer.</p>
-    </div>
-  </section>
-
-  <section id="why">
-    <div class="wrap">
-      <p class="overline">Why families use Tijori</p>
-      <h2>Everything your family needs to know, in one place</h2>
-      <p class="sub">No more searching through drawers, emails and old files when it matters most.</p>
-      <div class="grid">
-        <div class="card">
-          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18M3 12h18M3 17h12"/></svg></div>
-          <h3>Everything in one place</h3>
-          <p>Policies, accounts, property papers, medical details and important contacts, organised by category.</p>
-        </div>
-        <div class="card">
-          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0"/><path d="M16 4.5a3.5 3.5 0 010 7M18 14.5a6.5 6.5 0 013.5 5.5"/></svg></div>
-          <h3>Know what belongs to whom</h3>
-          <p>See at a glance which assets are in whose name, and tag what needs attention: renew, review, sell.</p>
-        </div>
-        <div class="card">
-          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-4.5-7-10.5A4.5 4.5 0 0112 7a4.5 4.5 0 017 3.5C19 16.5 12 21 12 21z"/></svg></div>
-          <h3>Ready for the hard days</h3>
-          <p>Your family knows what exists and where to find it, without searching through drawers and emails.</p>
-        </div>
-        <div class="card">
-          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12v7a1 1 0 001 1h14a1 1 0 001-1v-7"/><path d="M16 6l-4-4-4 4M12 2v13"/></svg></div>
-          <h3>Share only what you choose</h3>
-          <p>Give a family member access to one record, or even one detail, and take it back any time.</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section id="security" class="alt">
-    <div class="wrap">
-      <p class="overline">Private by design</p>
-      <h2>Built so that even we can't read your information</h2>
-      <p class="sub">Your family's details are some of the most sensitive information you have. Tijori is built around that.</p>
-      <div class="grid">
-        <div class="card">
-          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg></div>
-          <h3>Encrypted on your phone</h3>
-          <p>Your details are locked before they leave your device. Our servers store only encrypted data and can't read it.</p>
-        </div>
-        <div class="card">
-          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3M16 7l3 3M14 9l2 2"/></svg></div>
-          <h3>Your keys stay with you</h3>
-          <p>Encryption keys are kept in your phone's secure hardware storage, not on our servers.</p>
-        </div>
-        <div class="card">
-          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></div>
-          <h3>Documents read on your phone</h3>
-          <p>When Tijori reads text from a photo or PDF, it does it on your phone. Your documents aren't sent anywhere to be read.</p>
-        </div>
-        <div class="card">
-          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="14" height="10" rx="1.5"/><path d="M6 18h6"/><rect x="17" y="8" width="5" height="12" rx="1.2"/></svg></div>
-          <h3>You control every device</h3>
-          <p>A computer can only open your information after you approve it from your phone, and you can remove any device instantly.</p>
-        </div>
-        <div class="card">
-          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
-          <h3>Backup codes, not back doors</h3>
-          <p>If you lose your phone, your backup codes get you back in. No one else can, including us.</p>
-        </div>
-        <div class="card">
-          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V5a2 2 0 012-2h9"/></svg></div>
-          <h3>A record of every consent</h3>
-          <p>Whenever you share, Tijori keeps a tamper-evident record of what you agreed to.</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section id="how">
-    <div class="wrap">
-      <p class="overline">How it works</p>
-      <h2>Get started in minutes</h2>
-      <p class="sub">Start on your phone, add what you know, and bring your family in when you're ready.</p>
-      <ol class="steps">
-        <li><strong>Install Tijori</strong><span>Get it from Google Play and create your account.</span></li>
-        <li><strong>Add your family's information</strong><span>Type it in, or photograph a document and let Tijori fill in the details.</span></li>
-        <li><strong>Invite your family</strong><span>Choose exactly what each person can see.</span></li>
-        <li><strong>Use it on a computer too</strong><span>Open app.tijori.in and link it to your phone with a QR code.</span></li>
-      </ol>
-    </div>
-  </section>
-
-  <section id="planners" style="padding-top: 0">
-    <div class="wrap">
-      <div class="pro">
-        <div>
-          <p class="overline" style="color:#C9D1FF">For financial planners and CAs</p>
-          <h2>Help clients keep records their families can actually use</h2>
-          <p>Complete, organised records for your clients, without you or Tijori ever holding their unencrypted data.</p>
-        </div>
-        <a class="btn play" href="mailto:founder@tijori.ai?subject=Tijori%20for%20planners">Talk to us &rarr;</a>
-      </div>
-    </div>
-  </section>
-</main>
-
-<footer>
-  <div class="wrap">
-    <strong style="color: var(--brand)">Tijori.ai</strong>
-    <nav aria-label="Footer">
-      <a href="/privacy">Privacy policy</a>
-      <a href="mailto:founder@tijori.ai">founder@tijori.ai</a>
-      <a href="https://app.tijori.in/">Sign in on the web</a>
-    </nav>
-    <span class="copy">&copy; 2026 Tijori.ai</span>
-  </div>
-</footer>
-
-</body>
-</html>
+<style id="hero-declutter-style">
+.hero{background:radial-gradient(ellipse at 50% 18%,#f2f7fd 0,#eef5fc 32%,#ffffff 78%);padding:62px 0 82px;}
+.hero-layout{display:block;max-width:1120px;margin:0 auto;text-align:center;}
+.hero-layout>div:first-child{max-width:900px;margin:0 auto;}
+.hero .kicker{justify-content:center;margin:0 auto 24px;width:max-content;max-width:100%;}
+.hero h1{max-width:920px;margin:0 auto;font-size:clamp(48px,6vw,82px);line-height:1.02;letter-spacing:-.06em;}
+.hero .lead{max-width:760px;margin:22px auto 0;font-size:20px;line-height:1.6;color:#586d80;}
+.hero .actions{justify-content:center;gap:14px;margin-top:30px;}
+.hero .trust{justify-content:center;gap:10px 22px;margin-top:22px;font-size:14px;}
+.hero .trust span:before{margin-right:8px;}
+.hero-clean-panel{margin:42px auto 0;max-width:1180px;background:linear-gradient(180deg,#f6fafc,#eef5f8);border:1px solid #e0e8ef;border-radius:34px;padding:32px 34px 28px;box-shadow:0 24px 70px #102b4d0c;position:relative;overflow:hidden;}
+.hero-clean-panel:before{content:'';position:absolute;inset:0;background:radial-gradient(circle at 14% 18%,#dbeadf 0,transparent 28%),radial-gradient(circle at 84% 22%,#d9e8f7 0,transparent 34%);pointer-events:none;opacity:.7;}
+.hero-proof-badge{position:relative;z-index:1;display:inline-flex;align-items:center;gap:10px;background:#fff;border:1px solid #e6eaee;border-radius:999px;padding:11px 18px;font-size:14px;font-weight:650;color:#334b60;box-shadow:0 8px 24px #102b4d0c;}
+.hero-proof-badge .dots{display:flex;align-items:center;margin-right:2px;}
+.hero-proof-badge .dots span{width:28px;height:28px;border-radius:50%;border:2px solid #fff;display:inline-block;background:linear-gradient(135deg,#2a6098,#b68535);margin-left:-8px;}
+.hero-proof-badge .dots span:first-child{margin-left:0;background:linear-gradient(135deg,#15385f,#235b9b);}
+.hero-proof-badge .dots span:nth-child(2){background:linear-gradient(135deg,#d8e5f4,#7b99bd);}
+.hero-copy-main{position:relative;z-index:1;max-width:860px;margin:24px auto 0;}
+.hero-copy-main h2{font-size:clamp(40px,5vw,72px);font-weight:700;line-height:1.13;letter-spacing:-.05em;margin:0;color:#17344d;}
+.hero-copy-main h2 span{color:#1c7a66;}
+.hero-copy-main .accent-line{display:block;font-style:italic;font-weight:500;color:#214863;}
+.hero-copy-main p{max-width:780px;margin:24px auto 0;font-size:19px;line-height:1.65;color:#607284;}
+.hero-meta{position:relative;z-index:1;display:flex;justify-content:center;gap:18px;flex-wrap:wrap;margin:24px auto 0;color:#7b8b9b;font-size:14px;}
+.hero-meta span{display:inline-flex;align-items:center;gap:10px;}
+.hero-meta span+span:before{content:'|';color:#b6c3d0;margin-right:8px;}
+.hero-glimpse{position:relative;z-index:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:34px;text-align:left;}
+.hero-glimpse article{background:#fff;border:1px solid #e2e8ef;border-radius:22px;padding:18px 18px 16px;box-shadow:0 10px 32px #102b4d0a;}
+.hero-glimpse b{display:block;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#6f84a0;margin-bottom:9px;}
+.hero-glimpse strong{display:block;font-size:19px;line-height:1.25;color:#17344d;margin-bottom:6px;}
+.hero-glimpse p{font-size:15px;line-height:1.5;color:#617487;margin:0;}
+.hero-glimpse article:nth-child(2){transform:translateY(12px);}
+.hero-glimpse article:nth-child(3){transform:translateY(4px);}
+.hero-note{position:relative;z-index:1;font-size:13px;color:#728395;margin-top:20px;}
+.hero-product-anchor{display:none;}
+@media (max-width:920px){
+  .hero{padding:52px 0 70px;}
+  .hero-clean-panel{padding:22px 18px 20px;border-radius:24px;}
+  .hero-copy-main p{font-size:18px;}
+  .hero-glimpse{grid-template-columns:1fr;gap:12px;}
+  .hero-glimpse article:nth-child(2),.hero-glimpse article:nth-child(3){transform:none;}
+  .hero-meta{gap:10px 14px;}
+  .hero-meta span+span:before{display:none;}
+}
+@media (max-width:680px){
+  .hero h1{font-size:clamp(40px,13vw,58px);}
+  .hero .lead{font-size:18px;}
+  .hero-proof-badge{font-size:13px;padding:10px 14px;}
+  .hero-proof-badge .dots span{width:24px;height:24px;}
+  .hero-copy-main h2{font-size:clamp(32px,10vw,46px);}
+  .hero-copy-main p{font-size:17px;}
+  .hero-glimpse article{padding:16px 15px;}
+  .hero .actions .btn{width:100%;}
+}
+</style>
+<style id="premium-comparison-design">
+#plans{background:#fff;}#plans .compare-heading{margin:54px 0 20px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px;align-items:center;}#plans .compare-heading h3{font-size:30px;letter-spacing:-.035em;}#plans .compare-heading p{font-size:15px;margin-top:5px;}.bubble-compare-controls{display:flex;align-items:center;gap:15px;flex-wrap:wrap}#plans .paid-toggle{display:flex;gap:8px;align-items:center;font-size:13px;color:#4b5766;cursor:pointer}#plans .paid-toggle input{accent-color:#235b9b;width:16px;height:16px;}.bubble-compare-toggle{background:white;border:1px solid #cbd4df;border-radius:6px;padding:9px 14px;font-size:14px;font-weight:650;color:#235b9b;}.bubble-compare-toggle:hover{background:#f3f7fc}#comparison-panel[hidden]{display:none!important}
+#plans .comparison-scroll{border:1px solid #d6dce3;border-radius:8px;box-shadow:none;background:white;overflow-x:auto;scrollbar-color:#9eb1c7 #f3f5f7;}
+#plans #comparison-table{width:100%;min-width:880px;border-collapse:separate;border-spacing:0;table-layout:fixed;color:#182838;font-size:15px;}#comparison-table col.feature-col{width:26%}#comparison-table col:not(.feature-col){width:18.5%}
+#plans #comparison-table th,#plans #comparison-table td{padding:13px 18px;border:0;border-right:1px solid #e0e5eb;border-bottom:1px solid #e3e7eb;background:#fff;line-height:1.4;text-align:center;vertical-align:middle;}#plans #comparison-table tr>*:last-child{border-right:0}#plans #comparison-table th:first-child{position:sticky;left:0;z-index:2;text-align:left;background:white;box-shadow:none;padding-left:20px;min-width:0!important;max-width:none;}
+#plans #comparison-table thead th{vertical-align:top;padding:22px 16px 24px;color:#172c42;background:#fff;border-bottom:1px solid #cfd7e0;}#plans #comparison-table thead th:first-child{vertical-align:bottom;padding-bottom:25px;}#comparison-table .feature-head{font-size:20px;font-weight:700;letter-spacing:-.02em}#comparison-table thead th:first-child small,#comparison-table tfoot th small{display:block;color:#657383;font-size:12px;font-weight:400;margin-top:6px;}
+#comparison-table .plan-heading{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:5px;min-height:168px;}#comparison-table .bubble-plan-label,#comparison-table .bubble-recommended{font-size:10px;letter-spacing:.09em;font-weight:750;min-height:24px;display:inline-flex;align-items:center;color:#66788b;}#comparison-table .bubble-recommended{background:#235b9b;color:white;border-radius:4px;padding:4px 7px;letter-spacing:.045em;}#plans #comparison-table .compare-tier{font-size:17px;font-weight:700;margin:4px 0 0;white-space:normal;color:#172c42;}#plans #comparison-table .compare-price{font-size:37px;line-height:1.08;letter-spacing:-.05em;color:#142d47;white-space:nowrap;font-weight:730;margin-top:3px;}#plans #comparison-table .compare-period{font-size:13px;color:#58697a;margin:0 0 10px;}#plans #comparison-table thead th.col-3{background:#f1f6fe;border-top:3px solid #235b9b;padding-top:19px;}#plans #comparison-table .compare-cta{margin-top:auto;display:flex;align-items:center;justify-content:center;width:100%;text-align:center;background:white;color:#235b9b;border:1px solid #9db4ce;border-radius:6px;font-size:13px;font-weight:700;padding:10px 7px;white-space:normal;}#plans #comparison-table .col-3 .compare-cta{background:#235b9b;color:#fff;border-color:#235b9b;}#plans #comparison-table .compare-cta:hover{filter:brightness(.96);}
+#plans #comparison-table .group-row th,#plans #comparison-table .group-row td{background:#f2f4f7;border-top:1px solid #d8dee6;border-bottom:1px solid #d8dee6;padding-top:12px;padding-bottom:12px;}#plans #comparison-table .group-row th{font-size:11px;font-weight:800;letter-spacing:.085em;text-transform:uppercase;color:#435367;}#plans #comparison-table .group-row td{border-right-color:#e0e5eb;}
+#plans #comparison-table .feature-row th{font-size:14px;font-weight:500;color:#263b50;}#plans #comparison-table .feature-row td{font-weight:500;font-size:14px;font-variant-numeric:tabular-nums;}#plans #comparison-table .feature-row td.col-3,#plans #comparison-table tfoot td.col-3{background:#f5f8ff;}#plans #comparison-table .group-row td.col-3{background:#e9eff9;}#plans #comparison-table .feature-row:hover th,#plans #comparison-table .feature-row:hover td{background:#f8fafc;}#plans #comparison-table .feature-row:hover td.col-3{background:#eaf2fd;}#comparison-table .cell-detail{display:block;font-size:11px;font-weight:400;color:#607387;margin-top:2px;}#comparison-table .feature-yes,#comparison-table .feature-no{display:inline-block;font-size:20px;line-height:1;font-weight:600;}#comparison-table .feature-yes{color:#235b9b}#comparison-table .feature-no{color:#a6afb9;font-weight:400;}#comparison-table .unlimited{font-size:14px;color:#263b50;}#plans #comparison-table tfoot th,#plans #comparison-table tfoot td{border-bottom:0;padding-top:20px;padding-bottom:20px;}
+#plans #comparison-table.paid-only .col-1{display:none!important;}#plans #comparison-table.paid-only{min-width:700px;}#comparison-table.paid-only col:not(.feature-col){width:24.666%;}
+@media(max-width:900px){#plans .swipe-hint{display:block}#plans #comparison-table{min-width:830px;}#plans #comparison-table .compare-price{font-size:32px;}}@media(max-width:600px){#plans .comparison-scroll{border-radius:7px;}#plans #comparison-table{min-width:770px;}#comparison-table col.feature-col{width:158px;}#comparison-table col:not(.feature-col){width:153px;}#plans #comparison-table th:first-child{min-width:158px!important;max-width:158px;padding-left:12px;}#plans #comparison-table th,#plans #comparison-table td{padding:11px 10px;}#plans #comparison-table thead th{padding:18px 11px;}#plans #comparison-table thead th.col-3{padding-top:15px;}#plans #comparison-table .compare-price{font-size:29px;}#plans #comparison-table .compare-tier{font-size:15px;}#plans #comparison-table.paid-only{min-width:617px;}#comparison-table.paid-only col:not(.feature-col){width:153px;}#plans .compare-heading{gap:12px;} .bubble-compare-controls{gap:10px;}}
+</style><style id="comparison-reveal-style">#plans .compare-reveal{display:flex;justify-content:center;margin:28px 0 0}#plans .compare-reveal .bubble-compare-toggle{display:inline-flex;align-items:center;justify-content:center;gap:18px;padding:14px 25px;min-height:52px;border:1px solid #235b9b;border-radius:10px;background:white;color:#235b9b;font-size:16px;font-weight:700;transition:background .2s}#plans .compare-reveal .bubble-compare-toggle:hover{background:#eef5fc}#plans .compare-chevron{font-size:22px;line-height:1;transition:transform .2s}#plans [aria-expanded=true] .compare-chevron{transform:rotate(180deg)}#plans #comparison-panel .compare-heading{margin:28px 0 20px}#plans #comparison-panel[hidden]{display:none!important}</style><style id="app-first-onboarding-style">
+.first-use{max-width:740px;margin:20px auto 0;color:var(--muted);font-size:14px;line-height:1.5;scroll-margin-top:115px}.first-use>p:first-child{font-size:15px}.first-use strong{color:var(--navy)}.onboard-steps{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 12px;margin:10px 0}.onboard-steps>span:not(.step-arrow){display:inline-flex;align-items:center;gap:6px;font-weight:650;color:var(--navy)}.onboard-steps b{display:inline-grid;place-items:center;width:23px;height:23px;border:1px solid #c9d9e9;background:#fff;border-radius:50%;font-size:12px}.onboard-steps a{text-decoration:underline;text-underline-offset:3px}.step-arrow{color:#8a9caf}.first-use-note{max-width:610px;margin:0 auto;font-size:13px;line-height:1.55}.plan-onboard-note{text-align:center;color:var(--muted);font-size:14px;margin:18px auto 4px;max-width:760px}.float-download .float-subtitle{font-size:16px}@media(max-width:680px){.first-use{margin-top:18px}.onboard-steps{gap:7px 8px;font-size:12px}.onboard-steps b{width:19px;height:19px;font-size:10px}.first-use-note{font-size:12px}.float-download .float-subtitle{font-size:13px}}
+</style></head><body>
+<div class="topline">Built in India · Incubated at IIM Lucknow EIC</div><header class="nav"><div class="wrap"><a aria-label="Tijori.ai home" class="brand" href="#top"><img alt="Tijori.ai" height="46" src="/assets/tijori-logo.webp" width="157"/></a><nav aria-label="Main navigation" class="navlinks"><a href="#how">How it works</a><a href="#categories">What you can organise</a><a href="#privacy">Privacy</a><a href="#plans">Plans</a><a href="#start-here">Get started</a></nav><a class="btn" href="https://app.tijori.in/">Log in on web →</a></div></header>
+<main id="top"><section class="hero"><div class="wrap hero-layout"><div><div class="kicker"><b>✦</b> Your family's digital Tijori</div><h1>Everything your family needs to know.<br/><span>In one place.</span></h1><p class="lead">Tijori.ai helps families organise important documents, assets, contacts, instructions and reminders — so loved ones are not left searching when life becomes urgent.</p><div class="actions"><a class="btn" href="https://app.tijori.in/">Log in on web →</a><a class="btn secondary" href="#how">See how it works <span>↓</span></a></div><div class="first-use" id="start-here"><p><strong>New to Tijori.ai?</strong> Start on your Android phone.</p><div class="onboard-steps"><span><b>1</b> <a href="https://play.google.com/store/apps/details?id=ai.tijori.tijori" rel="noopener" target="_blank">Install the app</a></span><span aria-hidden="true" class="step-arrow">→</span><span><b>2</b> Create your account</span><span aria-hidden="true" class="step-arrow">→</span><span><b>3</b> <a href="https://app.tijori.in/">Log in on web</a></span></div><p class="first-use-note">Scan the floating QR code to install. New users get a 60-day free trial. Web access requires an account created in the app; link your computer using your phone.</p></div><div class="trust"><span>34 life categories</span><span>You choose who joins</span><span>For you and your extended family</span></div></div><div class="hero-clean-panel"><div class="hero-proof-badge"><span aria-hidden="true" class="dots"><span></span><span></span><span></span></span><span>Built for families who want clarity, privacy and continuity</span></div><div class="hero-copy-main"><h2>You know where your family’s information is.<br/><span>Your family should too.</span></h2><p>From insurance policies and property papers to relatives, emergency contacts, traditions and next steps, Tijori.ai keeps what matters organised in one private family support system.</p></div><div class="hero-meta"><span>Private by design</span><span>You choose who joins</span><span>Multi-generational support</span></div><div class="hero-glimpse"><article><b>Find it fast</b><strong>Insurance, property, savings and documents</strong><p>Keep the record, proof, nominee and contact together so no one has to hunt across folders and WhatsApp chats.</p></article><article><b>Know what to do</b><strong>Kya Hai · Kya Karna Hai · Kaun Karega · Kab</strong><p>Give each important record the next action, responsible person and timing, so your family can act with confidence.</p></article><article><b>Stay connected</b><strong>Support children, parents and extended family</strong><p>Add the people who need to know to your family, across households and cities. Each family sees only its own records.</p></article></div></div></div></section>
+<div class="benefitbar"><div class="wrap"><div class="item"><span class="roundicon">📂</span><div><strong>Find what matters</strong><small>Documents and information in one place</small></div></div><div class="item"><span class="roundicon">✓</span><div><strong>Know what to do</strong><small>Clear instructions, people and dates</small></div></div><div class="item"><span class="roundicon">🤝</span><div><strong>Stay connected</strong><small>Across households and generations</small></div></div></div></div>
+<section class="section" id="why"><div class="wrap"><div class="heading"><div class="eyebrow">Why every family needs a Tijori</div><h2>Life is easier when everyone<br/>has the right information.</h2><p class="sub">A document is useful only when the right person can find it and knows what to do with it.</p></div><div class="three"><article class="problem"><span class="roundicon">🏥</span><h3>Someone is in hospital.</h3><p>Can your family find the insurance policy, doctor’s number and claim instructions without calling you?</p><div class="answer">With Tijori: family members you’ve added can find the record and next step.</div></article><article class="problem"><span class="roundicon">🏠</span><h3>You own assets in many places.</h3><p>Does your family know about the old deposit, the property papers and whom to contact?</p><div class="answer">With Tijori: record the asset, proof, contact and action together.</div></article><article class="problem"><span class="roundicon">💛</span><h3>Your children live away.</h3><p>Can they support their parents and preserve the recipes, stories and wishes that make your family unique?</p><div class="answer">With Tijori: each household keeps its own family, and you can belong to more than one.</div></article></div></div></section>
+<section class="section bluewash" id="how"><div class="wrap"><div class="heading"><div class="eyebrow">Four simple questions. Every record.</div><h2>Not just a place to store files.<br/>A place to know what to do.</h2><p class="sub">Try a real-life example. See how a document becomes something your family can act on.</p></div><div aria-label="Choose an example" class="tabs" id="scenario-tabs"></div><div class="scenario"><div class="scenario-text"><h3 id="sc-heading"></h3><p id="sc-story"></p><div class="result" id="sc-result"></div><div class="mini-steps"><div><b>1. Add</b>Record the information.</div><div><b>2. Guide</b>Write the next step.</div><div><b>3. Share</b>Add the family members who need it.</div></div></div><div class="app"><div class="app-top"><strong>Family record</strong><span>Interactive example</span></div><div class="app-body"><div class="app-label" id="sc-category"></div><div class="app-title"><span class="symbol" id="sc-icon"></span><div><strong id="sc-title"></strong><small>Sample information only</small></div></div><div class="fields" id="sc-fields"></div></div><div class="app-bottom"><span id="sc-shared"></span><span class="safe-label">🔒 Encrypted on your device</span></div></div></div></div></section>
+<section class="section" id="categories"><div class="wrap"><div class="heading"><div class="eyebrow">34 categories · 6 areas of life</div><h2>One Tijori for your whole life.</h2><p class="sub">From a bank deposit to a family recipe, everything has its own place. Search or select a category to explore. Base includes 9 of them, Premium 24 and Super Premium all 34.</p></div><div class="categorytools"><div aria-label="Filter categories" class="tabs" id="category-tabs"></div><label class="search"><span aria-hidden="true">⌕</span><input aria-label="Search categories" id="category-search" placeholder="Find insurance, property…" type="search"/></label></div><div class="catgroups" id="catgroups"></div><div aria-live="polite" class="category-note" id="category-note">Select any category to see what you could organise in it.</div></div></section>
+<section class="section bluewash" id="family"><div class="wrap"><div class="family-layout"><div><div class="eyebrow">Your family is more than one household</div><h2>Connected families.<br/>Separate privacy.</h2><p class="sub">Support your parents, your spouse’s parents and your children — even when everyone lives in different cities or countries.</p><div class="checklines"><div>Each household keeps its own Tijori.</div><div>Add people to a family to share its records with them.</div><div>Keep separate families for separate circles. Each sees only its own records.</div></div></div><figure class="family-figure"><div class="households"><div class="household"><span class="em">👵 👴</span><b>Meera’s parents</b><small>Pune · Their own Tijori</small></div><div class="household"><span class="em">👵 👴</span><b>Arjun’s parents</b><small>Nashik · Their own Tijori</small></div></div><div aria-hidden="true" class="sharing-arrows"><span></span><span></span></div><div class="family-center"><b>Meera &amp; Arjun</b><small>Mumbai · Their own family Tijori</small></div><div class="family-down">↓</div><div class="family-next"><b>Next generation</b> · selected stories, wishes &amp; records</div><figcaption class="family-caption">Illustrative sharing, not automatic access or ownership transfer.</figcaption></figure></div>
+<details class="legacy"><summary><span>Explore how information can travel across four generations</span></summary><div class="legacy-body"><p class="muted">Choose an example and follow how knowledge can be handed down from one family member to another. Sharing information is not the same as legally transferring an asset.</p><div class="tabs" id="legacy-tabs" style="margin-top:16px"></div><div class="legacy-grid" id="legacy-grid"></div><div class="legacy-controls"><button class="btn secondary" id="legacy-prev" type="button">← Previous</button><button class="btn" id="legacy-next" type="button">Next generation →</button><button class="quiz-reset" id="legacy-reset" type="button">Start again</button></div><div aria-live="polite" class="legacy-status" id="legacy-status"></div></div></details></div></section>
+<section class="section privacy" id="privacy"><div class="wrap"><div class="eyebrow">Trust &amp; privacy</div><h2>Close as a family.<br/>Private by choice.</h2><p class="sub">The information belongs to your family. You decide who should have access.</p><div class="three"><article class="privacy-card"><span class="roundicon">🔐</span><h3>Encrypted on your device</h3><p>Your records and files are encrypted on your phone or computer before they are saved. We store only the encrypted copy and cannot read it.</p></article><article class="privacy-card"><span class="roundicon">👤</span><h3>You choose who sees what</h3><p>Your records stay private until you add someone to your family. Everyone in a family can see its records, so you decide who joins.</p></article><article class="privacy-card"><span class="roundicon">◇</span><h3>Paid for by subscriptions</h3><p>No ads. We don't sell your data and we don't sell financial products.</p></article></div><p class="privacy-foot">To run the service we can see your account details, your plan, which categories you use, and how many records and how much storage you use, but not what your records say. <a href="https://tijori.ai/privacy">Read our privacy policy</a>.</p></div></section>
+<section class="section" id="readiness"><div class="wrap quiz-layout"><div><div class="eyebrow">A 30-second family readiness check</div><h2>Would your family know what to do?</h2><p class="sub">Tick each statement that is true for your family today. No personal details required. This is a simple self-check, not a formal risk assessment.</p><div class="actions"><a class="btn secondary" href="mailto:founder@tijori.ai?subject=Free%20family%20readiness%20walkthrough">Get a free guided walkthrough →</a></div></div><div class="quiz"><div class="quiz-head"><div><span class="app-label">Your readiness checklist</span><br/><strong id="score">0 / 5</strong></div><button class="quiz-reset" id="quiz-reset" type="button">Reset</button></div><div aria-label="Checklist completion" aria-valuemax="5" aria-valuemin="0" aria-valuenow="0" class="progress" role="progressbar"><span id="progress-fill"></span></div><div id="quiz-items"><label><input type="checkbox"/>My family knows where my insurance documents are.</label><label><input type="checkbox"/>Someone knows about all my major assets and loans.</label><label><input type="checkbox"/>Emergency contacts are easy to find.</label><label><input type="checkbox"/>Important renewals and next steps are recorded.</label><label><input type="checkbox"/>I have shared the right information with the right people.</label></div><p aria-live="polite" class="quiz-result" id="quiz-result">Start with one urgent record, such as your health insurance.</p></div></div></section>
+<section class="section bluewash" id="plans"><div class="wrap"><div class="heading"><div class="eyebrow">60-day free trial · Three annual plans</div><h2>Try Tijori.ai free for 60 days.</h2><p class="sub">New users can explore 24 categories for 60 days at ₹0. After your trial, choose one of the three annual plans.</p></div><div class="plans newplans"><article class="plan newplan"><span class="plan-kicker">For new sign-ups</span><h3>Free trial</h3><div class="price">₹0<small>/ 60 days</small></div><ul><li>24 categories</li><li>2 family members</li><li>2 families</li></ul><a class="btn secondary" href="https://play.google.com/store/apps/details?id=ai.tijori.tijori" rel="noopener" target="_blank">Start trial in app</a></article><article class="plan newplan"><span class="plan-kicker">Everyday essentials</span><h3>Base</h3><div class="price">₹99<small>/ year</small></div><ul><li>9 categories</li><li>4 family members</li><li>1 family</li></ul></article><article class="plan newplan premium-plan"><span class="plan-kicker">More room for family life</span><h3>Premium</h3><div class="price">₹999<small>/ year</small></div><ul><li>24 categories</li><li>6 family members</li><li>2 families</li></ul></article><article class="plan newplan"><span class="plan-kicker">The most comprehensive plan</span><h3>Super Premium</h3><div class="price">₹4,999<small>/ year</small></div><ul><li>All 34 categories</li><li>8 family members</li><li>4 families</li></ul></article></div><p class="plan-onboard-note">New to Tijori.ai? Install the Android app and create your account to start your trial. Already registered? <a class="textlink" href="https://app.tijori.in/">Log in on web</a>.</p><div class="compare-reveal"><button aria-controls="comparison-panel" aria-expanded="false" class="bubble-compare-toggle" id="compare-toggle" type="button">See full comparison<span aria-hidden="true" class="compare-chevron">⌄</span></button></div><div hidden="" id="comparison-panel"><div class="compare-heading"><div><h3>Compare all features</h3><p class="muted small">See exactly what’s included in each plan.</p></div><div class="bubble-compare-controls"><label class="paid-toggle"><input id="paid-only" type="checkbox"/> Show paid plans only</label></div></div><p class="swipe-hint small muted">Swipe sideways to compare every plan.</p><div aria-label="Scrollable plan comparison" class="comparison-scroll" role="region" tabindex="0"><table id="comparison-table"><caption class="sr-only">Full Tijori.ai plan comparison</caption><colgroup><col class="feature-col"/><col class="col-1"/><col class="col-2"/><col class="col-3"/><col class="col-4"/></colgroup><thead><tr><th scope="col"><div class="feature-head">Plan features</div><small>Compare what matters to you</small></th><th class="col-1 trial" scope="col"><div class="plan-heading"><span class="bubble-plan-label">TRIAL</span><span class="compare-tier">Free trial</span><strong class="compare-price">₹0</strong><span class="compare-period">for 60 days</span><a class="compare-cta" href="https://play.google.com/store/apps/details?id=ai.tijori.tijori" rel="noopener" target="_blank">Start trial in app</a></div></th><th class="col-2 base" scope="col"><div class="plan-heading"><span class="bubble-plan-label">ANNUAL</span><span class="compare-tier">Base</span><strong class="compare-price">₹99</strong><span class="compare-period">per year</span></div></th><th class="col-3 premium" scope="col"><div class="plan-heading"><span class="bubble-recommended">RECOMMENDED</span><span class="compare-tier">Premium</span><strong class="compare-price">₹999</strong><span class="compare-period">per year</span></div></th><th class="col-4 super" scope="col"><div class="plan-heading"><span class="bubble-plan-label">ANNUAL</span><span class="compare-tier">Super Premium</span><strong class="compare-price">₹4,999</strong><span class="compare-period">per year</span></div></th></tr></thead><tbody class="feature-group"><tr class="group-row"><th scope="rowgroup">Plan essentials</th><td aria-hidden="true" class="col-1"></td><td aria-hidden="true" class="col-2"></td><td aria-hidden="true" class="col-3"></td><td aria-hidden="true" class="col-4"></td></tr><tr class="feature-row"><th scope="row">Categories</th><td class="col-1"><strong>24</strong><small class="cell-detail">Premium categories</small></td><td class="col-2">9</td><td class="col-3">24</td><td class="col-4"><strong>All 34</strong></td></tr><tr class="feature-row"><th scope="row">Records per category</th><td class="col-1"><span class="unlimited"> No limit</span></td><td class="col-2"><span class="unlimited"> No limit</span></td><td class="col-3"><span class="unlimited"> No limit</span></td><td class="col-4"><span class="unlimited"> No limit</span></td></tr><tr class="feature-row"><th scope="row">Total storage</th><td class="col-1">300 MB</td><td class="col-2">100 MB</td><td class="col-3">1 GB</td><td class="col-4">2 GB</td></tr></tbody><tbody class="feature-group"><tr class="group-row"><th scope="rowgroup">Family &amp; sharing</th><td aria-hidden="true" class="col-1"></td><td aria-hidden="true" class="col-2"></td><td aria-hidden="true" class="col-3"></td><td aria-hidden="true" class="col-4"></td></tr><tr class="feature-row"><th scope="row">Family members</th><td class="col-1">2</td><td class="col-2">4</td><td class="col-3">6</td><td class="col-4">8</td></tr><tr class="feature-row"><th scope="row">Families</th><td class="col-1">2</td><td class="col-2">1</td><td class="col-3">2</td><td class="col-4">4</td></tr><tr class="feature-row"><th scope="row">Trusted contacts</th><td class="col-1">3</td><td class="col-2">3</td><td class="col-3">10</td><td class="col-4">20</td></tr></tbody><tbody class="feature-group"><tr class="group-row"><th scope="rowgroup">Stay organised</th><td aria-hidden="true" class="col-1"></td><td aria-hidden="true" class="col-2"></td><td aria-hidden="true" class="col-3"></td><td aria-hidden="true" class="col-4"></td></tr><tr class="feature-row"><th scope="row">Reminders per category</th><td class="col-1">10</td><td class="col-2">3</td><td class="col-3">10</td><td class="col-4">20</td></tr><tr class="feature-row"><th scope="row">Tags per category</th><td class="col-1">5</td><td class="col-2">0</td><td class="col-3">5</td><td class="col-4">10</td></tr></tbody><tbody class="feature-group"><tr class="group-row"><th scope="rowgroup">Tools &amp; convenience</th><td aria-hidden="true" class="col-1"></td><td aria-hidden="true" class="col-2"></td><td aria-hidden="true" class="col-3"></td><td aria-hidden="true" class="col-4"></td></tr><tr class="feature-row"><th scope="row">Voice notes</th><td class="col-1"><span aria-label="Included" class="feature-yes" role="img">✓</span></td><td class="col-2"><span aria-label="Not included" class="feature-no" role="img">—</span></td><td class="col-3"><span aria-label="Included" class="feature-yes" role="img">✓</span></td><td class="col-4"><span aria-label="Included" class="feature-yes" role="img">✓</span></td></tr><tr class="feature-row"><th scope="row">Search</th><td class="col-1"><span aria-label="Included" class="feature-yes" role="img">✓</span></td><td class="col-2"><span aria-label="Not included" class="feature-no" role="img">—</span></td><td class="col-3"><span aria-label="Included" class="feature-yes" role="img">✓</span></td><td class="col-4"><span aria-label="Included" class="feature-yes" role="img">✓</span></td></tr><tr class="feature-row"><th scope="row">Link a record to other categories</th><td class="col-1">Up to 5</td><td class="col-2"><span aria-label="Not included" class="feature-no" role="img">—</span></td><td class="col-3">Up to 5</td><td class="col-4"><span class="unlimited"> No limit</span></td></tr><tr class="feature-row"><th scope="row">Print / PDF</th><td class="col-1"><span aria-label="Included" class="feature-yes" role="img">✓</span></td><td class="col-2"><span aria-label="Included" class="feature-yes" role="img">✓</span></td><td class="col-3"><span aria-label="Included" class="feature-yes" role="img">✓</span></td><td class="col-4"><span aria-label="Included" class="feature-yes" role="img">✓</span></td></tr></tbody><tfoot><tr><th scope="row">Ready to get started?<small>Register in Android app</small></th><td class="col-1"><a class="compare-cta" href="https://play.google.com/store/apps/details?id=ai.tijori.tijori" rel="noopener" target="_blank">Start trial in app</a></td><td class="col-2"></td><td class="col-3"></td><td class="col-4"></td></tr></tfoot></table></div></div><p class="plan-note">New users get Premium free for 60 days. Before the trial ends, choose Base, Premium or Super Premium to keep everything you added. If you don't, records and files beyond the small free allowance become view-only for 30 days. You can download them or subscribe during that time. After that, they are permanently deleted. Paid prices are per year.</p><div class="actions"><a class="textlink" href="mailto:founder@tijori.ai?subject=Help%20choosing%20a%20Tijori.ai%20plan">Need help choosing a plan? Talk to us →</a></div></div></section>
+<section class="section" id="faq"><div class="wrap faq"><div class="heading"><div class="eyebrow">Your questions, answered</div><h2>Before you begin.</h2></div><details><summary>Where should my family start?</summary><p>Pick one record someone else may need urgently, such as a health policy. Add the insurer’s number, write the first step to take and share it with the person who would help at admission.</p></details><details><summary>Can I support my parents and my spouse’s parents?</summary><p>Yes. Each household keeps its own family in Tijori, and can add you to it. You can belong to more than one family.</p></details><details><summary>Does sharing with my daughter give her spouse access?</summary><p>Only people you add to a family can see its records. Your daughter's spouse sees them only if you add them too.</p></details><details><summary>What does encryption cover?</summary><p>Your records and files are encrypted on your phone or computer before they are saved, and we store only the encrypted copy. To run the service we can see your account details, your plan, which categories you use, and how many records and how much storage you use, but not what your records say. <a class="textlink" href="https://tijori.ai/privacy">Read our privacy policy</a>.</p></details><details><summary>What does the 100-year vision mean?</summary><p>It is the horizon we use when designing for family handovers. The annual plans above describe the current subscription options; the 100-year horizon is not a service guarantee.</p></details><details><summary>Which plan should I choose?</summary><p>New sign-ups can start with the 60-day free trial. Base offers 9 categories for ₹99/year, Premium offers 24 for ₹999/year, and Super Premium offers all 34 categories for ₹4,999/year. See the comparison above for exact limits.</p></details><details><summary>What happens in a free family readiness session?</summary><p>Bring a question such as “Could my family find the policy during an emergency?” We walk through a sample record, its next step and the people who need access. Email us to arrange a time.</p></details><details><summary>Is Tijori.ai the same as Google Drive or a digital locker?</summary><p>Tijori.ai is designed to connect records with people, actions and reminders. A file is only one part of a family record; the other parts explain what to do with it and whom to involve.</p></details><details><summary>Does Tijori.ai transfer ownership of my assets?</summary><p>No. Organising and sharing information does not change legal ownership, nominations or succession rights. Follow the applicable legal process for those decisions.</p></details><details><summary>How do I create an account and use Tijori.ai on the web?</summary><p>First, <a class="textlink" href="https://play.google.com/store/apps/details?id=ai.tijori.tijori" rel="noopener" target="_blank">install Tijori.ai on Android</a> using Google Play or the floating QR code. Create your account in the app. Then open <a class="textlink" href="https://app.tijori.in/">app.tijori.in</a> on your computer and link it to your phone using the QR code shown on the web login screen. You cannot create a new account directly on the web.</p></details></div></section>
+<section class="finale"><div class="wrap final-layout"><div><div class="eyebrow">Our 100-year design vision</div><h2>Your real Tijori is the knowledge you leave with your family.</h2><p class="sub">Give your loved ones more than assets. Give them the clarity and confidence to carry your care forward.</p><div class="actions"><a class="btn" href="https://app.tijori.in/">Log in on web →</a><a class="btn secondary" href="#plans">Explore plans</a></div><p class="small muted" style="margin-top:16px">Designed for generations. The 100-year horizon is a vision, not a service guarantee.</p></div><figure class="final-photo"><img alt="An older couple reaching out to the next generation" loading="lazy" src="/assets/family.webp"/></figure></div></section>
+</main><footer class="foot"><div class="wrap"><div><strong>Tijori.ai</strong><p class="small">Strategy Shastra Innovations Pvt. Ltd. · Founded by Prashant Dhonde<br/>Incubated at IIM Lucknow EIC</p></div><div class="small"><a href="mailto:founder@tijori.ai">founder@tijori.ai</a><br/><a href="https://tijori.ai/privacy">Privacy policy</a></div><div class="small"><a href="https://www.youtube.com/watch?v=m18mM-0BJAI" rel="noopener" target="_blank">Family support video ↗</a><br/><a href="https://www.youtube.com/watch?v=3Y46UBKJBuk" rel="noopener" target="_blank">Assets &amp; legacy video ↗</a></div></div></footer><div class="mobile-cta"><a class="btn secondary" href="#plans">View plans</a><a class="btn" href="https://app.tijori.in/">Log in on web →</a></div>
+<aside aria-label="Get the Tijori.ai Android app" class="float-download" id="floating-app-download"><a aria-label="Install Tijori.ai on Android and create your account" class="float-link" href="https://play.google.com/store/apps/details?id=ai.tijori.tijori" rel="noopener" target="_blank"><span class="float-copy"><span class="float-title">Get the Android app</span><span class="float-subtitle">Install app · Create account</span></span><span class="float-qr"><img alt="Scan to download Tijori.ai" height="1000" src="/assets/play-store-qr.svg" width="1000"/></span></a></aside>
+</body></html>
