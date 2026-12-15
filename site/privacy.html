@@ -35,7 +35,8 @@
   header.top { position: sticky; top: 0; z-index: 10; background: rgba(17, 31, 68, 0.95); color: #fff; }
   header.top .bar { max-width: 1080px; margin: 0 auto; padding: 0 20px; display: flex; align-items: center; gap: 16px; height: 64px; }
   .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 19px; text-decoration: none; color: #fff; }
-  .logo svg { width: 30px; height: 30px; }
+  .logo { background: #FBF7EE; border-radius: 10px; padding: 4px 10px; }
+  .logo img { display: block; width: 136px; height: auto; }
   .top nav { margin-left: auto; display: flex; gap: 10px; }
   .top nav a { color: #fff; text-decoration: none; font-weight: 600; font-size: 15px; padding: 8px 12px; border-radius: 10px; }
   .top nav a:hover { background: rgba(255,255,255,0.1); }
@@ -90,8 +91,7 @@
 <header class="top">
   <div class="bar">
     <a class="logo" href="/" aria-label="Tijori.ai home">
-      <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4B60E3"/><path d="M20 28v-6a12 12 0 0124 0v6" fill="none" stroke="#fff" stroke-width="5"/><rect x="14" y="28" width="36" height="24" rx="5" fill="#fff"/><circle cx="32" cy="40" r="4" fill="#4B60E3"/></svg>
-      Tijori.ai
+      <img src="/assets/tijori-logo.webp" alt="Tijori.ai" width="136" height="40">
     </a>
     <nav aria-label="Main">
       <a href="https://app.tijori.in/">Sign in on the web</a>
