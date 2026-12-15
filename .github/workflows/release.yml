@@ -211,11 +211,18 @@ jobs:
             echo "The server isn't started yet (start_app = false): revision registered only."
             exit 0
           fi
-          aws ecs wait services-stable --cluster "$NAME" --services "$NAME"
-          # A failed deployment rolls back and still ends "stable": check which won.
-          read -r RUNNING STATE <<<"$(aws ecs describe-services --cluster "$NAME" --services "$NAME" \
-            --query 'services[0].deployments[?status==`PRIMARY`] | [0].[taskDefinition,rolloutState]' \
-            --output text)"
+          # Wait until the rollout has finished (up to 12 minutes, inside the
+          # job's 20). "Stable" alone isn't enough: ECS can report the service
+          # stable while the rollout is still IN_PROGRESS, which looked like a
+          # failed deploy.
+          # A failed deployment rolls back, so also check which revision won.
+          for _ in $(seq 1 48); do
+            read -r RUNNING STATE <<<"$(aws ecs describe-services --cluster "$NAME" --services "$NAME" \
+              --query 'services[0].deployments[?status==`PRIMARY`] | [0].[taskDefinition,rolloutState]' \
+              --output text)"
+            [ "$STATE" != "IN_PROGRESS" ] && break
+            sleep 15
+          done
           if [ "$RUNNING" != "$ARN" ] || [ "$STATE" != "COMPLETED" ]; then
             echo "Deployment of $SHA failed: ECS kept $RUNNING ($STATE)."
             exit 1
