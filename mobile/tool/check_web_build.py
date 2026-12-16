@@ -9,7 +9,8 @@ Every web address in the built files must be either:
   below, each with where it comes from), or
 - one of Flutter's two built-in Google addresses — the graphics engine and
   the fallback fonts — and then only while the build overrides them
-  (useLocalCanvasKit, and a local fontFallbackBaseUrl).
+  (useLocalCanvasKit, and a local fontFallbackBaseUrl), or
+- a link the user clicks to open in a new tab (listed below).
 
 Anything else fails the build. The website's Content Security Policy
 (ADR-008 Part 3) then enforces the same rule in the browser.
@@ -41,6 +42,15 @@ MESSAGE_LINKS = {
     "http://127.0.0.1:8000",  # development API default (main.dart)
 }
 
+# Links on the sign-in page (lib/widgets/web_sign_in_layout.dart) that open
+# in a new tab only when the user clicks them (noopener, noreferrer); the
+# page never fetches them. Exact addresses: any other link still fails.
+CLICKED_LINKS = {
+    "https://play.google.com/store/apps/details?id=ai.tijori.tijori",
+    "https://tijori.ai/",
+    "https://tijori.ai/privacy",
+}
+
 # Flutter's defaults, allowed only while overridden in flutter_bootstrap.js.
 ENGINE_DEFAULTS = {
     "https://www.gstatic.com/flutter-canvaskit": '"useLocalCanvasKit":true',
@@ -58,7 +68,7 @@ def check(build: Path) -> list[str]:
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         for url in sorted(set(URL.findall(text))):
-            if url in MESSAGE_LINKS:
+            if url in MESSAGE_LINKS or url in CLICKED_LINKS:
                 continue
             override = ENGINE_DEFAULTS.get(url)
             if override is not None:
