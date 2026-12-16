@@ -7,7 +7,7 @@
 <meta name="description" content="How Tijori.ai collects, uses, stores and protects personal data, and how you can control it.">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#111F44">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23263A74'/%3E%3Cpath d='M20 28v-6a12 12 0 0124 0v6' fill='none' stroke='%23fff' stroke-width='5'/%3E%3Crect x='14' y='28' width='36' height='24' rx='5' fill='%23fff'/%3E%3Ccircle cx='32' cy='40' r='4' fill='%23263A74'/%3E%3C/svg%3E">
+<link rel="icon" href="/assets/favicon.png" type="image/png">
 <style>
   :root {
     --brand: #1C2435;
@@ -32,15 +32,21 @@
   a { color: var(--accent-ink); }
   .wrap { max-width: 860px; margin: 0 auto; padding: 0 20px; }
 
-  header.top { position: sticky; top: 0; z-index: 10; background: rgba(17, 31, 68, 0.95); color: #fff; }
-  header.top .bar { max-width: 1080px; margin: 0 auto; padding: 0 20px; display: flex; align-items: center; gap: 16px; height: 64px; }
-  .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 19px; text-decoration: none; color: #fff; }
-  .logo { background: #FBF7EE; border-radius: 10px; padding: 4px 10px; }
-  .logo img { display: block; width: 136px; height: auto; }
-  .top nav { margin-left: auto; display: flex; gap: 10px; }
-  .top nav a { color: #fff; text-decoration: none; font-weight: 600; font-size: 15px; padding: 8px 12px; border-radius: 10px; }
-  .top nav a:hover { background: rgba(255,255,255,0.1); }
-  .top nav a.solid { background: #fff; color: var(--hero-1); }
+  /* Header: same as the landing page (site/index.html). */
+  header.top { position: sticky; top: 0; z-index: 10; background: #ffffffed; backdrop-filter: blur(14px); border-bottom: 1px solid #dce5ef; font-family: Inter, "Segoe UI", Arial, sans-serif; line-height: 1.55; }
+  header.top .bar { width: min(1220px, 100% - 72px); margin: auto; display: flex; align-items: center; justify-content: space-between; gap: 20px; height: 74px; }
+  .brand img { display: block; width: 157px; height: auto; }
+  .navlinks { display: flex; gap: 17px; align-items: center; font-size: 14px; font-weight: 650; }
+  .navlinks a { color: #142d47; text-decoration: none; }
+  .navbtn { display: inline-flex; align-items: center; justify-content: center; min-height: 43px; padding: 9px 17px; border-radius: 10px; background: #102b4d; color: #fff; font-weight: 700; font-size: 15px; text-decoration: none; transition: background .18s; }
+  .navbtn:hover { background: #244e7d; }
+  @media (max-width: 1020px) { header.top .bar { width: min(100% - 48px, 1220px); } .navlinks { gap: 15px; } }
+  @media (max-width: 760px) {
+    header.top .bar { width: calc(100% - 36px); height: 62px; }
+    .brand img { width: 128px; }
+    .navlinks { display: none; }
+    .navbtn { font-size: 13px; min-height: 39px; padding: 8px 12px; }
+  }
   a:focus-visible { outline: 3px solid #FFD0B3; outline-offset: 2px; }
 
   .hero { background: linear-gradient(135deg, var(--hero-1), var(--hero-2)); color: #fff; padding: 48px 0 40px; }
@@ -74,7 +80,6 @@
   footer a { color: var(--ink); font-weight: 600; text-decoration: none; }
 
   @media (max-width: 640px) {
-    .top nav a:not(.solid) { display: none; }
     .toc ol { columns: 1; }
   }
   @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
@@ -90,13 +95,15 @@
 
 <header class="top">
   <div class="bar">
-    <a class="logo" href="/" aria-label="Tijori.ai home">
-      <img src="/assets/tijori-logo.webp" alt="Tijori.ai" width="136" height="40">
-    </a>
-    <nav aria-label="Main">
-      <a href="https://app.tijori.in/">Sign in on the web</a>
-      <a class="solid" href="https://play.google.com/store/apps/details?id=ai.tijori.tijori">Get the app</a>
+    <a class="brand" href="/" aria-label="Tijori.ai home"><img src="/assets/tijori-logo.webp" alt="Tijori.ai" width="157" height="46"></a>
+    <nav aria-label="Main navigation" class="navlinks">
+      <a href="/#how">How it works</a>
+      <a href="/#categories">What you can organise</a>
+      <a href="https://tijori.ai/privacy" aria-current="page">Privacy</a>
+      <a href="/#plans">Plans</a>
+      <a href="/#start-here">Get started</a>
     </nav>
+    <a class="navbtn" href="https://app.tijori.in/">Log in on web →</a>
   </div>
 </header>
 
