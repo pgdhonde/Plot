@@ -34,7 +34,7 @@ from app.core.db import SessionLocal, init_db
 from app.models import Partner, User
 from app.services.account_deletion import delete_account
 from app.services.audit import record_event
-from app.services import consent_ledger, partner_shares, support
+from app.services import consent_ledger, partner_firms, partner_shares, support
 from app.services.categories import CATEGORY_IDS
 from app.services.partner_inbox import run_upkeep
 from app.services.partners import (
@@ -113,6 +113,27 @@ def main(argv: list[str] | None = None) -> int:
 
     revoke = sub.add_parser("revoke-partner")
     revoke.add_argument("partner_id")
+    revoke.add_argument("--firm", help="ADR-017 slice 4: switch off only this Firm-Id "
+                        "behind the portal partner_id, for good")
+
+    # ADR-017 slice 4: firms behind a partner portal.
+    portal = sub.add_parser(
+        "set-partner-portal",
+        help="mark a partner as a portal; set the address its firms' keys are fetched from "
+        "(confirm the address with the partner team by phone first)",
+    )
+    portal.add_argument("partner_id")
+    portal.add_argument("--key-url", required=True,
+                        help="https address; Tijori fetches <key-url>/<firm id>/keys")
+    assign = sub.add_parser(
+        "assign-portal-data",
+        help="once, at the upgrade: move what the portal did before firms to its one firm",
+    )
+    assign.add_argument("partner_id", help="the portal")
+    assign.add_argument("--firm-id", required=True)
+    assign.add_argument("--firm-name", required=True)
+    assign.add_argument("--firm-type", required=True,
+                        help=f"one of: {', '.join(sorted(partner_firms.FIRM_KINDS))}")
 
     sub.add_parser("send-reminders", help="send today's email summaries (safe to re-run)")
     sub.add_parser(
@@ -193,7 +214,10 @@ def main(argv: list[str] | None = None) -> int:
             print("Store the API key in the partner's secret manager now; it is not shown again.")
         elif args.command == "list-partners":
             for p in db.scalars(select(Partner)).all():
-                print(f"{p.id}  {p.status:8}  {p.kind:10}  {p.name}  {p.allowed_categories}")
+                where = (f"  firm {p.external_id} of {p.parent_id}" if p.parent_id
+                         else f"  portal, keys from {p.key_url}" if p.key_url else "")
+                print(f"{p.id}  {p.status:8}  {p.kind:10}  {p.name}  "
+                      f"{p.allowed_categories}{where}")
         elif args.command == "send-reminders":
             result = send_daily_summaries(db)
             print(f"sent {result['sent']}, skipped {result['skipped']}, failed {result['failed']}")
@@ -294,6 +318,41 @@ def main(argv: list[str] | None = None) -> int:
                          {"reason": args.reason.strip()[:200]})
             print(f"new Tijori ID: {format_tijori_id(handle.handle)} "
                   "(the old one stopped working)")
+        elif args.command == "revoke-partner" and args.firm:
+            firm = db.scalars(select(Partner).where(
+                Partner.parent_id == args.partner_id, Partner.external_id == args.firm,
+            )).first()
+            if firm is None:
+                print("no such firm behind that portal", file=sys.stderr)
+                return 1
+            ended = partner_firms.disable_firm(db, firm, by="tijori_team")
+            print(f"firm {args.firm} switched off for good ({ended} active shares ended)")
+        elif args.command == "set-partner-portal":
+            partner = db.get(Partner, args.partner_id)
+            if partner is None:
+                print("not found", file=sys.stderr)
+                return 1
+            try:
+                url = partner_firms.check_key_url(args.key_url)
+                old = partner_firms.set_portal(db, partner, url)
+            except partner_firms.KeyUrlError as e:
+                print(f"{e}; nothing changed", file=sys.stderr)
+                return 1
+            print(f"{partner.name} is a portal; firm keys come from {url}/<firm id>/keys"
+                  + (f" (was {old})" if old and old != url else ""))
+        elif args.command == "assign-portal-data":
+            portal_row = db.get(Partner, args.partner_id)
+            if portal_row is None or not partner_firms.is_portal(portal_row):
+                print("not a portal (run set-partner-portal first)", file=sys.stderr)
+                return 1
+            try:
+                firm, moved = partner_firms.assign_portal_data(
+                    db, portal_row, args.firm_id, args.firm_name, args.firm_type)
+            except partner_firms.FirmHeaderError as e:
+                print(f"{e}; nothing changed", file=sys.stderr)
+                return 1
+            print(f"moved to {firm.name} ({firm.id}): "
+                  + ", ".join(f"{k} {v}" for k, v in moved.items()))
         elif args.command == "revoke-partner":
             partner = db.get(Partner, args.partner_id)
             if partner is None:

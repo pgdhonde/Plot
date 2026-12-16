@@ -70,7 +70,7 @@ from app.schemas import (
     TijoriIdOut,
     TijoriIdPauseIn,
 )
-from app.services import category_codes, consent_ledger, support
+from app.services import category_codes, consent_ledger, partner_firms, support
 from app.services.audit import record_event
 from app.services.authz import require_membership
 from app.services.keys import trusted_key
@@ -114,17 +114,39 @@ def _decode(value: str, what: str) -> bytes:
 def get_partner(
     request: Request,
     x_tijori_partner_key: str | None = Header(default=None),
+    x_tijori_firm_id: str | None = Header(default=None),
+    x_tijori_firm_name: str | None = Header(default=None),
+    x_tijori_firm_type: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ) -> Partner:
+    """The partner acting on this call. For a portal (ADR-017 slice 4) it is
+    the firm named in the firm headers, so everything after this is scoped
+    to that firm."""
     client_ip = request.client.host if request.client else "unknown"
-    # Throttle by IP before touching the DB so key guessing is expensive.
-    limiter.hit(f"partner-ip:{client_ip}", settings.partner_rate_limit_per_minute * 2)
+    # Throttle by IP before touching the DB. A portal carries many firms, so
+    # the ceiling is the portal's allowance; failed keys from one IP keep the
+    # old, lower limit, so key guessing stays expensive.
+    limiter.hit(f"partner-ip:{client_ip}", max(
+        settings.partner_rate_limit_per_minute * 2,
+        settings.partner_portal_rate_limit_per_minute,
+    ))
     partner, prefix = authenticate_partner(db, x_tijori_partner_key)
     if partner is None:
         record_event(db, None, "partner.auth_failed", {"key_prefix": prefix, "ip": client_ip})
+        limiter.hit(f"partner-ip-failed:{client_ip}", settings.partner_rate_limit_per_minute * 2)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid partner key")
-    limiter.hit(f"partner:{partner.id}", settings.partner_rate_limit_per_minute)
-    return partner
+    firm_headers = (x_tijori_firm_id, x_tijori_firm_name, x_tijori_firm_type)
+    if not partner_firms.is_portal(partner):
+        if any(h is not None for h in firm_headers):
+            raise HTTPException(status_code=400, detail="firm headers are only for portals")
+        limiter.hit(f"partner:{partner.id}", settings.partner_rate_limit_per_minute)
+        return partner
+    if not partner_firms.firms_on():
+        raise HTTPException(status_code=400, detail="firms behind a portal are not switched on")
+    limiter.hit(f"portal:{partner.id}", settings.partner_portal_rate_limit_per_minute)
+    firm = partner_firms.resolve_firm(db, partner, *firm_headers)
+    limiter.hit(f"partner:{firm.id}", settings.partner_rate_limit_per_minute)
+    return firm
 
 
 def slice1_on() -> bool:
@@ -554,7 +576,18 @@ def _connection_out(db: Session, c: PartnerConnection) -> PartnerConnectionOut:
         requested_at=aware(c.requested_at).isoformat(),
         decided_at=aware(c.decided_at).isoformat() if c.decided_at else None,
         contacts=partner_contacts(partner) if partner else {},
+        via=_portal_name(db, partner),
+        previous_name=partner.previous_name if partner else "",
+        renamed_at=aware(partner.renamed_at).isoformat()
+        if partner and partner.renamed_at else None,
     )
+
+
+def _portal_name(db: Session, partner: Partner | None) -> str:
+    if partner is None or partner.parent_id is None:
+        return ""
+    portal = db.get(Partner, partner.parent_id)
+    return portal.name if portal else ""
 
 
 def partner_contacts(partner: Partner) -> dict[str, str]:

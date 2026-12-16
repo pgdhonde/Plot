@@ -64,7 +64,7 @@ from app.schemas import (
     ShareFileIn,
     ShareRevokeIn,
 )
-from app.services import category_codes, consent_ledger
+from app.services import category_codes, consent_ledger, partner_firms
 from app.services import partner_shares as shares
 from app.services.audit import record_event
 from app.services.keys import trusted_key
@@ -105,6 +105,19 @@ def _check_sealed(value: dict, what: str) -> None:
 # =============================================================================
 
 
+@router.post("/partner/firms/self/disable")
+def disable_own_firm(
+    partner: Partner = Depends(get_partner),
+    db: Session = Depends(get_db),
+) -> dict:
+    """ADR-017 slice 4: the portal switches off the firm named in the
+    headers, for good (for example when the firm closes its account)."""
+    if partner.parent_id is None:
+        raise HTTPException(status_code=400, detail="only a firm behind a portal can be disabled")
+    ended = partner_firms.disable_firm(db, partner, by="portal")
+    return {"status": "disabled", "shares_ended": ended}
+
+
 @router.get("/partner/key", response_model=PartnerKeyOut)
 def get_firm_key(partner: Partner = Depends(get_partner)) -> PartnerKeyOut:
     return _key_out(partner)
@@ -120,6 +133,11 @@ def register_firm_key(
     team's confirmation again before customers can share to it, except on
     staging with TIJORI_PARTNER_KEY_AUTOCONFIRM (refused in production by
     the settings check)."""
+    if partner.parent_id is not None:
+        # ADR-017 slice 4: a portal firm's staff keys are fetched by Tijori
+        # from the portal's key address, never accepted from the API.
+        raise HTTPException(
+            status_code=409, detail="keys for firms behind a portal are fetched from the portal")
     raw = _decode(body.public_key, "public_key")
     if len(raw) != 32:
         raise HTTPException(status_code=422, detail="public_key must be 32 bytes (X25519)")

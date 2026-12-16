@@ -140,6 +140,9 @@ def authenticate_partner(db: Session, api_key: str | None) -> tuple[Partner | No
     expected = partner.key_hash if partner else _hash_secret("")
     if partner is None or not hmac.compare_digest(candidate, expected):
         return None, prefix
-    if partner.status != "active":
+    # A firm behind a portal never signs in with a key of its own
+    # (ADR-017 slice 4); only the portal's key with the firm headers acts
+    # for it.
+    if partner.status != "active" or partner.parent_id is not None:
         return None, prefix
     return partner, prefix

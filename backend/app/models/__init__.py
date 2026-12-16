@@ -34,6 +34,8 @@ from sqlalchemy import (
 
 
     UniqueConstraint,
+    Index,
+    text,
 
 )
 
@@ -1092,6 +1094,28 @@ class Partner(Base):
     )
     enc_key_confirmed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+    # ADR-017 slice 4: firms behind a partner portal. A portal has key_url
+    # (set only by `set-partner-portal`). Each firm is its own row with
+    # parent_id = the portal and external_id = the portal's Firm-Id; it has
+    # no usable API key of its own, so only the portal's key with the firm
+    # headers acts for it.
+    parent_id: Mapped[str | None] = mapped_column(
+        ForeignKey("partners.id"), nullable=True, index=True
+    )
+    external_id: Mapped[str] = mapped_column(String(40), default="")
+    key_url: Mapped[str] = mapped_column(String(300), default="")
+    previous_name: Mapped[str] = mapped_column(String(100), default="")
+    renamed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        # One row per Firm-Id per portal, even if two calls race.
+        Index(
+            "uq_partners_parent_external", "parent_id", "external_id", unique=True,
+            postgresql_where=text("parent_id IS NOT NULL"),
+        ),
     )
 
 

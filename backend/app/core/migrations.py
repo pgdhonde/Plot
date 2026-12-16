@@ -96,8 +96,22 @@ ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("enc_key_status", "VARCHAR(16) NOT NULL DEFAULT 'none'"),
         ("enc_key_registered_at", "DATETIME"),
         ("enc_key_confirmed_at", "DATETIME"),
+        # ADR-017 slice 4: firms behind a partner portal.
+        ("parent_id", "VARCHAR REFERENCES partners(id)"),
+        ("external_id", "VARCHAR(40) NOT NULL DEFAULT ''"),
+        ("key_url", "VARCHAR(300) NOT NULL DEFAULT ''"),
+        ("previous_name", "VARCHAR(100) NOT NULL DEFAULT ''"),
+        ("renamed_at", "DATETIME"),
     ],
 }
+
+# ADR-017 slice 4: added after the columns; removed before them.
+ADDED_INDEXES = [
+    "CREATE INDEX IF NOT EXISTS ix_partners_parent_id ON partners (parent_id)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_partners_parent_external "
+    "ON partners (parent_id, external_id) WHERE parent_id IS NOT NULL",
+]
+DROPPED_INDEXES = ["uq_partners_parent_external", "ix_partners_parent_id"]
 
 ADDED_TABLES = [
     "checkin_answers",
@@ -140,6 +154,9 @@ def upgrade(engine: Engine) -> list[str]:
                 kind = _postgres_type(sql)
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {kind}"))
                 added.append(f"{table}.{name}")
+        if insp.has_table("partners"):
+            for sql in ADDED_INDEXES:
+                conn.execute(text(sql))
         # Existing tasks: done ones are in the "done" stage.
         if "activities.stage" in added:
             conn.execute(text("UPDATE activities SET stage = 'done' WHERE status = 'Done'"))
@@ -167,6 +184,8 @@ def downgrade(engine: Engine) -> None:
     with engine.begin() as conn:
         conn.execute(text("DROP TRIGGER IF EXISTS consent_ledger_guard ON consent_ledger"))
         conn.execute(text("DROP FUNCTION IF EXISTS consent_ledger_guard()"))
+        for name in DROPPED_INDEXES:
+            conn.execute(text(f"DROP INDEX IF EXISTS {name}"))
         for table, columns in ADDED_COLUMNS.items():
             if not insp.has_table(table):
                 continue

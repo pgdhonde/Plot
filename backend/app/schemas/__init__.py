@@ -831,6 +831,12 @@ class PartnerConnectionOut(BaseModel):
     decided_at: str | None = None
     # ADR-017 slice 2: the firm's directory entry ("Details given by the firm").
     contacts: dict[str, str] = {}
+    # ADR-017 slice 4: the portal a firm comes through ("through [portal]",
+    # details checked by the portal, not by Tijori); "" for a direct partner.
+    via: str = ""
+    # The firm's name before its last change, and when it changed.
+    previous_name: str = ""
+    renamed_at: str | None = None
 
 
 class PartnerConnectionDecisionIn(BaseModel):

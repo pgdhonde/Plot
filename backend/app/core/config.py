@@ -73,6 +73,15 @@ class Settings(BaseSettings):
     # "staging", so production always needs the check. Keys confirmed this
     # way stay confirmed if the setting is turned off later.
     partner_key_autoconfirm: bool = False
+    # ADR-017 slice 4: firms behind a partner portal, "off" | "on"
+    # (TIJORI_PARTNER_FIRMS). Off: every call with a portal's key is refused
+    # (400), so a portal never falls back to one shared partner. Anything
+    # else counts as off.
+    partner_firms: str = "off"
+    # Calls a minute for a whole portal (each firm also has
+    # partner_rate_limit_per_minute), and new firms a portal may add a day.
+    partner_portal_rate_limit_per_minute: int = 600
+    partner_portal_new_firms_per_day: int = 50
     # ADR-017 slice 2: messages and rights requests to Tijori, "off" | "on"
     # (TIJORI_SUPPORT). Anything else counts as off.
     support: str = "off"

@@ -6,7 +6,10 @@ Status: Proposed | Date: 2026-12-02 | Owners: Pournima | Reviewers: Pournima (pr
 > partner requests instead of replacing or turning off the ID; a partner
 > must be accepted before it can send). Slice 3 (approved 2026-12-10) adds
 > customer-to-partner sharing and partner requests with **one firm key**,
-> ahead of the partner server and staff keys.
+> ahead of the partner server and staff keys. Slice 4 (approved 2026-12-16)
+> lets one **partner portal** act for many firms with one API key: each firm
+> is its own partner, and shares are sealed to each of the firm's staff keys,
+> which Tijori fetches from the portal.
 
 **HIGH RISK:** outside firms get encrypted access to customer documents.
 Adds a second app, a second server, a server-to-server link, new keys and
@@ -560,6 +563,104 @@ in production.
 **Rollback:** switches off → routes return 404 and the sections disappear;
 shares stop being served; data is kept.
 
+## Slice 4: firms behind a partner portal (approved 2026-12-16)
+**Why now:** one partner portal uses one Tijori API key for many firms. On
+every call it sends the acting firm in `X-Tijori-Firm-Id`,
+`X-Tijori-Firm-Name` and `X-Tijori-Firm-Type`. Tijori ignores these today,
+so a customer who accepts one firm counts as accepting them all, and the
+last key registered replaces the others.
+
+**Risk: HIGH.** Changes who Tijori trusts and how shares are encrypted (one
+share sealed to several staff keys). Needs an independent cryptography
+review and a legal review of the Portal Agreement before production.
+
+**Decisions:**
+1. **Portal partners.** The Tijori team runs
+   `set-partner-portal <partner-id> --key-url <https address>` **once per
+   portal**, after confirming the address with the partner team by phone.
+   It marks the partner as a portal and saves the address keys are fetched
+   from (audited). The address must be HTTPS and a public domain name (no IP
+   address, private or local address) and is checked with one test call.
+   Only this command can set or change it; a change emails the Tijori team
+   and fetches all keys again. The portal signs a **Portal Agreement**: it
+   checks every firm and its staff and switches off firms that leave. Firm
+   headers from a non-portal partner → 400; a portal call without a
+   Firm-Id → 400.
+2. **A firm is the portal plus the Firm-Id.** Each firm is its own row in
+   `partners`, with `parent_id` = the portal and `external_id` = the
+   Firm-Id (plus name, kind, status, renamed date). A firm row has **no
+   usable API key of its own**: only the portal's key with the firm headers
+   acts for it. Direct partners are unchanged. Headers: Firm-Id 1–40 letters, digits or `-`; name
+   percent-decoded, 2–100 characters, no control characters, may not
+   contain "Tijori"; type from the firm kinds in decision 4.
+3. **Firms appear by themselves** on first use; at most 50 new firms per
+   portal per day; a daily email to the Tijori team lists new firms and new
+   staff keys. The invitation reads "**Rao & Co** (Chartered Accountant)
+   wants to connect · through *[portal]* · Details checked by *[portal]*,
+   not by Tijori". A name change shows connected customers the old and new
+   names; they acknowledge it at their next share.
+4. **Everything belongs to a firm:** connections, blocks, pauses,
+   deliveries, requests, shares, access log and reports already belong to a
+   partner row, so they belong to the firm's row (one connection per firm
+   and customer). Every rule applies per firm (15-minute check, 7 days after a decline,
+   404 when blocked or paused, 5 open requests). Every partner call checks
+   that the object belongs to the firm asking; otherwise 404.
+5. **Staff keys, fetched by Tijori.** Each staff member's key pair is made
+   on their own device (Android or web); the private key never leaves it.
+   The portal tells Tijori "keys changed for firm X" (no key in the
+   message); Tijori fetches `<key-url>/{firm_id}/keys` itself: valid
+   certificate, no redirects, timeout and size limit, at most 20 keys per
+   firm and 3 new keys per firm per day. Tijori re-checks daily and keeps
+   the last good keys if the portal is down. Keys uploaded through the API
+   are ignored for portal firms.
+   - **Sharing:** the phone locks each item once with a fresh item key and
+     seals that key to **each** staff key of the firm. The review screen
+     names the people it goes to.
+   - A changed or removed key warns the customer and stops sharing with
+     that firm until accepted. New staff open new shares only; removed
+     staff get nothing new.
+   - **Optional 20-digit code** per staff key at the first share; checked
+     keys show "Code checked".
+   - **Later:** the portal signs staff keys; Tijori and the phones check
+     the signatures.
+6. **Categories:** the firm type's list (decision 4) within the portal's
+   own allowed categories; anything else → 403.
+7. **Rate limits:** 60 a minute per firm, 600 a minute per portal.
+8. **Switching off a firm:** by the portal
+   (`POST /partner/firms/self/disable`) or the Tijori team
+   (`revoke-partner --firm`). Access stops at once, the firm's sealed copies
+   are deleted, its customers are told, and the Firm-Id can't be reused.
+9. **Not in this slice:** signing keys; callbacks to the portal.
+
+**Existing data:** direct partners need no change. Everything the portal did before this slice belonged to its
+**one firm**; during the upgrade,
+`assign-portal-data <portal-id> --firm-id … --firm-name … --firm-type …`
+moves it to that firm. Customers keep their connections and shares; the
+firm's keys are fetched again.
+
+**Until this is live:** only one firm uses the portal on production, and
+the Tijori team confirms no key the portal registers.
+
+**Switch:** `TIJORI_PARTNER_FIRMS`, off in production; while off, portal
+calls → 400.
+
+**Rollback:** switch off; data is kept; firms are not merged back.
+
+**Threats (slice 4):**
+
+| Threat | Mitigation | Residual risk |
+|---|---|---|
+| Portal API key stolen | Keys fetched from the portal's address, never accepted from the API; per-firm consent; limits; daily email | Invitations under any firm name; the customer must still accept |
+| Portal server broken into | Daily email; 3 new keys per firm per day; key-change warning; optional code; Portal Agreement | **Can serve a fake staff key; new shares with that firm reach it.** Closed by signing keys later |
+| Tijori server broken into | Phone remembers keys and warns on change; optional code | Could swap a key before a customer's first share. Closed by signing keys later |
+| Portal web code changed (web holds staff keys) | Portal Agreement: strict CSP, no third-party scripts, protected build, non-exportable keys | Could read a key while the page is open |
+| Staff device lost or replaced | New key; customers warned and share again | Shares sealed only to the old key can't be opened |
+| Staff member leaves | Key removed; nothing new reaches them | Keeps what was already downloaded |
+| Tijori made to call other addresses | Address set only by command; HTTPS, public domain, no redirects | — |
+| Look-alike firm name | "Checked by [portal], not by Tijori"; "Tijori" refused; Report; switch off | Customers who don't read it |
+| Cross-firm access (bug) | Firm check on every call; default 404; tests with two firms and two portals | — |
+| Old portal data given to the wrong firm | Only one firm used it, confirmed before `assign-portal-data` | — |
+
 ## Independent approvals and date
 Accepted in principle by the product owner on 2026-12-02 (status stays
 Proposed until the reviews below).
@@ -574,7 +675,19 @@ the same day: the partner guide section "Sharing and requests" (with
 published test values) and Privacy Policy 1.3 ("Sharing with a firm"),
 current only while `TIJORI_PARTNER_API` is on.
 
+Slice 4 (firms behind a partner portal) approved by the product owner on
+2026-12-16, with: each staff member's own key, made and kept on their
+device (Android and web); keys fetched by Tijori from an address set once
+per portal, instead of hand confirmation or automatic trust; portal signing
+keys later; the 20-digit code optional; the portal's earlier data moved to
+its one firm; and the rule above until it is live.
+
 Pending:
+- independent cryptography review of slice 4 (sealing to several staff
+  keys, fetched keys, the 20-digit code) before `TIJORI_PARTNER_FIRMS` is
+  on in production;
+- legal review of the Portal Agreement (firm and staff checks, DPDP roles
+  of the portal and the firms);
 - independent cryptography review of slice 3 (firm key confirmation and
   pinning, sealing a fresh copy to the firm key, share and request contexts) before
   it is switched on in production;
