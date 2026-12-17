@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delete your account · Tijori.ai</title>
+<meta name="description" content="How to delete your Tijori.ai account and its data, what is deleted, and what is kept.">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#111F44">
+<link rel="icon" href="/assets/favicon.png" type="image/png">
+<style>
+  :root {
+    --brand: #13294B;
+    --ink: #20283A;
+    --muted: #5F6878;
+    --bg: #F7F8FA;
+    --line: #E3E8F0;
+    --accent: #1E6FD0;
+    --accent-ink: #1A5FB4;
+    --soft: #EAF3FF;
+    --ok: #1F8A5B;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+    color: var(--ink); background: #fff; line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent-ink); }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+  /* Header: same as the landing page (site/index.html). */
+  header.top { position: sticky; top: 0; z-index: 10; background: #ffffffed; backdrop-filter: blur(14px); border-bottom: 1px solid #dce5ef; font-family: Inter, "Segoe UI", Arial, sans-serif; line-height: 1.55; }
+  header.top .bar { width: min(1220px, 100% - 72px); margin: auto; display: flex; align-items: center; justify-content: space-between; gap: 20px; height: 74px; }
+  .brand img { display: block; width: 157px; height: auto; }
+  .navlinks { display: flex; gap: 17px; align-items: center; font-size: 14px; font-weight: 650; }
+  .navlinks a { color: #142d47; text-decoration: none; }
+  .navbtn { display: inline-flex; align-items: center; justify-content: center; min-height: 43px; padding: 9px 17px; border-radius: 10px; background: #102b4d; color: #fff; font-weight: 700; font-size: 15px; text-decoration: none; transition: background .18s; }
+  .navbtn:hover { background: #244e7d; }
+  @media (max-width: 1020px) { header.top .bar { width: min(100% - 48px, 1220px); } .navlinks { gap: 15px; } }
+  @media (max-width: 760px) {
+    header.top .bar { width: calc(100% - 36px); height: 62px; }
+    .brand img { width: 128px; }
+    .navlinks { display: none; }
+    .navbtn { font-size: 13px; min-height: 39px; padding: 8px 12px; }
+  }
+  a:focus-visible { outline: 3px solid #FFD0B3; outline-offset: 2px; }
+
+  main { padding: 40px 0 64px; }
+  .eyebrow { display: inline-flex; align-items: center; gap: 10px; margin: 0 0 14px; color: var(--accent); font-size: 14px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+  .eyebrow::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+  h1 { margin: 0 0 22px; color: var(--brand); font-size: clamp(34px, 6vw, 60px); line-height: 1.1; font-weight: 500; letter-spacing: -.01em; }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px 36px; margin: 0 0 40px; font-size: 16px; color: var(--brand); }
+  .meta b { font-weight: 700; }
+  .lead { margin: 0 0 30px; color: var(--muted); font-size: clamp(18px, 2.2vw, 21px); }
+
+  .options { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 30px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 20px; padding: 32px; box-shadow: 0 10px 30px #13294b0a; }
+  .card.primary { border-color: #B5D3F5; }
+  .card h2 { margin: 18px 0 16px; color: var(--brand); font-size: 26px; font-weight: 500; line-height: 1.25; }
+  .tag { display: inline-block; padding: 7px 14px; border-radius: 999px; font-size: 15px; font-weight: 700; background: #EEF1F5; color: #4A5568; }
+  .card.primary .tag { background: var(--soft); color: var(--accent-ink); }
+  .card ol { margin: 0; padding-left: 26px; }
+  .card li, .card p { font-size: 18px; }
+  .card li { margin: 0 0 12px; padding-left: 6px; }
+  .card p { margin: 0 0 18px; }
+  .mail { margin: 0 0 18px; padding: 18px 20px; border: 1px solid #D6E6F8; border-radius: 12px; background: #F6FAFF; }
+  .mail p { margin: 0; font-size: 16.5px; }
+  .mail p + p { margin-top: 10px; }
+
+  .panel { background: #fff; border: 1px solid var(--line); border-radius: 20px; padding: 32px 36px; margin-bottom: 28px; box-shadow: 0 10px 30px #13294b0a; }
+  .panel-head { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
+  .panel-head h2 { margin: 0; color: var(--brand); font-size: 26px; font-weight: 500; }
+  .icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 12px; background: var(--soft); color: var(--accent); flex: none; }
+  .checks { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 16px 40px; }
+  .checks li { position: relative; padding-left: 30px; font-size: 18px; }
+  .checks li::before { content: "\2713"; position: absolute; left: 0; top: 0; color: var(--ok); font-weight: 700; }
+  .checks li.wide { grid-column: 1 / -1; }
+  .kept h3 { margin: 18px 0 4px; color: var(--brand); font-size: 18px; }
+  .kept h3:first-of-type { margin-top: 0; }
+  .kept p { margin: 0; color: var(--muted); font-size: 17.5px; }
+
+  footer { border-top: 1px solid var(--line); padding: 28px 0 40px; color: var(--muted); font-size: 14.5px; background: var(--bg); }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 10px 24px; }
+  footer a { color: var(--ink); font-weight: 600; text-decoration: none; }
+
+  @media (max-width: 820px) {
+    .options, .checks { grid-template-columns: 1fr; }
+    .card, .panel { padding: 24px 22px; }
+  }
+  @media print {
+    header.top, footer { display: none; }
+    .card, .panel { box-shadow: none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="bar">
+    <a class="brand" href="/" aria-label="Tijori.ai home"><img src="/assets/tijori-logo.webp" alt="Tijori.ai" width="157" height="46"></a>
+    <nav aria-label="Main navigation" class="navlinks">
+      <a href="/#how">How it works</a>
+      <a href="/#categories">What you can organise</a>
+      <a href="https://tijori.ai/privacy">Privacy</a>
+      <a href="/#plans">Plans</a>
+      <a href="/#start-here">Get started</a>
+    </nav>
+    <a class="navbtn" href="https://app.tijori.in/">Log in on web →</a>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+    <p class="eyebrow">Account deletion</p>
+    <h1>Delete your Tijori.ai account</h1>
+    <p class="meta"><span><b>App:</b> Tijori.ai</span><span><b>Developer:</b> Strategy Shastra Innovations Private Limited</span></p>
+
+    <p class="lead">You can delete your Tijori.ai account and its data at any time, in either of two ways.</p>
+
+    <div class="options">
+      <section class="card primary" aria-labelledby="opt1">
+        <span class="tag">Option 1 · Immediate</span>
+        <h2 id="opt1">Delete it yourself in the app</h2>
+        <ol>
+          <li>Open the Tijori.ai app and sign in.</li>
+          <li>Tap the <b>Account</b> tab.</li>
+          <li>Scroll down and tap <b>Delete account</b>.</li>
+          <li>Enter your password and type <b>DELETE</b> to confirm.</li>
+          <li>Your account and data are deleted straight away.</li>
+        </ol>
+      </section>
+
+      <section class="card" aria-labelledby="opt2">
+        <span class="tag">Option 2 · Email request</span>
+        <h2 id="opt2">Ask us to delete it</h2>
+        <p>If you can't open the app, for example because you lost your phone or forgot your password, email us:</p>
+        <div class="mail">
+          <p><b>To:</b> <a href="mailto:founder@tijori.ai?subject=Delete%20my%20Tijori.ai%20account">founder@tijori.ai</a></p>
+          <p><b>Subject:</b> Delete my Tijori.ai account</p>
+        </div>
+        <p>Send it from the email address you signed up with, so we can confirm it's your account.</p>
+        <p>We will confirm by email and delete the account within <b>7 days</b>.</p>
+      </section>
+    </div>
+
+    <section class="panel" aria-labelledby="deleted">
+      <div class="panel-head">
+        <span class="icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
+        <h2 id="deleted">What is deleted</h2>
+      </div>
+      <ul class="checks">
+        <li><b>Your account:</b> name, email address, password and sign-in details</li>
+        <li>Every record you created, with its details, documents, photos, voice notes, tasks and instructions</li>
+        <li>Your encryption keys, linked devices, recovery data and Emergency Kit backup codes</li>
+        <li>Your consent and notification settings</li>
+        <li>Any family you created where you were the only member</li>
+        <li class="wide"><b>Shared records:</b> records and files you shared with others are deleted too, so they can no longer see them. Records others shared with you are removed from your account. If your family has other members, you leave the family, and records they created stay with them.</li>
+      </ul>
+    </section>
+
+    <section class="panel kept" aria-labelledby="kept">
+      <div class="panel-head">
+        <span class="icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+        <h2 id="kept">What is kept, and for how long</h2>
+      </div>
+      <h3>Security log</h3>
+      <p>An entry recording that the account was deleted, with internal ID numbers and counts only. It never includes your name, email address or the content of your records. It is kept for security and legal compliance.</p>
+      <h3>Backups</h3>
+      <p>Our hosting provider's automatic backups may still hold encrypted copies of deleted data for up to 7 days, after which they are overwritten.</p>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a href="/">Home</a>
+    <a href="/privacy">Privacy Policy</a>
+    <a href="mailto:founder@tijori.ai">founder@tijori.ai</a>
+    <span>&copy; 2026 Strategy Shastra Innovations Private Limited (Tijori.ai)</span>
+  </div>
+</footer>
+
+</body>
+</html>
