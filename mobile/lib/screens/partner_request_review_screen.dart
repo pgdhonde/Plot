@@ -17,10 +17,14 @@ Future<bool> showPartnerRequestReview(
   required PartnerRequestInfo request,
   required PartnerRequestItem item,
   required List<String> categories,
+  PartnerConnection? connection,
 }) async {
   final wide = MediaQuery.sizeOf(context).width >= 720;
   final review = PartnerRequestReviewScreen(
-      request: request, item: item, categories: categories);
+      request: request,
+      item: item,
+      categories: categories,
+      connection: connection);
   final answered = await showDialog<bool>(
     context: context,
     barrierDismissible: false,
@@ -48,10 +52,15 @@ class PartnerRequestReviewScreen extends StatefulWidget {
     required this.request,
     required this.item,
     required this.categories,
+    this.connection,
   });
 
   final PartnerRequestInfo request;
   final PartnerRequestItem item;
+
+  /// The customer's connection with the firm, for a name change since they
+  /// connected (ADR-017 slice 4).
+  final PartnerConnection? connection;
 
   /// The firm's connected categories.
   final List<String> categories;
@@ -63,8 +72,9 @@ class PartnerRequestReviewScreen extends StatefulWidget {
 
 class _PartnerRequestReviewScreenState
     extends State<PartnerRequestReviewScreen> {
-  FirmKey? _key;
+  ShareKeys? _keys;
   FirmKeyCheck? _check;
+  bool _renamed = false;
   bool _keyFailed = false;
   _Answer? _answer;
   PartnerShareSelection? _pick;
@@ -75,7 +85,8 @@ class _PartnerRequestReviewScreenState
 
   PartnerRequestInfo get _r => widget.request;
   PartnerRequestItem get _item => widget.item;
-  bool get _canShare => _check == FirmKeyCheck.ready;
+  bool get _canShare => _check == FirmKeyCheck.ready && !_renamed;
+  String get _via => widget.connection?.via ?? _r.via;
 
   @override
   void initState() {
@@ -93,13 +104,16 @@ class _PartnerRequestReviewScreenState
   Future<void> _loadKey() async {
     final state = context.read<AppState>();
     try {
-      final key = await state.loadFirmKey(_r.partnerId);
-      final check = await state.checkFirmKey(key);
+      final (keys, check) =
+          await state.loadShareKeys(_r.partnerId, viaPortal: _via.isNotEmpty);
+      final c = widget.connection;
+      final renamed = c != null && await state.needsRenameNotice(c);
       if (!mounted) return;
       setState(() {
-        _key = key;
+        _keys = keys;
         _check = check;
-        _answer = check == FirmKeyCheck.ready ? _Answer.upload : _Answer.decline;
+        _renamed = renamed;
+        _answer = _canShare ? _Answer.upload : _Answer.decline;
       });
     } catch (_) {
       if (mounted) {
@@ -112,11 +126,15 @@ class _PartnerRequestReviewScreenState
   }
 
   Future<void> _acceptNewKey() async {
-    if (_key == null) return;
-    if (await confirmFirmKeyChange(context, _r.partnerName, _key!) &&
+    if (_keys == null) return;
+    if (await confirmShareKeyChange(context, _r.partnerName, _keys!) &&
         mounted) {
       setState(() => _check = FirmKeyCheck.ready);
     }
+  }
+
+  void _renameSeen() {
+    if (mounted) setState(() => _renamed = false);
   }
 
   static String _day(DateTime d) {
@@ -204,6 +222,11 @@ class _PartnerRequestReviewScreenState
               Text('${_pick!.count} item${_pick!.count == 1 ? '' : 's'} · '
                   '$_days days',
                   style: const TextStyle(fontWeight: FontWeight.w600)),
+              if (shareRecipients(_r.partnerName, _via, _keys)
+                  case final who?) ...[
+                const SizedBox(height: 12),
+                who,
+              ],
               const SizedBox(height: 12),
               // Recorded with the share (ADR-015): the wording is fixed.
               Text(partnerShareNoticeFor(_r.partnerName, _purpose, until)),
@@ -235,7 +258,8 @@ class _PartnerRequestReviewScreenState
         final (fields, files) =
             await openPartnerShare(state, _pick!, item: _item);
         await state.shareWithPartner(
-          firmKey: _key!,
+          firmKey: _keys!.firm,
+          staffKeys: _keys!.staff,
           category: _item.category,
           purpose: _r.purpose,
           accessDays: _days,
@@ -347,6 +371,10 @@ class _PartnerRequestReviewScreenState
       Text('${r.partnerName} · ${partnerKindLabel(r.partnerKind)} · asked on '
           '${_day(r.createdAt)}',
           style: const TextStyle(color: TijoriTheme.muted, fontSize: 13)),
+      if (_via.isNotEmpty) ...[
+        const SizedBox(height: 2),
+        throughPortal(_via),
+      ],
       const SizedBox(height: 14),
       const Divider(height: 1),
       const SizedBox(height: 14),
@@ -429,6 +457,14 @@ class _PartnerRequestReviewScreenState
             'still decline, or try again later.',
       );
     }
+    if (_check == FirmKeyCheck.notReady && _keys?.staff != null) {
+      return _Banner(
+        key: const ValueKey('request-firm-no-staff'),
+        text: "$name hasn't assigned anyone to you yet, so you can't share "
+            'with them. You can decline now, or come back to this request '
+            'later.',
+      );
+    }
     if (_check == FirmKeyCheck.notReady) {
       return _Banner(
         key: const ValueKey('request-firm-not-ready'),
@@ -440,11 +476,18 @@ class _PartnerRequestReviewScreenState
     if (_check == FirmKeyCheck.changed) {
       return _Banner(
         key: const ValueKey('request-firm-key-changed'),
-        text: "$name's key has changed. Nothing can be shared until you check "
-            'it. You can still decline.',
+        text: _keys?.staff != null
+            ? 'Who you share with at $name has changed. Nothing can be '
+                'shared until you check it. You can still decline.'
+            : "$name's key has changed. Nothing can be shared until you check "
+                'it. You can still decline.',
         action: OutlinedButton(
             onPressed: _acceptNewKey, child: const Text('Review the change')),
       );
+    }
+    if (_renamed && widget.connection != null) {
+      return RenameNotice(
+          connection: widget.connection!, onAcknowledged: _renameSeen);
     }
     return null;
   }

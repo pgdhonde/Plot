@@ -4944,13 +4944,83 @@ SecretKey? _userRootKey;// ignore: unused_field
   Future<void> acceptFirmKey(FirmKey key) =>
       store.savePinnedKey('firm:${key.partnerId}', key.pin);
 
+  /// ADR-017 slice 4: the staff keys of a connected firm behind a portal.
+  Future<StaffKeys> loadStaffKeys(String partnerId) async {
+    final res = await api.get('/partners/$partnerId/staff-keys')
+        as Map<String, dynamic>;
+    return StaffKeys.fromJson(res);
+  }
+
+  /// Ready when the firm has staff keys and they are exactly the ones this
+  /// phone remembered (or nothing is remembered yet); changed when any key
+  /// was added, removed or replaced since this phone last shared.
+  Future<FirmKeyCheck> checkStaffKeys(StaffKeys keys) async {
+    if (!keys.canReceive) return FirmKeyCheck.notReady;
+    final seen = await store.readPinnedKey('staff:${keys.partnerId}');
+    return seen == null || seen == keys.pin
+        ? FirmKeyCheck.ready
+        : FirmKeyCheck.changed;
+  }
+
+  /// The customer accepted the firm's changed staff keys.
+  Future<void> acceptStaffKeys(StaffKeys keys) =>
+      store.savePinnedKey('staff:${keys.partnerId}', keys.pin);
+
+  /// Who was added, removed or got a new key among the staff assigned to
+  /// this customer, compared with what this phone last shared to.
+  Future<StaffChange> staffChange(StaffKeys keys) async {
+    final seen = StaffKeys.keysInPin(
+        await store.readPinnedKey('staff:${keys.partnerId}') ?? '');
+    final now = {for (final k in keys.keys) k.keyId: k.publicKey};
+    List<String> sorted(Iterable<String> ids) => ids.toList()..sort();
+    return StaffChange(
+      added: sorted(now.keys.where((id) => !seen.containsKey(id))),
+      removed: sorted(seen.keys.where((id) => !now.containsKey(id))),
+      newKey: sorted(now.keys
+          .where((id) => seen.containsKey(id) && seen[id] != now[id])),
+    );
+  }
+
+  /// What a share to this firm is sealed to, and whether it can be used:
+  /// the assigned staff for a firm behind a portal, otherwise the firm key.
+  Future<(ShareKeys, FirmKeyCheck)> loadShareKeys(String partnerId,
+      {required bool viaPortal}) async {
+    if (viaPortal) {
+      final keys = await loadStaffKeys(partnerId);
+      return (ShareKeys.staff(keys), await checkStaffKeys(keys));
+    }
+    final key = await loadFirmKey(partnerId);
+    return (ShareKeys.firm(key), await checkFirmKey(key));
+  }
+
+  /// The customer accepted the changed key or staff.
+  Future<void> acceptShareKeys(ShareKeys keys) => keys.staff != null
+      ? acceptStaffKeys(keys.staff!)
+      : acceptFirmKey(keys.firm!);
+
+  /// ADR-017 slice 4: the firm changed its name since the customer
+  /// connected, and this phone hasn't shown it yet.
+  Future<bool> needsRenameNotice(PartnerConnection c) async =>
+      c.renamedSinceConnected &&
+      await store.readPinnedKey('name:${c.partnerId}') != c.partnerName;
+
+  /// The customer saw the name change.
+  Future<void> acknowledgeRename(PartnerConnection c) =>
+      store.savePinnedKey('name:${c.partnerId}', c.partnerName);
+
   /// Shares [fields] (name → value) and [files] with a firm. Each value is
   /// encrypted here to the firm's pinned key, with this account's key as
   /// sender, bound to the new share: a fresh copy, so the firm never holds a
   /// key to the vault. Files go one by one; the firm sees the share only
   /// when all have arrived.
+  ///
+  /// A firm behind a partner portal (ADR-017 slice 4) has no firm key:
+  /// pass its [staffKeys] (the staff it assigned to this customer) instead
+  /// of [firmKey]. Each value is then encrypted once and its key wrapped to
+  /// each of them, so each opens it with the key on their own device.
   Future<PartnerShareInfo> shareWithPartner({
-    required FirmKey firmKey,
+    FirmKey? firmKey,
+    StaffKeys? staffKeys,
     required String category,
     required String purpose,
     required Map<String, String> fields,
@@ -4960,28 +5030,64 @@ SecretKey? _userRootKey;// ignore: unused_field
     String? requestId,
     List<String> requestItemIds = const [],
   }) async {
-    if (await checkFirmKey(firmKey) != FirmKeyCheck.ready) {
-      throw StateError("This partner's key isn't ready or has changed.");
+    if ((firmKey == null) == (staffKeys == null)) {
+      throw ArgumentError('Give either the firm key or the staff keys.');
     }
-    await store.savePinnedKey('firm:${firmKey.partnerId}', firmKey.pin);
     final (keyPair, _) = _identity();
-    final firm = SimplePublicKey(base64Decode(firmKey.publicKey!),
-        type: KeyPairType.x25519);
     final shareId = _newId();
-    Future<Map<String, dynamic>> seal(List<int> data, String context) async =>
-        (await crypto.encryptBytes(
-          data: data,
-          context: context,
-          recipientPublicKey: firm,
-          senderKeyPair: keyPair,
-        ))
-            .toJson();
+    final String partnerId;
+    final Map<String, dynamic> keyPart;
+    final Future<Map<String, dynamic>> Function(List<int>, String) seal;
+    if (firmKey != null) {
+      if (await checkFirmKey(firmKey) != FirmKeyCheck.ready) {
+        throw StateError("This partner's key isn't ready or has changed.");
+      }
+      await store.savePinnedKey('firm:${firmKey.partnerId}', firmKey.pin);
+      final firm = SimplePublicKey(base64Decode(firmKey.publicKey!),
+          type: KeyPairType.x25519);
+      partnerId = firmKey.partnerId;
+      keyPart = {
+        'firm_public_key': firmKey.publicKey,
+        'firm_key_version': firmKey.version,
+      };
+      seal = (data, context) async => (await crypto.encryptBytes(
+            data: data,
+            context: context,
+            recipientPublicKey: firm,
+            senderKeyPair: keyPair,
+          ))
+              .toJson();
+    } else {
+      final staff = staffKeys!;
+      if (await checkStaffKeys(staff) != FirmKeyCheck.ready) {
+        throw StateError("This firm's staff keys aren't ready or have changed.");
+      }
+      await acceptStaffKeys(staff);
+      final readers = {
+        for (final k in staff.keys)
+          k.keyId: SimplePublicKey(base64Decode(k.publicKey),
+              type: KeyPairType.x25519),
+      };
+      partnerId = staff.partnerId;
+      keyPart = {
+        'staff_keys': [
+          for (final k in staff.keys)
+            {'key_id': k.keyId, 'public_key': k.publicKey},
+        ],
+      };
+      seal = (data, context) async => (await crypto.encryptBytesToMany(
+            data: data,
+            context: context,
+            recipients: readers,
+            senderKeyPair: keyPair,
+          ))
+              .toJson();
+    }
 
     final res = await api.post('/me/partner-shares', {
       'id': shareId,
-      'partner_id': firmKey.partnerId,
-      'firm_public_key': firmKey.publicKey,
-      'firm_key_version': firmKey.version,
+      'partner_id': partnerId,
+      ...keyPart,
       'category': category,
       'purpose': purpose,
       'access_days': accessDays,
@@ -5063,6 +5169,7 @@ SecretKey? _userRootKey;// ignore: unused_field
           partnerId: r['partner_id'] as String,
           partnerName: r['partner_name'] as String,
           partnerKind: (r['partner_kind'] ?? '') as String,
+          via: (r['via'] ?? '') as String,
           purpose: r['purpose'] as String,
           dueDate: DateTime.parse(r['due_date'] as String),
           status: r['status'] as String,

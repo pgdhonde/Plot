@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -27,6 +27,7 @@ from app.api.deliveries import (
     _b64,
     _connection,
     _decode,
+    _portal_name,
     _reachable_handle,
     get_partner,
     require_slice1,
@@ -34,9 +35,11 @@ from app.api.deliveries import (
 from app.api.deps import get_current_user
 from app.core.db import get_db
 from app.core.config import get_settings
+from app.core.ratelimit import limiter
 from app.models import (
     Partner,
     PartnerAccessLog,
+    PartnerConnection,
     PartnerRequest,
     PartnerShare,
     PartnerShareFile,
@@ -50,6 +53,10 @@ from app.schemas import (
     CustomerRequestOut,
     CustomerShareOut,
     FirmKeyOut,
+    StaffAssignIn,
+    StaffAssignOut,
+    StaffKeyOut,
+    StaffKeysOut,
     PartnerKeyIn,
     PartnerKeyOut,
     PartnerRequestIn,
@@ -66,6 +73,7 @@ from app.schemas import (
 )
 from app.services import category_codes, consent_ledger, partner_firms
 from app.services import partner_shares as shares
+from app.services import partner_staff_keys as staff_keys
 from app.services.audit import record_event
 from app.services.keys import trusted_key
 from app.services.partner_inbox import aware, now
@@ -95,9 +103,46 @@ def _tijori_id_of(db: Session, user_id: str) -> str | None:
     return format_tijori_id(h.handle) if h else None
 
 
-def _check_sealed(value: dict, what: str) -> None:
-    for part in ("ciphertext", "nonce", "wrapped_dek"):
+# An envelope v2 wrap: version byte, sender key, nonce, wrapped key + tag.
+_WRAP_V2_LEN = 1 + 32 + 12 + 32 + 16
+
+
+def _check_sealed(value: dict, what: str, staff_ids: frozenset[str] | None = None) -> None:
+    """A sealed value is well formed. Sealed to one key (wrapped_dek), or,
+    for a firm behind a portal (ADR-017 slice 4), to exactly each of
+    [staff_ids] (wraps, one per key, each an envelope v2 wrap)."""
+    for part in ("ciphertext", "nonce"):
         _decode(value[part], what)
+    wraps = value.get("wraps") or []
+    if staff_ids is None:
+        if wraps or not value.get("wrapped_dek"):
+            raise HTTPException(status_code=422, detail=f"{what} must have wrapped_dek")
+        _decode(value["wrapped_dek"], what)
+        return
+    if value.get("wrapped_dek"):
+        raise HTTPException(
+            status_code=422, detail=f"{what}: seal to each staff key (wraps), not wrapped_dek")
+    ids = [w["key_id"] for w in wraps]
+    if len(ids) != len(set(ids)) or set(ids) != staff_ids:
+        raise HTTPException(
+            status_code=422, detail=f"{what} needs exactly one wrap per staff key")
+    for w in wraps:
+        raw = _decode(w["wrapped_dek"], what)
+        if len(raw) != _WRAP_V2_LEN or raw[0] != 2:
+            raise HTTPException(
+                status_code=422, detail=f"{what}: each wrap must be an envelope v2 wrap")
+
+
+def _assigned_keys(db: Session, firm: Partner, user_id: str) -> list:
+    """The firm's current staff keys that it assigned to this customer. A
+    removed staff key drops out by itself."""
+    conn = _connection(db, firm.id, user_id)
+    assigned = set(conn.staff_key_ids or []) if conn else set()
+    return [k for k in staff_keys.active_keys(db, firm.id) if k.key_id in assigned]
+
+
+def _assigned_staff_keys(db: Session, firm: Partner, user_id: str) -> dict[str, bytes]:
+    return {k.key_id: k.public_key for k in _assigned_keys(db, firm, user_id)}
 
 
 # =============================================================================
@@ -116,6 +161,110 @@ def disable_own_firm(
         raise HTTPException(status_code=400, detail="only a firm behind a portal can be disabled")
     ended = partner_firms.disable_firm(db, partner, by="portal")
     return {"status": "disabled", "shares_ended": ended}
+
+
+def _staff_keys_out(firm: Partner, keys: list) -> StaffKeysOut:
+    return StaffKeysOut(partner_id=firm.id, keys=[
+        StaffKeyOut(
+            key_id=k.key_id,
+            public_key=_b64(k.public_key),
+            version=k.version,
+            first_seen_at=_iso(k.first_seen_at),
+            changed_at=_iso(k.changed_at) if k.changed_at else None,
+        )
+        for k in keys
+    ])
+
+
+def _portal_firm(partner: Partner) -> Partner:
+    if partner.parent_id is None:
+        raise HTTPException(status_code=400, detail="only for a firm behind a portal")
+    return partner
+
+
+@router.post("/partner/firms/self/keys-changed", status_code=202)
+def firm_keys_changed(
+    background: BackgroundTasks,
+    partner: Partner = Depends(get_partner),
+) -> dict:
+    """ADR-017 slice 4: the portal says this firm's staff keys changed.
+    Nothing is accepted from the call itself: Tijori fetches the keys from
+    the portal's key address just after answering. A missed fetch is caught
+    by the daily refresh."""
+    firm = _portal_firm(partner)
+    limiter.hit(f"keys-changed:{firm.id}", 10)
+    background.add_task(staff_keys.refresh_firm_by_id, firm.id)
+    return {"status": "fetching"}
+
+
+@router.get("/partner/firms/self/keys", response_model=StaffKeysOut)
+def firm_keys_held(
+    partner: Partner = Depends(get_partner), db: Session = Depends(get_db)
+) -> StaffKeysOut:
+    """The staff keys Tijori holds for this firm, to check a fetch worked."""
+    firm = _portal_firm(partner)
+    return _staff_keys_out(firm, staff_keys.active_keys(db, firm.id))
+
+
+def _assignable_connection(
+    db: Session, firm: Partner, tijori_id: str
+) -> tuple[PartnerConnection, str]:
+    """This firm's active connection with the customer behind [tijori_id];
+    404 otherwise (unknown, blocked, pending or ended alike)."""
+    try:
+        handle = _reachable_handle(db, firm, tijori_id)
+    except HTTPException:
+        raise HTTPException(status_code=404, detail="not found") from None
+    conn = _connection(db, firm.id, handle.user_id)
+    if conn is None or conn.status != "active":
+        raise HTTPException(status_code=404, detail="not found")
+    return conn, format_tijori_id(handle.handle)
+
+
+@router.put("/partner/firms/self/customers/{tijori_id}/staff",
+            response_model=StaffAssignOut)
+def assign_customer_staff(
+    tijori_id: str,
+    body: StaffAssignIn,
+    partner: Partner = Depends(get_partner),
+    db: Session = Depends(get_db),
+) -> StaffAssignOut:
+    """ADR-017 slice 4: the staff this customer's shares go to, by key_id
+    only. Each must be one of the firm's current fetched keys; no key is
+    accepted here. A change warns the customer's phone at the next share."""
+    firm = _portal_firm(partner)
+    conn, shown_id = _assignable_connection(db, firm, tijori_id)
+    wanted = sorted(set(body.key_ids))
+    if len(wanted) != len(body.key_ids):
+        raise HTTPException(status_code=422, detail="the same key_id appears twice")
+    held = {k.key_id for k in staff_keys.active_keys(db, firm.id)}
+    unknown = [k for k in wanted if k not in held]
+    if unknown:
+        raise HTTPException(
+            status_code=422, detail=f"not one of this firm's staff keys: {', '.join(unknown)}")
+    before = sorted(conn.staff_key_ids or [])
+    if before != wanted:
+        conn.staff_key_ids = wanted
+        db.commit()
+        record_event(db, None, "partner.staff_assigned",
+                     {"partner_id": firm.id, "connection_id": conn.id,
+                      "before": before, "after": wanted})
+    return StaffAssignOut(tijori_id=shown_id, key_ids=wanted)
+
+
+@router.get("/partner/firms/self/customers/{tijori_id}/staff",
+            response_model=StaffAssignOut)
+def get_customer_staff(
+    tijori_id: str,
+    partner: Partner = Depends(get_partner),
+    db: Session = Depends(get_db),
+) -> StaffAssignOut:
+    """The staff currently assigned to this customer (removed keys left out)."""
+    firm = _portal_firm(partner)
+    conn, shown_id = _assignable_connection(db, firm, tijori_id)
+    keys = _assigned_keys(db, firm, conn.user_id)
+    return StaffAssignOut(tijori_id=shown_id,
+                          key_ids=[k.key_id for k in keys])
 
 
 @router.get("/partner/key", response_model=PartnerKeyOut)
@@ -361,6 +510,15 @@ def list_partner_shares(
     return [PartnerShareSummaryOut(**_summary(db, s)) for s in rows]
 
 
+def _sealed_out(ciphertext: bytes, nonce: bytes, wrapped: bytes, wraps: list | None) -> dict:
+    out = {"ciphertext": _b64(ciphertext), "nonce": _b64(nonce)}
+    if wraps is not None:
+        out["wraps"] = wraps
+    else:
+        out["wrapped_dek"] = _b64(wrapped)
+    return out
+
+
 @router.get("/partner/shares/{share_id}", response_model=PartnerShareOut)
 def get_partner_share(
     share_id: str, partner: Partner = Depends(get_partner), db: Session = Depends(get_db)
@@ -380,12 +538,13 @@ def get_partner_share(
         customer_public_key=_b64(key.public_key),
         customer_key_version=key.version,
         firm_key_version=s.firm_key_version,
+        staff_keys=list(s.staff_keys or []),
         fields=list(s.fields or []),
         files=[
             PartnerShareFileOut(
                 id=f.id, kind=f.kind, mime_type=f.mime_type, size_bytes=f.size_bytes,
-                name={"ciphertext": _b64(f.name_ciphertext), "nonce": _b64(f.name_nonce),
-                      "wrapped_dek": _b64(f.name_wrapped_dek)},
+                name=_sealed_out(f.name_ciphertext, f.name_nonce, f.name_wrapped_dek,
+                                 f.name_wraps),
             )
             for f in files
         ],
@@ -407,8 +566,8 @@ def download_partner_share_file(
         raise HTTPException(status_code=404, detail="not found")
     out = PartnerShareFileContentOut(
         id=f.id,
-        content={"ciphertext": _b64(f.content_ciphertext), "nonce": _b64(f.content_nonce),
-                 "wrapped_dek": _b64(f.content_wrapped_dek)},
+        content=_sealed_out(f.content_ciphertext, f.content_nonce, f.content_wrapped_dek,
+                            f.content_wraps),
     )
     _log(db, s, "file_downloaded", f.id)
     return out
@@ -438,6 +597,19 @@ def get_partner_key_for_customer(
     "confirmed"."""
     partner = _connected_partner(db, user, partner_id)
     return FirmKeyOut(partner_id=partner.id, **_key_out(partner).model_dump())
+
+
+@router.get("/partners/{partner_id}/staff-keys", response_model=StaffKeysOut)
+def get_staff_keys_for_customer(
+    partner_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> StaffKeysOut:
+    """ADR-017 slice 4: the staff keys of a connected firm behind a portal,
+    for the phone to remember and seal shares to. A direct partner has none
+    (it uses /partners/{id}/key)."""
+    partner = _connected_partner(db, user, partner_id)
+    if partner.parent_id is None:
+        raise HTTPException(status_code=404, detail="not found")
+    return _staff_keys_out(partner, _assigned_keys(db, partner, user.id))
 
 
 # =============================================================================
@@ -483,15 +655,32 @@ def create_share(
             raise HTTPException(status_code=409, detail="a share with this id already exists")
         return _customer_share_out(db, existing)  # a retry
     partner = _connected_partner(db, user, body.partner_id)
-    # The phone encrypted to the key it pinned; refuse if that's not the
-    # firm's current, confirmed key.
-    if partner.enc_key_status != "confirmed" or partner.enc_public_key is None:
-        raise HTTPException(status_code=409, detail="this partner can't receive shares yet")
-    pinned = _decode(body.firm_public_key, "firm_public_key")
-    if pinned != partner.enc_public_key or body.firm_key_version != partner.enc_key_version:
-        record_event(db, user.id, "partner.share_key_mismatch",
-                     {"partner_id": partner.id, "key_version": body.firm_key_version})
-        raise HTTPException(status_code=409, detail="the partner's key changed")
+    staff_ids: frozenset[str] | None = None
+    if partner.parent_id is not None:
+        # ADR-017 slice 4: sealed to each staff key the phone remembered;
+        # refuse unless those are exactly the staff the firm assigned to
+        # this customer, with their current keys.
+        current = _assigned_staff_keys(db, partner, user.id)
+        if not current:
+            raise HTTPException(status_code=409, detail="this partner can't receive shares yet")
+        sent = {k.key_id: _decode(k.public_key, "staff_keys") for k in body.staff_keys}
+        if len(sent) != len(body.staff_keys) or sent != current:
+            record_event(db, user.id, "partner.share_key_mismatch",
+                         {"partner_id": partner.id, "staff_keys": sorted(sent)})
+            raise HTTPException(status_code=409, detail="the partner's staff keys changed")
+        staff_ids = frozenset(current)
+    else:
+        # The phone encrypted to the key it pinned; refuse if that's not the
+        # firm's current, confirmed key.
+        if partner.enc_key_status != "confirmed" or partner.enc_public_key is None:
+            raise HTTPException(status_code=409, detail="this partner can't receive shares yet")
+        if body.staff_keys:
+            raise HTTPException(status_code=422, detail="staff_keys are only for portal firms")
+        pinned = _decode(body.firm_public_key, "firm_public_key")
+        if pinned != partner.enc_public_key or body.firm_key_version != partner.enc_key_version:
+            record_event(db, user.id, "partner.share_key_mismatch",
+                         {"partner_id": partner.id, "key_version": body.firm_key_version})
+            raise HTTPException(status_code=409, detail="the partner's key changed")
     if body.category not in (partner.allowed_categories or []):
         raise HTTPException(status_code=403, detail="category not allowed for this partner")
     if len(body.fields) > shares.MAX_SHARE_FIELDS:
@@ -503,9 +692,9 @@ def create_share(
     if len({f.field_key for f in body.fields}) != len(body.fields):
         raise HTTPException(status_code=422, detail="field keys must be different")
     for f in body.fields:
-        _check_sealed(f.model_dump(), "fields")
+        _check_sealed(f.model_dump(), "fields", staff_ids)
     if body.note is not None:
-        _check_sealed(body.note.model_dump(), "note")
+        _check_sealed(body.note.model_dump(), "note", staff_ids)
 
     if body.request_id is not None:
         req = db.get(PartnerRequest, body.request_id)
@@ -533,10 +722,12 @@ def create_share(
         category=body.category,
         purpose=body.purpose,
         access_days=body.access_days,
-        firm_key_version=partner.enc_key_version,
+        firm_key_version=partner.enc_key_version if staff_ids is None else 0,
         notice_version=body.notice_version,
-        fields=[f.model_dump() for f in body.fields],
-        note=body.note.model_dump() if body.note else None,
+        fields=[_stored(f.model_dump(), staff_ids) for f in body.fields],
+        note=_stored(body.note.model_dump(), staff_ids) if body.note else None,
+        staff_keys=[{"key_id": k.key_id, "public_key": k.public_key}
+                    for k in sorted(body.staff_keys, key=lambda k: k.key_id)],
         files_expected=body.files_expected,
         status="uploading",
         expires_at=now() + timedelta(days=body.access_days),
@@ -558,6 +749,16 @@ def create_share(
                   "field_count": len(body.fields), "files_expected": body.files_expected,
                   "request_id": body.request_id})
     return _customer_share_out(db, share)
+
+
+def _stored(value: dict, staff_ids: frozenset[str] | None) -> dict:
+    """A sealed value as kept: only wrapped_dek, or only wraps."""
+    value = dict(value)
+    if staff_ids is None:
+        value.pop("wraps", None)
+    else:
+        value.pop("wrapped_dek", None)
+    return value
 
 
 def _own_share(db: Session, user: User, share_id: str) -> PartnerShare:
@@ -597,6 +798,18 @@ def add_share_file(
     name = _decode(body.name.ciphertext, "name")
     if len(name) > 1024:
         raise HTTPException(status_code=422, detail="file name too long")
+    staff_ids = frozenset(k["key_id"] for k in s.staff_keys or []) or None
+    if staff_ids is not None:
+        # The assigned staff and their keys must still be the ones the
+        # share was sealed to.
+        partner = db.get(Partner, s.partner_id)
+        recorded = {k["key_id"]: _decode(k["public_key"], "staff_keys")
+                    for k in s.staff_keys}
+        if partner is None or _assigned_staff_keys(db, partner, s.user_id) != recorded:
+            raise HTTPException(status_code=409, detail="the partner's staff keys changed")
+    _check_sealed(body.name.model_dump(), "name", staff_ids)
+    _check_sealed(body.content.model_dump(), "content", staff_ids)
+    multi = staff_ids is not None
     db.add(PartnerShareFile(
         id=body.id,
         share_id=s.id,
@@ -605,10 +818,13 @@ def add_share_file(
         size_bytes=body.size_bytes,
         name_ciphertext=name,
         name_nonce=_decode(body.name.nonce, "nonce"),
-        name_wrapped_dek=_decode(body.name.wrapped_dek, "wrapped_dek"),
+        name_wrapped_dek=b"" if multi else _decode(body.name.wrapped_dek, "wrapped_dek"),
         content_ciphertext=content,
         content_nonce=_decode(body.content.nonce, "nonce"),
-        content_wrapped_dek=_decode(body.content.wrapped_dek, "wrapped_dek"),
+        content_wrapped_dek=(b"" if multi
+                             else _decode(body.content.wrapped_dek, "wrapped_dek")),
+        name_wraps=[w.model_dump() for w in body.name.wraps] if multi else None,
+        content_wraps=[w.model_dump() for w in body.content.wraps] if multi else None,
     ))
     db.flush()
     complete = shares.files_received(db, s.id) >= (s.files_expected or 0)
@@ -681,6 +897,7 @@ def _customer_request_out(db: Session, req: PartnerRequest) -> CustomerRequestOu
             for i in req.items or []
         ],
         reason=req.reason,
+        via=_portal_name(db, partner),
         for_person=req.for_person,
         created_at=_iso(req.created_at),
     )

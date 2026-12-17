@@ -397,6 +397,44 @@ class CryptoService {
     );
   }
 
+  /// Like [encryptBytes], but for several readers (ADR-017 slice 4: each
+  /// staff member of a firm behind a portal): the data is encrypted once
+  /// with one fresh DEK, and that DEK is wrapped (v2) separately to each of
+  /// [recipients] (key id → public key). Each wrap names its own reader in
+  /// its AAD, so a wrap can't be passed off as another reader's.
+  Future<SealedForMany> encryptBytesToMany({
+    required List<int> data,
+    required String context,
+    required Map<String, SimplePublicKey> recipients,
+    required SimpleKeyPair senderKeyPair,
+  }) async {
+    if (recipients.isEmpty) {
+      throw ArgumentError('At least one reader is needed.');
+    }
+    final dek = await _aead.newSecretKey();
+    final nonce = randomBytes(12);
+    final box = await _aead.encrypt(
+      data,
+      secretKey: dek,
+      nonce: nonce,
+      aad: _dataAad(context),
+    );
+    final ids = recipients.keys.toList()..sort();
+    return SealedForMany(
+      ciphertext: base64Encode([...box.cipherText, ...box.mac.bytes]),
+      nonce: base64Encode(nonce),
+      wraps: {
+        for (final id in ids)
+          id: await _wrapDek(
+            dek: dek,
+            context: context,
+            recipientPublicKey: recipients[id]!,
+            senderKeyPair: senderKeyPair,
+          ),
+      },
+    );
+  }
+
   /// Opens a value sealed by [encryptBytes]. Throws if it was written by a
   /// key not in [senders], or (v2) if it doesn't belong at [context].
   Future<Uint8List> decryptBytes({
@@ -971,6 +1009,35 @@ class SealedBytes {
         nonce: json['nonce'] as String,
         wrappedDek: json['wrapped_dek'] as String,
       );
+}
+
+/// One value encrypted once and its DEK wrapped to several readers
+/// ([CryptoService.encryptBytesToMany]).
+class SealedForMany {
+  const SealedForMany({
+    required this.ciphertext,
+    required this.nonce,
+    required this.wraps,
+  });
+
+  final String ciphertext;
+  final String nonce;
+
+  /// Reader key id → wrapped DEK (base64, envelope v2).
+  final Map<String, String> wraps;
+
+  /// The copy one reader opens with [CryptoService.decryptBytes].
+  SealedBytes forReader(String keyId) => SealedBytes(
+      ciphertext: ciphertext, nonce: nonce, wrappedDek: wraps[keyId]!);
+
+  Map<String, dynamic> toJson() => {
+        'ciphertext': ciphertext,
+        'nonce': nonce,
+        'wraps': [
+          for (final e in wraps.entries)
+            {'key_id': e.key, 'wrapped_dek': e.value},
+        ],
+      };
 }
 
 class EncryptedField {

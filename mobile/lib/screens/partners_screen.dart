@@ -205,6 +205,7 @@ class _PartnersScreenState extends State<PartnersScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(c.kindLabel, style: const TextStyle(color: TijoriTheme.muted)),
+            if (c.viaPortal) throughPortal(c.via),
             const SizedBox(height: 12),
             const Text('They may send documents for:',
                 style: TextStyle(fontWeight: FontWeight.w600)),
@@ -754,6 +755,7 @@ class _PartnersScreenState extends State<PartnersScreen>
         categories: c.categories,
         request: request,
         item: item,
+        connection: c,
       ),
     ));
     if (shared == true) {
@@ -770,7 +772,7 @@ class _PartnersScreenState extends State<PartnersScreen>
       return;
     }
     final answered = await showPartnerRequestReview(context,
-        request: r, item: item, categories: c.categories);
+        request: r, item: item, categories: c.categories, connection: c);
     if (answered) {
       _toast('Your response was sent to ${r.partnerName}');
       await _load();
@@ -1163,6 +1165,11 @@ class _ConnectionCard extends StatelessWidget {
               ],
             ),
             Text(c.kindLabel, style: const TextStyle(color: TijoriTheme.muted)),
+            if (c.viaPortal) throughPortal(c.via),
+            if (c.renamedSinceConnected)
+              Text('Was called ${c.previousName}',
+                  key: const ValueKey('connection-renamed'),
+                  style: const TextStyle(color: TijoriTheme.muted, fontSize: 13)),
             const SizedBox(height: 8),
             Text(
               'May send: ${c.categories.map(state.categoryName).join(', ')}',

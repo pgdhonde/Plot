@@ -614,15 +614,18 @@ review and a legal review of the Portal Agreement before production.
    the last good keys if the portal is down. Keys uploaded through the API
    are ignored for portal firms.
    - **Sharing:** the phone locks each item once with a fresh item key and
-     seals that key to **each** staff key of the firm. The review screen
-     names the people it goes to.
-   - A changed or removed key warns the customer and stops sharing with
-     that firm until accepted. New staff open new shares only; removed
-     staff get nothing new.
-   - **Optional 20-digit code** per staff key at the first share; checked
-     keys show "Code checked".
-   - **Later:** the portal signs staff keys; Tijori and the phones check
-     the signatures.
+     seals that key only to the staff **assigned to this customer** by the
+     firm (one or more, at most 5). The portal names them with
+     `PUT /partner/firms/self/customers/{tijori_id}/staff` (key IDs only,
+     each one of the firm's fetched keys; audited). The review screen shows
+     how many staff it goes to and their key IDs.
+   - A change of assigned staff, or a changed or removed key, warns the
+     customer and stops sharing with that firm until accepted. With no one
+     assigned, the firm can't receive shares. New staff open new shares
+     only; removed staff get nothing new.
+   - **Later:** the portal signs staff keys, and Tijori and the phones
+     check the signatures; an optional code the customer can compare with
+     the staff member.
 6. **Categories:** the firm type's list (decision 4) within the portal's
    own allowed categories; anything else → 403.
 7. **Rate limits:** 60 a minute per firm, 600 a minute per portal.
@@ -651,8 +654,9 @@ calls → 400.
 | Threat | Mitigation | Residual risk |
 |---|---|---|
 | Portal API key stolen | Keys fetched from the portal's address, never accepted from the API; per-firm consent; limits; daily email | Invitations under any firm name; the customer must still accept |
-| Portal server broken into | Daily email; 3 new keys per firm per day; key-change warning; optional code; Portal Agreement | **Can serve a fake staff key; new shares with that firm reach it.** Closed by signing keys later |
-| Tijori server broken into | Phone remembers keys and warns on change; optional code | Could swap a key before a customer's first share. Closed by signing keys later |
+| Portal API key stolen, customer reassigned | Only the firm's fetched staff keys can be assigned; reassignment warns the customer and needs acceptance; audited | A real staff member of the same firm the customer didn't expect, if the customer accepts without reading |
+| Portal server broken into | Daily email; 3 new keys per firm per day; key-change warning; Portal Agreement | **Can serve a fake staff key; new shares with that firm reach it.** Closed by signing keys later |
+| Tijori server broken into | Phone remembers keys and warns on change | Could swap a key before a customer's first share. Closed by signing keys later |
 | Portal web code changed (web holds staff keys) | Portal Agreement: strict CSP, no third-party scripts, protected build, non-exportable keys | Could read a key while the page is open |
 | Staff device lost or replaced | New key; customers warned and share again | Shares sealed only to the old key can't be opened |
 | Staff member leaves | Key removed; nothing new reaches them | Keeps what was already downloaded |
@@ -680,11 +684,14 @@ Slice 4 (firms behind a partner portal) approved by the product owner on
 device (Android and web); keys fetched by Tijori from an address set once
 per portal, instead of hand confirmation or automatic trust; portal signing
 keys later; the 20-digit code optional; the portal's earlier data moved to
-its one firm; and the rule above until it is live.
+its one firm; and the rule above until it is live. Changed by the product
+owner on 2026-12-17: shares go only to the staff assigned to the customer
+(one or more, named by the portal with key IDs); no staff names; the code
+later.
 
 Pending:
 - independent cryptography review of slice 4 (sealing to several staff
-  keys, fetched keys, the 20-digit code) before `TIJORI_PARTNER_FIRMS` is
+  keys, fetched keys, staff assigned per customer) before `TIJORI_PARTNER_FIRMS` is
   on in production;
 - legal review of the Portal Agreement (firm and staff checks, DPDP roles
   of the portal and the firms);

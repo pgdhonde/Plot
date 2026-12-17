@@ -24,7 +24,27 @@ class PartnerConnection {
     required this.requestedAt,
     this.decidedAt,
     this.contacts = const {},
+    this.via = '',
+    this.previousName = '',
+    this.renamedAt,
   });
+
+  /// ADR-017 slice 4: the partner portal this firm comes through; empty for
+  /// a firm that works with Tijori directly. The portal, not Tijori, checks
+  /// the firm's details.
+  final String via;
+  bool get viaPortal => via.isNotEmpty;
+
+  /// The firm's name before its last change, and when it changed.
+  final String previousName;
+  final DateTime? renamedAt;
+
+  /// The firm changed its name after this customer connected, so the
+  /// customer is told once, at their next share.
+  bool get renamedSinceConnected =>
+      previousName.isNotEmpty &&
+      renamedAt != null &&
+      (decidedAt == null || renamedAt!.isAfter(decidedAt!));
 
   /// The firm's directory entry ("Details given by the firm", ADR-017
   /// slice 2): phone, email, website, address, privacy_contact,
@@ -87,6 +107,11 @@ class PartnerConnection {
           for (final e in ((json['contacts'] as Map?) ?? const {}).entries)
             e.key as String: e.value as String,
         },
+        via: (json['via'] ?? '') as String,
+        previousName: (json['previous_name'] ?? '') as String,
+        renamedAt: json['renamed_at'] == null
+            ? null
+            : DateTime.parse(json['renamed_at'] as String),
       );
 }
 
@@ -181,6 +206,86 @@ class FirmKey {
 
 /// Whether the firm's key matches what this phone pinned.
 enum FirmKeyCheck { ready, notReady, changed }
+
+/// One staff member's key at a firm behind a partner portal (ADR-017
+/// slice 4). Made on the staff member's own device; Tijori fetched only the
+/// public half from the portal.
+class StaffKey {
+  const StaffKey({
+    required this.keyId,
+    required this.publicKey,
+    required this.version,
+  });
+
+  final String keyId;
+  final String publicKey; // base64, 32 bytes (X25519)
+  final int version;
+
+  factory StaffKey.fromJson(Map<String, dynamic> j) => StaffKey(
+        keyId: j['key_id'] as String,
+        publicKey: j['public_key'] as String,
+        version: (j['version'] ?? 1) as int,
+      );
+}
+
+/// The staff a firm behind a portal assigned to this customer, with their
+/// current keys; a share to the firm is sealed to each of them and to no
+/// one else at the firm.
+class StaffKeys {
+  const StaffKeys({required this.partnerId, required this.keys});
+
+  final String partnerId;
+  final List<StaffKey> keys;
+
+  bool get canReceive => keys.isNotEmpty;
+
+  /// The key ids, in order, as shown to the customer.
+  List<String> get keyIds => [for (final k in keys) k.keyId]..sort();
+
+  /// key id -> key, read back from a [pin].
+  static Map<String, String> keysInPin(String pin) => {
+        for (final part in pin.split(';'))
+          if (part.indexOf('=') case final i when i > 0)
+            part.substring(0, i): part.substring(i + 1),
+      };
+
+  /// What this phone remembers ("pins") for the firm: every key id and key,
+  /// in key id order, so adding, removing or changing any key shows.
+  String get pin {
+    final sorted = [...keys]..sort((a, b) => a.keyId.compareTo(b.keyId));
+    return sorted.map((k) => '${k.keyId}=${k.publicKey}').join(';');
+  }
+
+  factory StaffKeys.fromJson(Map<String, dynamic> j) => StaffKeys(
+        partnerId: j['partner_id'] as String,
+        keys: [
+          for (final k in (j['keys'] as List? ?? const []))
+            StaffKey.fromJson(k as Map<String, dynamic>),
+        ],
+      );
+}
+
+/// What a share to a firm is sealed to (ADR-017): the firm's own key for a
+/// firm that works with Tijori directly, or, for a firm behind a portal,
+/// the staff it assigned to this customer.
+class ShareKeys {
+  const ShareKeys.firm(FirmKey this.firm) : staff = null;
+  const ShareKeys.staff(StaffKeys this.staff) : firm = null;
+
+  final FirmKey? firm;
+  final StaffKeys? staff;
+}
+
+/// How the assigned staff changed since this phone last shared with the
+/// firm: key ids added, removed, or kept with a new key.
+class StaffChange {
+  const StaffChange(
+      {this.added = const [], this.removed = const [], this.newKey = const []});
+
+  final List<String> added;
+  final List<String> removed;
+  final List<String> newKey;
+}
 
 /// Something shared with a firm (metadata; the items are encrypted).
 class PartnerShareInfo {
@@ -298,12 +403,16 @@ class PartnerRequestInfo {
     required this.createdAt,
     this.reason,
     this.forPerson,
+    this.via = '',
   });
 
   final String id;
   final String partnerId;
   final String partnerName;
   final String partnerKind;
+
+  /// The partner portal the firm comes through; empty if direct.
+  final String via;
   final String purpose;
   final DateTime dueDate;
 

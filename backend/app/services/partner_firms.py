@@ -201,6 +201,11 @@ def _public_ip(value: str) -> bool:
     return ip.is_global and not ip.is_multicast
 
 
+def resolve_host(host: str, port: int) -> list:
+    """The host's addresses (tests replace this)."""
+    return socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+
+
 def check_key_url(url: str, resolve=None) -> str:
     """The portal's key address: HTTPS, a public domain name (not an IP
     address), no user, password, query or fragment, resolving only to public
@@ -222,9 +227,8 @@ def check_key_url(url: str, resolve=None) -> str:
         raise KeyUrlError("use the domain name, not an IP address")
     if len(url) > 300:
         raise KeyUrlError("the address is too long")
-    resolve = resolve or socket.getaddrinfo
     try:
-        infos = resolve(host, parts.port or 443, proto=socket.IPPROTO_TCP)
+        infos = (resolve or resolve_host)(host, parts.port or 443)
     except OSError:
         raise KeyUrlError(f"{host} doesn't resolve") from None
     addresses = {info[4][0] for info in infos}

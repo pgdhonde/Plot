@@ -98,33 +98,135 @@ Future<(Map<String, String>, List<PartnerShareFileInput>)> openPartnerShare(
   return (fields, files);
 }
 
-/// Asks before using a firm's changed key; saves it when the customer
-/// agrees. Returns true when accepted.
-Future<bool> confirmFirmKeyChange(
-    BuildContext context, String partnerName, FirmKey key) async {
+/// Asks before using a firm's changed key, or, for a firm behind a portal,
+/// a change in the staff it assigned to this customer; saves it when the
+/// customer agrees. Returns true when accepted.
+Future<bool> confirmShareKeyChange(
+    BuildContext context, String partnerName, ShareKeys keys) async {
+  final state = context.read<AppState>();
+  final staff = keys.staff;
+  final change = staff == null ? null : await state.staffChange(staff);
+  if (!context.mounted) return false;
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: Text("$partnerName's key has changed"),
-      content: Text(
-        'The key this phone used to share with $partnerName is '
-        'different now. Firms change keys only rarely. Continue only if '
-        '$partnerName told you they changed it; if not, contact '
-        'them or Tijori first.',
-      ),
+      key: const ValueKey('share-key-change'),
+      title: Text(staff == null
+          ? "$partnerName's key has changed"
+          : 'Who you share with at $partnerName has changed'),
+      content: staff == null
+          ? Text(
+              'The key this phone used to share with $partnerName is '
+              'different now. Firms change keys only rarely. Continue only '
+              'if $partnerName told you they changed it; if not, contact '
+              'them or Tijori first.',
+            )
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('From now on your shares with $partnerName go only to: '
+                    '${staff.keyIds.join(', ')}.'),
+                const SizedBox(height: 10),
+                if (change!.added.isNotEmpty)
+                  Text('Added: ${change.added.join(', ')}'),
+                if (change.removed.isNotEmpty)
+                  Text('Removed: ${change.removed.join(', ')} '
+                      '(they get nothing new)'),
+                if (change.newKey.isNotEmpty)
+                  Text('New key: ${change.newKey.join(', ')} '
+                      '(for example a new phone)'),
+                const SizedBox(height: 10),
+                Text('Continue only if this is what you expect. If not, '
+                    'contact $partnerName or Tijori first.'),
+              ],
+            ),
       actions: [
         TextButton(
             onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Cancel')),
         FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Use the new key')),
+            child: Text(staff == null ? 'Use the new key' : 'Accept the change')),
       ],
     ),
   );
   if (ok != true || !context.mounted) return false;
-  await context.read<AppState>().acceptFirmKey(key);
+  await state.acceptShareKeys(keys);
   return true;
+}
+
+/// Who a share goes to, for the review dialog: the staff the firm assigned
+/// to this customer, for a firm behind a portal; nothing for a direct firm.
+Widget? shareRecipients(String partnerName, String via, ShareKeys? keys) {
+  final staff = keys?.staff;
+  if (staff == null) return null;
+  final n = staff.keys.length;
+  return Column(
+    key: const ValueKey('share-recipients'),
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text('Goes to $n staff member${n == 1 ? '' : 's'} at $partnerName: '
+          '${staff.keyIds.join(', ')}',
+          style: const TextStyle(fontWeight: FontWeight.w600)),
+      const SizedBox(height: 4),
+      Text('Assigned to you by $partnerName. Details checked by $via, '
+          'not by Tijori. No one else at the firm can open it.',
+          style: const TextStyle(color: TijoriTheme.muted, fontSize: 13)),
+    ],
+  );
+}
+
+/// "Through [portal] · Details checked by [portal], not by Tijori".
+Widget throughPortal(String via) => Text(
+      'Through $via · Details checked by $via, not by Tijori',
+      key: const ValueKey('firm-via'),
+      style: const TextStyle(color: TijoriTheme.muted, fontSize: 13),
+    );
+
+/// The firm changed its name since the customer connected (ADR-017
+/// slice 4): shown once, before the next share.
+class RenameNotice extends StatelessWidget {
+  const RenameNotice(
+      {super.key, required this.connection, required this.onAcknowledged});
+
+  final PartnerConnection connection;
+  final VoidCallback onAcknowledged;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = connection;
+    final l = c.renamedAt!.toLocal();
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    final checkedBy = c.viaPortal ? c.via : 'the firm';
+    return Surface(
+      key: const ValueKey('firm-renamed'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('${c.partnerName} has a new name',
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          Text('${c.partnerName} was called ${c.previousName} until '
+              '${l.day} ${months[l.month - 1]} ${l.year}. Details checked by '
+              '$checkedBy, not by Tijori. If you don\'t recognise the new '
+              'name, contact them or Tijori before you share.'),
+          const SizedBox(height: 10),
+          OutlinedButton(
+            key: const ValueKey('firm-renamed-ok'),
+            onPressed: () async {
+              await context.read<AppState>().acknowledgeRename(c);
+              onAcknowledged();
+            },
+            child: const Text('I understand'),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Share documents with a connected firm (ADR-017 slice 3), on its own or
@@ -146,10 +248,15 @@ class PartnerShareScreen extends StatefulWidget {
     this.request,
     this.item,
     this.selectOnly = false,
+    this.connection,
   });
 
   final String partnerId;
   final String partnerName;
+
+  /// The customer's connection with the firm: whether it comes through a
+  /// partner portal and whether it changed its name (ADR-017 slice 4).
+  final PartnerConnection? connection;
 
   /// The firm's categories; only records in these can be shared.
   final List<String> categories;
@@ -164,8 +271,9 @@ class PartnerShareScreen extends StatefulWidget {
 }
 
 class _PartnerShareScreenState extends State<PartnerShareScreen> {
-  FirmKey? _key;
+  ShareKeys? _keys;
   FirmKeyCheck? _check;
+  bool _renamed = false;
   String? _error;
   late PartnerShareSelection _sel = PartnerShareSelection(
       category: widget.item?.category ?? widget.categories.first);
@@ -198,12 +306,15 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
   Future<void> _loadKey() async {
     final state = context.read<AppState>();
     try {
-      final key = await state.loadFirmKey(widget.partnerId);
-      final check = await state.checkFirmKey(key);
+      final c = widget.connection;
+      final (keys, check) = await state.loadShareKeys(widget.partnerId,
+          viaPortal: c?.viaPortal ?? false);
+      final renamed = c != null && await state.needsRenameNotice(c);
       if (mounted) {
         setState(() {
-          _key = key;
+          _keys = keys;
           _check = check;
+          _renamed = renamed;
         });
       }
     } catch (_) {
@@ -214,8 +325,8 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
   }
 
   Future<void> _acceptNewKey() async {
-    if (_key == null) return;
-    if (await confirmFirmKeyChange(context, widget.partnerName, _key!) &&
+    if (_keys == null) return;
+    if (await confirmShareKeyChange(context, widget.partnerName, _keys!) &&
         mounted) {
       setState(() => _check = FirmKeyCheck.ready);
     }
@@ -268,6 +379,12 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
             Text('$_chosenCount item${_chosenCount == 1 ? '' : 's'} · '
                 '$_days days',
                 style: const TextStyle(fontWeight: FontWeight.w600)),
+            if (shareRecipients(widget.partnerName,
+                    widget.connection?.via ?? '', _keys)
+                case final who?) ...[
+              const SizedBox(height: 12),
+              who,
+            ],
             const SizedBox(height: 12),
             // Recorded with the share (ADR-015): the wording is fixed.
             Text(partnerShareNoticeFor(widget.partnerName, purpose, until)),
@@ -293,7 +410,8 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
       final (fields, files) =
           await openPartnerShare(state, _sel, item: widget.item);
       await state.shareWithPartner(
-        firmKey: _key!,
+        firmKey: _keys!.firm,
+        staffKeys: _keys!.staff,
         category: _category,
         purpose: _purpose,
         accessDays: _days,
@@ -354,6 +472,37 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
   }
 
   Widget _body(AppState state) {
+    final via = widget.connection?.via ?? '';
+    final top = <Widget>[
+      if (via.isNotEmpty && !widget.selectOnly) ...[
+        throughPortal(via),
+        const SizedBox(height: 12),
+      ],
+    ];
+    final gate = _gate();
+    if (gate != null) {
+      return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [...top, gate]);
+    }
+    return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [...top, _choices(state)]);
+  }
+
+  /// What stops sharing for now: the firm isn't ready, its key or assigned
+  /// staff changed, or it changed its name since the customer connected.
+  Widget? _gate() {
+    if (_check == FirmKeyCheck.notReady && _keys?.staff != null) {
+      return Surface(
+        key: const ValueKey('firm-no-staff'),
+        child: Text(
+          "${widget.partnerName} hasn't assigned anyone to you yet, so you "
+          "can't share with them. Ask them to assign the staff who handle "
+          'your work.',
+        ),
+      );
+    }
     if (_check == FirmKeyCheck.notReady) {
       return Surface(
         key: const ValueKey('firm-not-ready'),
@@ -369,7 +518,10 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text("${widget.partnerName}'s key has changed",
+            Text(
+                _keys?.staff != null
+                    ? 'Who you share with at ${widget.partnerName} has changed'
+                    : "${widget.partnerName}'s key has changed",
                 style: const TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
             const Text("Nothing will be shared until you check it."),
@@ -380,6 +532,18 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
         ),
       );
     }
+    if (_renamed && widget.connection != null) {
+      return RenameNotice(
+        connection: widget.connection!,
+        onAcknowledged: () {
+          if (mounted) setState(() => _renamed = false);
+        },
+      );
+    }
+    return null;
+  }
+
+  Widget _choices(AppState state) {
     final records = _records(state);
     final item = widget.item;
     return Column(

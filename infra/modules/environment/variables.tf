@@ -134,6 +134,8 @@ variable "daily_jobs" {
   default = {
     plan-upkeep    = { command = "plan-upkeep", cron = "cron(0 6 * * ? *)" }
     partner-upkeep = { command = "partner-upkeep", cron = "cron(15 6 * * ? *)" }
+    # ADR-017 slice 4: fetch portal firms' staff keys again; email the day's list.
+    partner-keys-refresh = { command = "partner-keys-refresh", cron = "cron(30 6 * * ? *)" }
     send-reminders = { command = "send-reminders", cron = "cron(0 8 * * ? *)" }
   }
 }

@@ -1255,6 +1255,35 @@ class FirmKeyOut(PartnerKeyOut):
     partner_id: str
 
 
+class StaffKeyOut(BaseModel):
+    """A staff member's public key at a firm behind a portal (ADR-017
+    slice 4), as Tijori fetched it from the portal."""
+
+    key_id: str
+    public_key: str  # base64, 32 bytes (X25519)
+    version: int
+    first_seen_at: str
+    changed_at: str | None = None
+
+
+class StaffKeysOut(BaseModel):
+    partner_id: str
+    keys: list[StaffKeyOut]
+
+
+class StaffAssignIn(BaseModel):
+    """ADR-017 slice 4: the staff a firm assigns to one customer, by key_id
+    only (each one of the firm's fetched keys)."""
+
+    key_ids: list[Annotated[str, Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")]] = Field(
+        min_length=1, max_length=5)
+
+
+class StaffAssignOut(BaseModel):
+    tijori_id: str
+    key_ids: list[str]
+
+
 class PartnerRequestItemIn(BaseModel):
     id: str = Field(pattern=r"^[0-9a-z]{1,16}$")
     category_code: str = Field(pattern=r"^\d{4}$")
@@ -1307,25 +1336,58 @@ class CustomerRequestOut(BaseModel):
     reason: dict | None
     for_person: dict | None
     created_at: str
+    # ADR-017 slice 4: the portal the firm comes through; "" if direct.
+    via: str = ""
 
 
 class RequestDeclineIn(BaseModel):
     item_ids: list[str] = Field(default_factory=list)  # empty: the whole request
 
 
-class ShareFieldIn(BaseModel):
+class StaffWrap(BaseModel):
+    """ADR-017 slice 4: the value's key wrapped to one staff key, with
+    envelope v2's usual wrap (bound to that staff key and the item)."""
+
+    key_id: str = Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")
+    wrapped_dek: str = Field(min_length=1, max_length=512)
+
+
+class StaffKeyRef(BaseModel):
+    """A staff key the phone sealed a share to, as it remembered it."""
+
+    key_id: str = Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")
+    public_key: str = Field(min_length=1, max_length=64)
+
+
+class ShareSealed(BaseModel):
+    """A value sealed for a share: to the firm key (wrapped_dek), or for a
+    firm behind a portal to each staff key (wraps, wrapped_dek empty)."""
+
+    ciphertext: str = Field(min_length=1)
+    nonce: str = Field(min_length=1, max_length=64)
+    wrapped_dek: str = Field(default="", max_length=512)
+    wraps: list[StaffWrap] = Field(default_factory=list, max_length=20)
+
+
+class ShareSealedSmall(ShareSealed):
+    ciphertext: str = Field(min_length=1, max_length=4 * 1024)
+
+
+class ShareFieldIn(ShareSealed):
     field_key: str = Field(min_length=1, max_length=80)
     ciphertext: str = Field(min_length=1, max_length=64 * 1024)
-    nonce: str = Field(min_length=1, max_length=64)
-    wrapped_dek: str = Field(min_length=1, max_length=512)
 
 
 class PartnerShareIn(BaseModel):
     id: ClientId
     partner_id: str = Field(min_length=1, max_length=64)
     # The firm key the phone encrypted to (pinned); refused if it changed.
-    firm_public_key: str = Field(min_length=1, max_length=64)
-    firm_key_version: int = Field(ge=1)
+    # Not used for a firm behind a portal (ADR-017 slice 4).
+    firm_public_key: str = Field(default="", max_length=64)
+    firm_key_version: int = Field(default=0, ge=0)
+    # ADR-017 slice 4: the staff keys the phone sealed to, for a firm behind
+    # a portal; refused unless they are exactly the firm's current keys.
+    staff_keys: list[StaffKeyRef] = Field(default_factory=list, max_length=20)
     category: str = Field(min_length=1, max_length=64)
     purpose: PartnerPurpose
     access_days: Literal[7, 30, 90] = 30
@@ -1333,7 +1395,7 @@ class PartnerShareIn(BaseModel):
     request_item_ids: list[str] = Field(default_factory=list)
     fields: list[ShareFieldIn] = Field(default_factory=list)
     files_expected: int = Field(default=0, ge=0)
-    note: SealedSmall | None = None
+    note: ShareSealedSmall | None = None
     notice_version: str = Field(min_length=1, max_length=32)
     notice_hash: str | None = Field(default=None, max_length=64)
 
@@ -1343,8 +1405,8 @@ class ShareFileIn(BaseModel):
     kind: str = Field(default="document", max_length=32)
     mime_type: str = Field(max_length=100)
     size_bytes: int = Field(ge=0)
-    name: Sealed
-    content: Sealed
+    name: ShareSealed
+    content: ShareSealed
 
 
 class ShareRevokeIn(BaseModel):
@@ -1401,6 +1463,9 @@ class PartnerShareOut(PartnerShareSummaryOut):
     customer_public_key: str
     customer_key_version: int
     firm_key_version: int
+    # ADR-017 slice 4: the staff keys the share was sealed to ([{key_id,
+    # public_key}]); each sealed value then has "wraps", one per key.
+    staff_keys: list[dict] = []
     fields: list[dict]
     files: list[PartnerShareFileOut]
     note: dict | None

@@ -82,6 +82,13 @@ class Settings(BaseSettings):
     # partner_rate_limit_per_minute), and new firms a portal may add a day.
     partner_portal_rate_limit_per_minute: int = 600
     partner_portal_new_firms_per_day: int = 50
+    # Staff keys a firm may have, and new or changed keys per firm per day;
+    # over either, a fetch changes nothing (ADR-017 slice 4).
+    partner_firm_max_staff_keys: int = 20
+    partner_firm_new_keys_per_day: int = 3
+    # Where the Tijori team gets the daily list of new firms and staff keys,
+    # and the alert when a portal's key address changes. Empty: not sent.
+    partner_alert_email: str = ""
     # ADR-017 slice 2: messages and rights requests to Tijori, "off" | "on"
     # (TIJORI_SUPPORT). Anything else counts as off.
     support: str = "off"

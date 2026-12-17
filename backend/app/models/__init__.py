@@ -1119,6 +1119,27 @@ class Partner(Base):
     )
 
 
+class PartnerStaffKey(Base):
+    """A staff member's X25519 public key at a firm behind a portal
+    (ADR-017 slice 4). Made and kept on the staff member's device; Tijori
+    fetches the public half from the portal's key address and never
+    accepts it from the API. active → removed (gone from the portal's
+    list). A key_id whose key changes counts as a new key."""
+
+    __tablename__ = "partner_staff_keys"
+    __table_args__ = (UniqueConstraint("partner_id", "key_id"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    partner_id: Mapped[str] = mapped_column(ForeignKey("partners.id"), index=True)
+    key_id: Mapped[str] = mapped_column(String(64))
+    public_key: Mapped[bytes] = mapped_column(LargeBinary)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class PartnerDelivery(Base):
     """Encrypted payload waiting in a user's inbox.
 
@@ -1176,6 +1197,9 @@ class PartnerConnection(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # ADR-017 slice 4: for a firm behind a portal, the key_ids of the staff
+    # the firm assigned to this customer; shares are sealed only to them.
+    staff_key_ids: Mapped[list] = mapped_column(JSON, default=list)
 
 
 class DeliveryAttachment(Base):
@@ -1254,7 +1278,12 @@ class PartnerShare(Base):
     firm_key_version: Mapped[int] = mapped_column(Integer)
     notice_version: Mapped[str] = mapped_column(String(32), default="")
     # [{field_key, ciphertext, nonce, wrapped_dek}], sealed to the firm key.
+    # For a firm behind a portal (ADR-017 slice 4) each value has instead
+    # "wraps": [{key_id, wrapped_dek}], one per staff key below.
     fields: Mapped[list] = mapped_column(JSON, default=list)
+    # ADR-017 slice 4: [{key_id, public_key}] the phone sealed to; empty
+    # for a direct partner.
+    staff_keys: Mapped[list] = mapped_column(JSON, default=list)
     note: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # sealed to the firm
     files_expected: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(16), default="uploading", index=True)
@@ -1279,6 +1308,10 @@ class PartnerShareFile(Base):
     content_ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
     content_nonce: Mapped[bytes] = mapped_column(LargeBinary)
     content_wrapped_dek: Mapped[bytes] = mapped_column(LargeBinary)
+    # ADR-017 slice 4: for a firm behind a portal, [{key_id, wrapped_dek}]
+    # per staff key (the *_wrapped_dek columns are then empty).
+    name_wraps: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    content_wraps: Mapped[list | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 

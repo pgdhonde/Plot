@@ -35,6 +35,7 @@ from app.models import Partner, User
 from app.services.account_deletion import delete_account
 from app.services.audit import record_event
 from app.services import consent_ledger, partner_firms, partner_shares, support
+from app.services import partner_staff_keys as staff_keys
 from app.services.categories import CATEGORY_IDS
 from app.services.partner_inbox import run_upkeep
 from app.services.partners import (
@@ -125,6 +126,11 @@ def main(argv: list[str] | None = None) -> int:
     portal.add_argument("partner_id")
     portal.add_argument("--key-url", required=True,
                         help="https address; Tijori fetches <key-url>/<firm id>/keys")
+    sub.add_parser(
+        "partner-keys-refresh",
+        help="daily: fetch every portal firm's staff keys again and email the team "
+        "the day's new firms and keys (safe to re-run)",
+    )
     assign = sub.add_parser(
         "assign-portal-data",
         help="once, at the upgrade: move what the portal did before firms to its one firm",
@@ -334,12 +340,34 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             try:
                 url = partner_firms.check_key_url(args.key_url)
+                staff_keys.check_portal(url)
                 old = partner_firms.set_portal(db, partner, url)
             except partner_firms.KeyUrlError as e:
                 print(f"{e}; nothing changed", file=sys.stderr)
                 return 1
+            except staff_keys.KeyFetchError as e:
+                print(f"test call to {url}/{staff_keys.CHECK_FIRM_ID}/keys failed: {e}; "
+                      "nothing changed", file=sys.stderr)
+                return 1
             print(f"{partner.name} is a portal; firm keys come from {url}/<firm id>/keys"
                   + (f" (was {old})" if old and old != url else ""))
+            if old and old != url:
+                staff_keys.alert_team(
+                    f"key address changed for {partner.name}",
+                    f"Portal {partner.name} ({partner.id})\nwas: {old}\nnow: {url}\n\n"
+                    "All its firms' staff keys are being fetched again.")
+                result = staff_keys.refresh_all(db)
+                print(f"keys fetched again: {len(result['changed'])} changed, "
+                      f"{len(result['unchanged'])} unchanged, {len(result['failed'])} failed")
+        elif args.command == "partner-keys-refresh":
+            result = staff_keys.refresh_all(db)
+            digest = staff_keys.daily_digest(db, result["failed"])
+            if digest:
+                staff_keys.alert_team("partner firms and staff keys today", digest)
+            print(f"firms: {len(result['changed'])} changed, {len(result['unchanged'])} "
+                  f"unchanged, {len(result['failed'])} failed")
+            if digest:
+                print(digest)
         elif args.command == "assign-portal-data":
             portal_row = db.get(Partner, args.partner_id)
             if portal_row is None or not partner_firms.is_portal(portal_row):

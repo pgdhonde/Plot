@@ -252,8 +252,8 @@ def test_tijori_team_switches_a_firm_off(client):
 
 
 def _resolver(*ips):
-    def resolve(host, port, proto=0):
-        return [(socket.AF_INET, socket.SOCK_STREAM, proto, "", (ip, port)) for ip in ips]
+    def resolve(host, port):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port)) for ip in ips]
     return resolve
 
 
@@ -280,10 +280,13 @@ def test_key_url_accepted():
 
 
 def test_set_partner_portal_command(client, monkeypatch):
+    from app.services import partner_staff_keys  # noqa: PLC0415
+
+    monkeypatch.setattr(partner_staff_keys, "_get", lambda url: (404, b""))
     partner, _ = create_partner(_db(client), "FirmDesk", "portal", ["tax"])
-    monkeypatch.setattr(socket, "getaddrinfo", _resolver("10.1.2.3"))
+    monkeypatch.setattr(partner_firms, "resolve_host", _resolver("10.1.2.3"))
     assert cli.main(["set-partner-portal", partner.id, "--key-url", URL]) == 1
-    monkeypatch.setattr(socket, "getaddrinfo", _resolver("93.184.216.34"))
+    monkeypatch.setattr(partner_firms, "resolve_host", _resolver("93.184.216.34"))
     assert cli.main(["set-partner-portal", partner.id, "--key-url", URL]) == 0
     assert _db(client).get(Partner, partner.id).key_url == URL
 

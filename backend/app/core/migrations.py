@@ -103,6 +103,18 @@ ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("previous_name", "VARCHAR(100) NOT NULL DEFAULT ''"),
         ("renamed_at", "DATETIME"),
     ],
+    # ADR-017 slice 4: shares sealed to each staff key of a portal firm.
+    "partner_shares": [
+        ("staff_keys", "JSON NOT NULL DEFAULT '[]'"),
+    ],
+    "partner_share_files": [
+        ("name_wraps", "JSON"),
+        ("content_wraps", "JSON"),
+    ],
+    # ADR-017 slice 4: the staff a firm assigned to each customer.
+    "partner_connections": [
+        ("staff_key_ids", "JSON NOT NULL DEFAULT '[]'"),
+    ],
 }
 
 # ADR-017 slice 4: added after the columns; removed before them.
@@ -114,6 +126,8 @@ ADDED_INDEXES = [
 DROPPED_INDEXES = ["uq_partners_parent_external", "ix_partners_parent_id"]
 
 ADDED_TABLES = [
+    # ADR-017 slice 4.
+    "partner_staff_keys",
     "checkin_answers",
     "record_instructions",
     "recovery_codes",
