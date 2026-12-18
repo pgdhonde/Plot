@@ -140,6 +140,21 @@ app and the Tijori server.
   | Insurance planner | Insurance, Health records, IDs & certificates |
   | Lawyer | Legal documents, Legal evidence, Wills & succession, Properties |
   | Builder (existing API partners) | Properties, Legal documents |
+  | Investment adviser | Investments, Savings & deposits, Insurance, Bank accounts, IDs & certificates |
+  | Wealth manager | Investments, Savings & deposits, Insurance, Bank accounts, Properties, Income tax, IDs & certificates |
+  | Family office | Investments, Savings & deposits, Insurance, Bank accounts, Properties, Business & ownership, Income tax, Wills & succession, Legal documents, IDs & certificates |
+  | Bank | Bank accounts, Savings & deposits, Loans, IDs & certificates |
+  | NBFC | Loans, Bank accounts, Properties, Vehicles, IDs & certificates |
+  | Estate agent | Properties, IDs & certificates |
+  | Builder / property consultant | Properties, Legal documents, IDs & certificates |
+  | Professional service provider | Legal documents, Business & ownership, IDs & certificates |
+  | Corporate / HR | Employment & career, Insurance, IDs & certificates |
+  | Residential society | Properties, Utilities & bills, Vehicles, IDs & certificates |
+
+  The ten kinds from Investment adviser down were added by the product owner
+  on 2026-12-18 for firms behind a partner portal. Referral and affinity
+  partners are not firm kinds: they bring people to Tijori and don't
+  exchange documents.
 
 ### 5. Keys
 - **Firm key** (Ed25519, signing only): created on the first admin's device;

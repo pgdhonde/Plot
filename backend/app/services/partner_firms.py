@@ -45,8 +45,24 @@ FIRM_KINDS: dict[str, list[str]] = {
     "mfd": ["investments", "insurance", "ids", "bank"],
     "insurance_planner": ["insurance", "health", "ids"],
     "lawyer": ["legal", "evidence", "wills", "property"],
+    # Added 2026-12-18 (ADR-017 decision 4, approved by the product owner).
+    "investment_advisor": ["investments", "savings", "insurance", "bank", "ids"],
+    "wealth_manager": ["investments", "savings", "insurance", "bank", "property", "tax", "ids"],
+    "family_office": ["investments", "savings", "insurance", "bank", "property", "companies",
+                      "tax", "wills", "legal", "ids"],
+    "bank": ["bank", "savings", "loans", "ids"],
+    "nbfc": ["loans", "bank", "property", "vehicles", "ids"],
+    "estate_agent": ["property", "ids"],
+    "property_consultant": ["property", "legal", "ids"],
+    "professional_services": ["legal", "companies", "ids"],
+    "corporate_hr": ["career", "insurance", "ids"],
+    "residential_society": ["property", "utilities", "vehicles", "ids"],
 }
-_KIND_ALIASES = {"insurance": "insurance_planner", "advocate": "lawyer"}
+_KIND_ALIASES = {
+    "insurance": "insurance_planner", "advocate": "lawyer",
+    "investment_adviser": "investment_advisor", "builder": "property_consultant",
+    "hr": "corporate_hr",
+}
 
 _FIRM_ID = re.compile(r"[A-Za-z0-9-]{1,40}")
 _NAME_MIN, _NAME_MAX = 2, 100
@@ -64,6 +80,30 @@ def firms_on() -> bool:
 
 def is_portal(partner: Partner) -> bool:
     return bool(partner.key_url) and partner.parent_id is None
+
+
+def set_categories(db: Session, partner: Partner, categories: list[str]) -> list[str]:
+    """Set a direct partner's or a portal's own categories. A portal's firms
+    get their firm type's categories narrowed to the new list, at once (both
+    wider and narrower). Returns the firm ids whose categories changed.
+    Audited; commits."""
+    if partner.parent_id is not None:
+        raise ValueError("a firm's categories come from its type and its portal")
+    before = list(partner.allowed_categories or [])
+    partner.allowed_categories = list(dict.fromkeys(categories))
+    allowed = set(partner.allowed_categories)
+    changed: list[str] = []
+    for firm in db.scalars(select(Partner).where(Partner.parent_id == partner.id)).all():
+        wanted = [c for c in FIRM_KINDS.get(firm.kind, []) if c in allowed]
+        if wanted != list(firm.allowed_categories or []):
+            firm.allowed_categories = wanted
+            changed.append(firm.id)
+    db.commit()
+    record_event(db, None, "partner.categories_updated", {
+        "partner_id": partner.id, "before": before,
+        "after": partner.allowed_categories, "firms_changed": changed,
+    })
+    return changed
 
 
 class FirmHeaderError(ValueError):

@@ -122,8 +122,19 @@ String partnerKindLabel(String kind) => switch (kind.toLowerCase()) {
       'insurance' || 'insurance_planner' => 'Insurance planner',
       'lawyer' => 'Lawyer',
       'builder' => 'Builder',
+      // ADR-017 decision 4, firm types added 2026-12-18.
+      'investment_advisor' => 'Investment adviser',
+      'wealth_manager' => 'Wealth manager',
+      'family_office' => 'Family office',
+      'bank' => 'Bank',
+      'nbfc' => 'NBFC',
+      'estate_agent' => 'Estate agent',
+      'property_consultant' => 'Builder / property consultant',
+      'professional_services' => 'Professional service provider',
+      'corporate_hr' => 'Corporate / HR',
+      'residential_society' => 'Residential society',
       '' => 'Partner',
-      final k => k[0].toUpperCase() + k.substring(1),
+      final k => k[0].toUpperCase() + k.substring(1).replaceAll('_', ' '),
     };
 
 /// Reasons for reporting a firm (ADR-017 slice 2).

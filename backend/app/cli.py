@@ -13,6 +13,7 @@ there is deliberately no HTTP endpoint for it.
     python -m app.cli consent-verify      # check the consent ledger chain
     python -m app.cli consent-purge       # remove rows past legal retention
     python -m app.cli update-partner <partner_id> --grievance "…"   # firm directory
+    python -m app.cli update-partner <partner_id> --categories tax investments bank
     python -m app.cli support-list        # open messages and rights requests
     python -m app.cli support-show MSG-ABC234
     python -m app.cli support-reply MSG-ABC234 "Thanks, we have …"
@@ -170,6 +171,9 @@ def main(argv: list[str] | None = None) -> int:
     update.add_argument("partner_id")
     for flag in _DIRECTORY_FLAGS:
         update.add_argument(f"--{flag}", help='"" clears it')
+    update.add_argument(
+        "--categories", nargs="+",
+        help="replace the partner's categories; a portal's firms follow (ADR-017 slice 4)")
 
     sub.add_parser("support-list", help="open messages (MSG-) and rights requests (DP-)")
     show = sub.add_parser("support-show", help="read one; marks a new one as received")
@@ -273,6 +277,18 @@ def main(argv: list[str] | None = None) -> int:
             if partner is None:
                 print("not found", file=sys.stderr)
                 return 1
+            if args.categories is not None:
+                unknown = [c for c in args.categories if c not in CATEGORY_IDS]
+                if unknown:
+                    print(f"unknown categories: {', '.join(unknown)}", file=sys.stderr)
+                    return 2
+                if partner.parent_id is not None:
+                    print("a firm's categories come from its type and its portal; "
+                          "update the portal", file=sys.stderr)
+                    return 2
+                firms = partner_firms.set_categories(db, partner, args.categories)
+                print(f"categories: {', '.join(partner.allowed_categories)}"
+                      f" ({len(firms)} firm(s) behind it updated)")
             changed = []
             for flag, column in _DIRECTORY_FLAGS.items():
                 value = getattr(args, flag)

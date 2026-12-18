@@ -102,7 +102,7 @@ def test_direct_partner_may_not_send_firm_headers(client):
     {"name": "Rao%E2%80%AECo"},                 # right-to-left override
     {"name": "%FF%FE"},                         # not UTF-8
     {"name": "Tijori%20Advisors"},              # contains Tijori
-    {"kind": "builder"},                        # not a firm kind
+    {"kind": "utility"},                        # not a firm kind
     {"kind": None},                             # missing
 ])
 def test_bad_firm_headers(client, over):
@@ -332,3 +332,71 @@ def test_assign_needs_a_portal(client):
     partner, _ = create_partner(_db(client), "Builder", "builder", ["property"])
     assert cli.main(["assign-portal-data", partner.id, "--firm-id", "X",
                      "--firm-name", "Rao", "--firm-type", "CA"]) == 1
+
+
+# ------------------------------------------------------------------ firm types (2026-12-18)
+
+_EVERYTHING = sorted({c for cats in partner_firms.FIRM_KINDS.values() for c in cats})
+
+
+@pytest.mark.parametrize("kind,expected", [
+    ("investment_advisor", ["investments", "savings", "insurance", "bank", "ids"]),
+    ("Investment Adviser", ["investments", "savings", "insurance", "bank", "ids"]),
+    ("bank", ["bank", "savings", "loans", "ids"]),
+    ("nbfc", ["loans", "bank", "property", "vehicles", "ids"]),
+    ("estate_agent", ["property", "ids"]),
+    ("builder", ["property", "legal", "ids"]),
+    ("corporate_hr", ["career", "insurance", "ids"]),
+    ("HR", ["career", "insurance", "ids"]),
+    ("residential_society", ["property", "utilities", "vehicles", "ids"]),
+])
+def test_new_firm_types_get_exactly_their_categories(client, kind, expected):
+    _, key = _portal(client, categories=_EVERYTHING)
+    r = client.get("/api/v1/partner/categories", headers=_h(key, firm_id="X-1", kind=kind))
+    assert r.status_code == 200, r.text
+    firm = _db(client).scalars(select(Partner).where(Partner.external_id == "X-1")).one()
+    assert firm.allowed_categories == expected
+
+
+def test_every_firm_type_uses_known_categories():
+    from app.services.categories import CATEGORY_IDS  # noqa: PLC0415
+
+    for kind, cats in partner_firms.FIRM_KINDS.items():
+        assert cats and set(cats) <= set(CATEGORY_IDS), kind
+    assert len(partner_firms.FIRM_KINDS) == 14
+
+
+@pytest.mark.parametrize("kind", ["referral_partner", "affinity_partner", "IA"])
+def test_referral_and_affinity_are_not_firm_types(client, kind):
+    _, key = _portal(client)
+    r = client.get("/api/v1/partner/categories", headers=_h(key, kind=kind))
+    assert r.status_code == 400 and "Firm-Type must be one of" in r.json()["detail"]
+
+
+def test_widening_a_portal_widens_its_firms(client):
+    portal_id, key = _portal(client, categories=("tax", "investments"))
+    client.get("/api/v1/partner/categories", headers=_h(key, firm_id="B-1", kind="bank"))
+    client.get("/api/v1/partner/categories", headers=_h(key, firm_id="C-1", kind="ca"))
+    firms = {f.external_id: f for f in _firm_rows(client, portal_id)}
+    assert firms["B-1"].allowed_categories == []
+    assert cli.main(["update-partner", portal_id, "--categories",
+                     "tax", "investments", "bank", "savings"]) == 0
+    firms = {f.external_id: f for f in _firm_rows(client, portal_id)}
+    assert firms["B-1"].allowed_categories == ["bank", "savings"]
+    assert firms["C-1"].allowed_categories == ["tax", "investments", "bank", "savings"]
+    # And narrowing takes categories away at once.
+    assert cli.main(["update-partner", portal_id, "--categories", "tax"]) == 0
+    firms = {f.external_id: f for f in _firm_rows(client, portal_id)}
+    assert firms["B-1"].allowed_categories == []
+    assert firms["C-1"].allowed_categories == ["tax"]
+
+
+def test_update_categories_refuses_unknown_and_firm_rows(client):
+    portal_id, key = _portal(client)
+    assert cli.main(["update-partner", portal_id, "--categories", "tax", "nonsense"]) == 2
+    client.get("/api/v1/partner/categories", headers=_h(key))
+    firm = _firm_rows(client, portal_id)[0]
+    assert cli.main(["update-partner", firm.id, "--categories", "tax"]) == 2
+    assert _db(client).get(Partner, portal_id).allowed_categories == [
+        "tax", "investments", "legal", "wills"]
+
