@@ -45,10 +45,12 @@ void main() {
   late List<(String, String, Map<String, dynamic>)> calls;
   late List<_Staff> staff;
   late SimpleKeyPair customerPair;
+  var toHead = false; // no staff assigned: the keys are the firm head's
 
   setUp(() async {
     FlutterSecureStorage.setMockInitialValues({});
     calls = [];
+    toHead = false;
     staff = [await _Staff.make('asha-1'), await _Staff.make('ravi-1')];
   });
 
@@ -81,7 +83,10 @@ void main() {
         return http.Response(
             jsonEncode({
               'partner_id': 'f1',
-              'keys': [for (final s in staff) s.json],
+              'to_head': toHead,
+              'keys': [
+                for (final s in staff) {...s.json, 'is_head': toHead},
+              ],
             }),
             200);
       }
@@ -449,5 +454,102 @@ void main() {
             request: r, item: r.items.first, categories: const ['tax']));
     expect(find.byKey(const ValueKey('firm-via')), findsOneWidget);
     expect(find.byKey(const ValueKey('request-firm-no-staff')), findsOneWidget);
+  });
+
+  PartnerRequestInfo request() => PartnerRequestInfo(
+        id: 'r1',
+        partnerId: 'f1',
+        partnerName: 'Shah & Co.',
+        partnerKind: 'ca',
+        via: 'FirmDesk',
+        purpose: 'itr_filing',
+        dueDate: DateTime(2026, 12, 30),
+        status: 'open',
+        createdAt: DateTime(2026, 12, 16),
+        items: const [
+          PartnerRequestItem(
+              id: '1',
+              category: 'tax',
+              subtype: 'Form 16 / 16A',
+              name: 'Form 16',
+              status: 'open'),
+        ],
+      );
+
+  // ------------------------------------------------- the firm head (2026-12-18)
+
+  test('sharing with the firm head needs a yes, even the first time; '
+      'assigning staff later asks again', () async {
+    toHead = true;
+    staff = [staff[0]];
+    final s = await state();
+    final head = await s.loadStaffKeys('f1');
+    expect(head.toHead, isTrue);
+    expect(head.keys.single.isHead, isTrue);
+    expect(await s.checkStaffKeys(head), FirmKeyCheck.changed);
+    await s.acceptStaffKeys(head);
+    expect(await s.checkStaffKeys(head), FirmKeyCheck.ready);
+    // The firm assigns someone: a different recipient, asked again.
+    toHead = false;
+    staff = [await _Staff.make('ravi-2')];
+    final assigned = await s.loadStaffKeys('f1');
+    expect(assigned.toHead, isFalse);
+    expect(await s.checkStaffKeys(assigned), FirmKeyCheck.changed);
+  });
+
+  testWidgets('Share screen: nobody assigned, the firm head after a yes',
+      (tester) async {
+    toHead = true;
+    staff = [staff[0]];
+    final s = await tester.runAsync(state);
+    s!.records = [
+      Record(
+        id: 'r9',
+        familyId: 'fam',
+        category: 'tax',
+        subtype: '',
+        title: 'ITR 2025',
+        ownerUserId: '',
+        fields: const [],
+      ),
+    ];
+    await pump(tester, s, shareScreen(connection()));
+    expect(find.text("Shah & Co. hasn't assigned anyone to you yet"),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey('share-review-button')), findsNothing);
+    await tester.tap(find.text('Review who gets it'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('share-to-head')), findsOneWidget);
+    expect(find.textContaining('go to the firm head (key asha-1)'),
+        findsOneWidget);
+    await tester.tap(find.text('Share with the firm head'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('share-record-r9')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('share-review-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Goes to the firm head at Shah & Co.: asha-1'),
+        findsOneWidget);
+    expect(find.textContaining('No one is assigned to you yet.'),
+        findsOneWidget);
+  });
+
+  testWidgets('Request review: nobody assigned, offers the firm head',
+      (tester) async {
+    toHead = true;
+    staff = [staff[0]];
+    final s = await tester.runAsync(state);
+    final r = request();
+    await pump(tester, s!,
+        PartnerRequestReviewScreen(
+            request: r, item: r.items.first, categories: const ['tax']));
+    expect(find.byKey(const ValueKey('request-firm-to-head')), findsOneWidget);
+    expect(find.byKey(const ValueKey('request-firm-no-staff')), findsNothing);
+    await tester.tap(find.text('Review who gets it'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('share-to-head')), findsOneWidget);
+    await tester.tap(find.text('Share with the firm head'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('request-firm-to-head')), findsNothing);
   });
 }

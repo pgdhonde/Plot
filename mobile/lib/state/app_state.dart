@@ -4953,11 +4953,14 @@ SecretKey? _userRootKey;// ignore: unused_field
 
   /// Ready when the firm has staff keys and they are exactly the ones this
   /// phone remembered (or nothing is remembered yet); changed when any key
-  /// was added, removed or replaced since this phone last shared.
+  /// was added, removed or replaced since this phone last shared. Sharing
+  /// with the firm head (no staff assigned) always needs the customer's
+  /// say-so first, even the first time.
   Future<FirmKeyCheck> checkStaffKeys(StaffKeys keys) async {
     if (!keys.canReceive) return FirmKeyCheck.notReady;
     final seen = await store.readPinnedKey('staff:${keys.partnerId}');
-    return seen == null || seen == keys.pin
+    if (seen == keys.pin) return FirmKeyCheck.ready;
+    return seen == null && !keys.toHead
         ? FirmKeyCheck.ready
         : FirmKeyCheck.changed;
   }

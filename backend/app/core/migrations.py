@@ -115,6 +115,10 @@ ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
     "partner_connections": [
         ("staff_key_ids", "JSON NOT NULL DEFAULT '[]'"),
     ],
+    # ADR-017 slice 4: the firm head's key.
+    "partner_staff_keys": [
+        ("is_head", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ],
 }
 
 # ADR-017 slice 4: added after the columns; removed before them.

@@ -107,14 +107,26 @@ Future<bool> confirmShareKeyChange(
   final staff = keys.staff;
   final change = staff == null ? null : await state.staffChange(staff);
   if (!context.mounted) return false;
+  final toHead = staff?.toHead ?? false;
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
       key: const ValueKey('share-key-change'),
       title: Text(staff == null
           ? "$partnerName's key has changed"
-          : 'Who you share with at $partnerName has changed'),
-      content: staff == null
+          : toHead
+              ? 'Share with the firm head at $partnerName?'
+              : 'Who you share with at $partnerName has changed'),
+      content: toHead
+          ? Text(
+              key: const ValueKey('share-to-head'),
+              'No one at $partnerName is assigned to you yet, so your shares '
+              'go to the firm head (key ${staff!.keyIds.join(', ')}) until '
+              'they assign someone. When they do, this phone asks you '
+              'again.\n\nContinue only if this is what you expect. If not, '
+              'contact $partnerName or Tijori first.',
+            )
+          : staff == null
           ? Text(
               'The key this phone used to share with $partnerName is '
               'different now. Firms change keys only rarely. Continue only '
@@ -147,7 +159,11 @@ Future<bool> confirmShareKeyChange(
             child: const Text('Cancel')),
         FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(staff == null ? 'Use the new key' : 'Accept the change')),
+            child: Text(staff == null
+                ? 'Use the new key'
+                : toHead
+                    ? 'Share with the firm head'
+                    : 'Accept the change')),
       ],
     ),
   );
@@ -166,12 +182,20 @@ Widget? shareRecipients(String partnerName, String via, ShareKeys? keys) {
     key: const ValueKey('share-recipients'),
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text('Goes to $n staff member${n == 1 ? '' : 's'} at $partnerName: '
-          '${staff.keyIds.join(', ')}',
+      Text(
+          staff.toHead
+              ? 'Goes to the firm head at $partnerName: '
+                  '${staff.keyIds.join(', ')}'
+              : 'Goes to $n staff member${n == 1 ? '' : 's'} at '
+                  '$partnerName: ${staff.keyIds.join(', ')}',
           style: const TextStyle(fontWeight: FontWeight.w600)),
       const SizedBox(height: 4),
-      Text('Assigned to you by $partnerName. Details checked by $via, '
-          'not by Tijori. No one else at the firm can open it.',
+      Text(
+          staff.toHead
+              ? 'No one is assigned to you yet. Details checked by $via, not '
+                  'by Tijori. No one else at the firm can open it.'
+              : 'Assigned to you by $partnerName. Details checked by $via, '
+                  'not by Tijori. No one else at the firm can open it.',
           style: const TextStyle(color: TijoriTheme.muted, fontSize: 13)),
     ],
   );
@@ -519,15 +543,23 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-                _keys?.staff != null
-                    ? 'Who you share with at ${widget.partnerName} has changed'
-                    : "${widget.partnerName}'s key has changed",
+                _keys?.staff?.toHead ?? false
+                    ? "${widget.partnerName} hasn't assigned anyone to you yet"
+                    : _keys?.staff != null
+                        ? 'Who you share with at ${widget.partnerName} has changed'
+                        : "${widget.partnerName}'s key has changed",
                 style: const TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
-            const Text("Nothing will be shared until you check it."),
+            Text(_keys?.staff?.toHead ?? false
+                ? 'You can share with the firm head instead. Nothing will be '
+                    'shared until you check who that is.'
+                : 'Nothing will be shared until you check it.'),
             const SizedBox(height: 10),
             OutlinedButton(
-                onPressed: _acceptNewKey, child: const Text('Review the change')),
+                onPressed: _acceptNewKey,
+                child: Text(_keys?.staff?.toHead ?? false
+                    ? 'Review who gets it'
+                    : 'Review the change')),
           ],
         ),
       );

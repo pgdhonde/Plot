@@ -473,6 +473,16 @@ class _PartnerRequestReviewScreenState
             'request later.',
       );
     }
+    if (_check == FirmKeyCheck.changed && (_keys?.staff?.toHead ?? false)) {
+      return _Banner(
+        key: const ValueKey('request-firm-to-head'),
+        text: "$name hasn't assigned anyone to you yet. You can share with "
+            'the firm head instead, after you check who that is. You can '
+            'still decline.',
+        action: OutlinedButton(
+            onPressed: _acceptNewKey, child: const Text('Review who gets it')),
+      );
+    }
     if (_check == FirmKeyCheck.changed) {
       return _Banner(
         key: const ValueKey('request-firm-key-changed'),

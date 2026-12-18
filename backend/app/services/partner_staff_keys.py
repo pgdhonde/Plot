@@ -8,11 +8,18 @@ key; only the portal's own server, reached over HTTPS at that address, can.
 
 The portal's answer to `GET <key-url>/<firm id>/keys`:
 
-    {"keys": [{"key_id": "priya-1", "public_key": "<base64, 32 bytes>",
+    {"keys": [{"key_id": "anil-1", "public_key": "<base64, 32 bytes>",
+               "version": 1, "role": "head"},
+              {"key_id": "priya-1", "public_key": "<base64, 32 bytes>",
                "version": 1}, ...]}
 
-A fetch that breaks any rule (format, more than 20 keys, more than 3 new
-or changed keys a day) changes nothing; the last good keys stay in use.
+"role" is optional: "head" marks the firm head (at most one key), who
+receives a customer's shares while no staff is assigned to them; "staff"
+or no role is an ordinary staff key.
+
+A fetch that breaks any rule (format, more than 20 keys, more than one
+head, more than 3 new or changed keys a day) changes nothing; the last good
+keys stay in use.
 """
 from __future__ import annotations
 
@@ -55,6 +62,7 @@ class FetchedKey:
     key_id: str
     public_key: bytes
     version: int
+    is_head: bool = False
 
 
 @dataclass
@@ -62,10 +70,12 @@ class KeyChanges:
     added: list[str] = field(default_factory=list)
     changed: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
+    # The firm head moved: (before, after) key ids, "" for none.
+    head: tuple[str, str] | None = None
 
     @property
     def any(self) -> bool:
-        return bool(self.added or self.changed or self.removed)
+        return bool(self.added or self.changed or self.removed or self.head)
 
 
 # ---------------------------------------------------------------- fetching
@@ -130,7 +140,12 @@ def parse_keys(body: bytes) -> list[FetchedKey]:
             public = b""
         if len(public) != 32:
             raise KeyFetchError("public_key must be 32 bytes of base64 (X25519)")
-        keys.append(FetchedKey(key_id, public, version))
+        role = item.get("role", "staff")
+        if role not in ("staff", "head"):
+            raise KeyFetchError('role must be "head" or "staff"')
+        keys.append(FetchedKey(key_id, public, version, role == "head"))
+    if sum(k.is_head for k in keys) > 1:
+        raise KeyFetchError("more than one key has role head")
     if len({k.key_id for k in keys}) != len(keys):
         raise KeyFetchError("the same key_id appears twice")
     if len({k.public_key for k in keys}) != len(keys):
@@ -186,6 +201,11 @@ def apply_keys(db: Session, firm: Partner, keys: list[FetchedKey]) -> KeyChanges
     wanted = {k.key_id for k in keys}
     changes.removed = [r.key_id for r in rows.values()
                        if r.status == "active" and r.key_id not in wanted]
+    head_before = next((r.key_id for r in rows.values()
+                        if r.status == "active" and r.is_head), "")
+    head_after = next((k.key_id for k in keys if k.is_head), "")
+    if head_before != head_after:
+        changes.head = (head_before, head_after)
     if not changes.any:
         return changes
 
@@ -219,10 +239,20 @@ def apply_keys(db: Session, firm: Partner, keys: list[FetchedKey]) -> KeyChanges
         row.public_key, row.version, row.changed_at = k.public_key, k.version, at
     for key_id in changes.removed:
         rows[key_id].status, rows[key_id].removed_at = "removed", at
+        rows[key_id].is_head = False
+    db.flush()
+    # The head mark follows the list exactly (a mark alone is not a new key,
+    # so it doesn't count toward the daily limit; the customer's phone still
+    # asks before sharing to a different head).
+    for row in db.scalars(select(PartnerStaffKey).where(
+            PartnerStaffKey.partner_id == firm.id)).all():
+        row.is_head = row.status == "active" and row.key_id == head_after
     db.commit()
     record_event(db, None, "partner.staff_keys_updated", {
         "partner_id": firm.id, "added": changes.added, "changed": changes.changed,
         "removed": changes.removed,
+        **({"head_before": changes.head[0], "head_after": changes.head[1]}
+           if changes.head else {}),
     })
     return changes
 
@@ -319,7 +349,8 @@ def daily_digest(db: Session, failed: list[str], at: datetime | None = None) -> 
         for k in keys:
             what = ("removed" if k.status == "removed"
                     else "changed" if k.changed_at and k.changed_at >= since else "new")
-            lines.append(f"  {names.get(k.partner_id, k.partner_id)}: {k.key_id} {what}")
+            head = " (firm head)" if k.is_head else ""
+            lines.append(f"  {names.get(k.partner_id, k.partner_id)}: {k.key_id}{head} {what}")
     if failed:
         lines.append("Key fetches that failed (old keys still in use):")
         lines += [f"  {names.get(f, f)}" for f in failed]

@@ -141,8 +141,19 @@ def _assigned_keys(db: Session, firm: Partner, user_id: str) -> list:
     return [k for k in staff_keys.active_keys(db, firm.id) if k.key_id in assigned]
 
 
-def _assigned_staff_keys(db: Session, firm: Partner, user_id: str) -> dict[str, bytes]:
-    return {k.key_id: k.public_key for k in _assigned_keys(db, firm, user_id)}
+def _recipient_keys(db: Session, firm: Partner, user_id: str) -> tuple[list, bool]:
+    """Who this customer's shares go to: the assigned staff, or, while none
+    is assigned (or all of them left), the firm head alone. Returns (keys,
+    to_head); no keys when there is neither."""
+    assigned = _assigned_keys(db, firm, user_id)
+    if assigned:
+        return assigned, False
+    head = [k for k in staff_keys.active_keys(db, firm.id) if k.is_head]
+    return head, bool(head)
+
+
+def _recipient_staff_keys(db: Session, firm: Partner, user_id: str) -> dict[str, bytes]:
+    return {k.key_id: k.public_key for k in _recipient_keys(db, firm, user_id)[0]}
 
 
 # =============================================================================
@@ -163,14 +174,15 @@ def disable_own_firm(
     return {"status": "disabled", "shares_ended": ended}
 
 
-def _staff_keys_out(firm: Partner, keys: list) -> StaffKeysOut:
-    return StaffKeysOut(partner_id=firm.id, keys=[
+def _staff_keys_out(firm: Partner, keys: list, *, to_head: bool = False) -> StaffKeysOut:
+    return StaffKeysOut(partner_id=firm.id, to_head=to_head, keys=[
         StaffKeyOut(
             key_id=k.key_id,
             public_key=_b64(k.public_key),
             version=k.version,
             first_seen_at=_iso(k.first_seen_at),
             changed_at=_iso(k.changed_at) if k.changed_at else None,
+            is_head=bool(k.is_head),
         )
         for k in keys
     ])
@@ -604,12 +616,14 @@ def get_staff_keys_for_customer(
     partner_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> StaffKeysOut:
     """ADR-017 slice 4: the staff keys of a connected firm behind a portal,
-    for the phone to remember and seal shares to. A direct partner has none
-    (it uses /partners/{id}/key)."""
+    for the phone to remember and seal shares to: the staff assigned to this
+    customer, or the firm head alone while none is (to_head). A direct
+    partner has none (it uses /partners/{id}/key)."""
     partner = _connected_partner(db, user, partner_id)
     if partner.parent_id is None:
         raise HTTPException(status_code=404, detail="not found")
-    return _staff_keys_out(partner, _assigned_keys(db, partner, user.id))
+    keys, to_head = _recipient_keys(db, partner, user.id)
+    return _staff_keys_out(partner, keys, to_head=to_head)
 
 
 # =============================================================================
@@ -656,11 +670,14 @@ def create_share(
         return _customer_share_out(db, existing)  # a retry
     partner = _connected_partner(db, user, body.partner_id)
     staff_ids: frozenset[str] | None = None
+    to_head = False
     if partner.parent_id is not None:
         # ADR-017 slice 4: sealed to each staff key the phone remembered;
         # refuse unless those are exactly the staff the firm assigned to
-        # this customer, with their current keys.
-        current = _assigned_staff_keys(db, partner, user.id)
+        # this customer (or, with none assigned, the firm head), with their
+        # current keys.
+        keys, to_head = _recipient_keys(db, partner, user.id)
+        current = {k.key_id: k.public_key for k in keys}
         if not current:
             raise HTTPException(status_code=409, detail="this partner can't receive shares yet")
         sent = {k.key_id: _decode(k.public_key, "staff_keys") for k in body.staff_keys}
@@ -748,6 +765,10 @@ def create_share(
                   "purpose": body.purpose, "access_days": body.access_days,
                   "field_count": len(body.fields), "files_expected": body.files_expected,
                   "request_id": body.request_id})
+    if to_head:
+        record_event(db, user.id, "partner.share_to_head",
+                     {"share_id": share.id, "partner_id": partner.id,
+                      "key_id": next(iter(staff_ids or []), "")})
     return _customer_share_out(db, share)
 
 
@@ -800,12 +821,12 @@ def add_share_file(
         raise HTTPException(status_code=422, detail="file name too long")
     staff_ids = frozenset(k["key_id"] for k in s.staff_keys or []) or None
     if staff_ids is not None:
-        # The assigned staff and their keys must still be the ones the
-        # share was sealed to.
+        # The assigned staff (or the firm head) and their keys must still
+        # be the ones the share was sealed to.
         partner = db.get(Partner, s.partner_id)
         recorded = {k["key_id"]: _decode(k["public_key"], "staff_keys")
                     for k in s.staff_keys}
-        if partner is None or _assigned_staff_keys(db, partner, s.user_id) != recorded:
+        if partner is None or _recipient_staff_keys(db, partner, s.user_id) != recorded:
             raise HTTPException(status_code=409, detail="the partner's staff keys changed")
     _check_sealed(body.name.model_dump(), "name", staff_ids)
     _check_sealed(body.content.model_dump(), "content", staff_ids)

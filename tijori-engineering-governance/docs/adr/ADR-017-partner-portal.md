@@ -635,9 +635,19 @@ review and a legal review of the Portal Agreement before production.
      each one of the firm's fetched keys; audited). The review screen shows
      how many staff it goes to and their key IDs.
    - A change of assigned staff, or a changed or removed key, warns the
-     customer and stops sharing with that firm until accepted. With no one
-     assigned, the firm can't receive shares. New staff open new shares
-     only; removed staff get nothing new.
+     customer and stops sharing with that firm until accepted. New staff
+     open new shares only; removed staff get nothing new.
+   - **No staff assigned yet (approved 2026-12-18).** A portal may mark at
+     most one key per firm as the firm head (`"role": "head"` in its keys
+     list). When a customer shares with a firm that has assigned no staff
+     to them (or all assigned staff left), the share is sealed to the
+     head's key only. The app names the recipient ("the firm head, key …")
+     and the customer confirms before the first share; the phone remembers
+     the head key like a staff set, and any change to it, or a later staff
+     assignment, needs a new confirmation. Earlier shares are not re-sent
+     or re-sealed. Moving the head mark is not a new key (no daily limit
+     used). With no assigned staff and no head, the firm can't receive
+     shares.
    - **Later:** the portal signs staff keys, and Tijori and the phones
      check the signatures; an optional code the customer can compare with
      the staff member.
@@ -671,6 +681,7 @@ calls → 400.
 | Portal API key stolen | Keys fetched from the portal's address, never accepted from the API; per-firm consent; limits; daily email | Invitations under any firm name; the customer must still accept |
 | Portal API key stolen, customer reassigned | Only the firm's fetched staff keys can be assigned; reassignment warns the customer and needs acceptance; audited | A real staff member of the same firm the customer didn't expect, if the customer accepts without reading |
 | Portal server broken into | Daily email; 3 new keys per firm per day; key-change warning; Portal Agreement | **Can serve a fake staff key; new shares with that firm reach it.** Closed by signing keys later |
+| Portal marks the wrong key as head | Keys only from the registered key address; new-key daily limit; customer sees and confirms the head key; a head change asks again; audit event `partner.share_to_head` | That key receives documents from customers with no assigned staff, if they accept without reading |
 | Tijori server broken into | Phone remembers keys and warns on change | Could swap a key before a customer's first share. Closed by signing keys later |
 | Portal web code changed (web holds staff keys) | Portal Agreement: strict CSP, no third-party scripts, protected build, non-exportable keys | Could read a key while the page is open |
 | Staff device lost or replaced | New key; customers warned and share again | Shares sealed only to the old key can't be opened |
@@ -702,11 +713,13 @@ keys later; the 20-digit code optional; the portal's earlier data moved to
 its one firm; and the rule above until it is live. Changed by the product
 owner on 2026-12-17: shares go only to the staff assigned to the customer
 (one or more, named by the portal with key IDs); no staff names; the code
-later.
+later. Changed by the product owner on 2026-12-18: while no staff
+is assigned to a customer, shares go to the firm head's key alone, after
+the customer confirms it.
 
 Pending:
 - independent cryptography review of slice 4 (sealing to several staff
-  keys, fetched keys, staff assigned per customer) before `TIJORI_PARTNER_FIRMS` is
+  keys, fetched keys, staff assigned per customer, the firm head) before `TIJORI_PARTNER_FIRMS` is
   on in production;
 - legal review of the Portal Agreement (firm and staff checks, DPDP roles
   of the portal and the firms);

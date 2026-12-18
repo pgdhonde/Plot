@@ -93,9 +93,11 @@ class Staff:
 class FakePortal:
     def __init__(self):
         self.staff: list[Staff] = []
+        self.head: str | None = None  # key_id marked "role": "head"
 
     def get(self, url: str):
-        body = {"keys": [{"key_id": s.key_id, "public_key": _b64(s.public), "version": 1}
+        body = {"keys": [{"key_id": s.key_id, "public_key": _b64(s.public), "version": 1,
+                          **({"role": "head"} if s.key_id == self.head else {})}
                          for s in self.staff]}
         return 200, json.dumps(body).encode()
 
@@ -424,3 +426,101 @@ def test_requests_from_a_portal_firm_say_through_which_portal(client, portal):
     assert r.status_code == 201, r.text
     mine = client.get("/api/v1/me/partner-requests", headers=w.u["headers"]).json()[0]
     assert mine["via"] == "FirmDesk" and mine["partner_name"] == "Rao & Co"
+
+
+# ------------------------------------------------------------------ the firm head (2026-12-18)
+
+
+def _raw_keys(client, w) -> dict:
+    return client.get(f"/api/v1/partners/{w.firm_id}/staff-keys",
+                      headers=w.u["headers"]).json()
+
+
+def test_with_nobody_assigned_the_share_goes_to_the_head_alone(client, portal):
+    portal.head = "priya"
+    w = World(client, portal, assign=[])
+    got = _raw_keys(client, w)
+    assert got["to_head"] is True
+    assert [(k["key_id"], k["is_head"]) for k in got["keys"]] == [("priya", True)]
+    keys = w.phone_keys()
+    sid = uuid.uuid4().hex
+    assert w.share(sid, keys, {"PAN": b"ABCDE1234F"}).status_code == 201
+    field = client.get(f"/api/v1/partner/shares/{sid}", headers=w.h).json()["fields"][0]
+    assert [x["key_id"] for x in field["wraps"]] == ["priya"]
+    assert portal.staff[0].open(field, f"shr:{sid}|fld:PAN") == b"ABCDE1234F"
+    with pytest.raises(StopIteration):
+        portal.staff[1].open(field, f"shr:{sid}|fld:PAN")
+
+
+def test_once_staff_is_assigned_the_head_gets_nothing_new(client, portal):
+    portal.head = "priya"
+    w = World(client, portal, assign=[])
+    head_only = w.phone_keys()
+    assert w.assign(["ravi"]).status_code == 200
+    got = _raw_keys(client, w)
+    assert got["to_head"] is False and [k["key_id"] for k in got["keys"]] == ["ravi"]
+    # A share still sealed to the head is refused.
+    r = w.share(uuid.uuid4().hex, head_only, {"PAN": b"x"})
+    assert r.status_code == 409 and "staff keys changed" in r.json()["detail"]
+    assert w.share(uuid.uuid4().hex, w.phone_keys(), {"PAN": b"x"}).status_code == 201
+
+
+def test_no_staff_and_no_head_still_no_share(client, portal):
+    w = World(client, portal, assign=[])
+    got = _raw_keys(client, w)
+    assert got["to_head"] is False and got["keys"] == []
+    every = {s.key_id: s.public for s in portal.staff}
+    assert w.share(uuid.uuid4().hex, every, {"PAN": b"x"}).status_code == 409
+
+
+def test_sealing_to_the_whole_firm_is_refused_when_the_head_is_the_recipient(client, portal):
+    portal.head = "priya"
+    w = World(client, portal, assign=[])
+    every = {s.key_id: s.public for s in portal.staff}
+    assert w.share(uuid.uuid4().hex, every, {"PAN": b"x"}).status_code == 409
+
+
+def test_a_new_head_stops_shares_sealed_to_the_old_one(client, portal):
+    portal.head = "priya"
+    w = World(client, portal, assign=[])
+    old = w.phone_keys()
+    portal.head = "asha"
+    w.refresh()
+    assert set(w.phone_keys()) == {"asha"}
+    assert w.share(uuid.uuid4().hex, old, {"PAN": b"x"}).status_code == 409
+
+
+def test_a_head_change_during_upload_stops_the_files(client, portal):
+    portal.head = "priya"
+    w = World(client, portal, assign=[])
+    keys = w.phone_keys()
+    sid = uuid.uuid4().hex
+    assert w.share(sid, keys, {"PAN": b"x"}, files=2).status_code == 201
+    assert w.add_file(sid, keys, b"a.pdf", b"one")[1].status_code == 201
+    portal.head = "ravi"
+    w.refresh()
+    assert w.add_file(sid, keys, b"b.pdf", b"two")[1].status_code == 409
+
+
+def test_when_all_assigned_staff_leave_the_head_takes_over(client, portal):
+    portal.head = "priya"
+    w = World(client, portal, assign=["ravi"])
+    portal.staff = [s for s in portal.staff if s.key_id != "ravi"]
+    w.refresh()
+    got = _raw_keys(client, w)
+    assert got["to_head"] is True and [k["key_id"] for k in got["keys"]] == ["priya"]
+
+
+def test_a_share_to_the_head_is_audited(client, portal):
+    from app.models import AuditEvent  # noqa: PLC0415
+    from sqlalchemy import select  # noqa: PLC0415
+
+    portal.head = "priya"
+    w = World(client, portal, assign=[])
+    sid = uuid.uuid4().hex
+    assert w.share(sid, w.phone_keys(), {"PAN": b"x"}).status_code == 201
+    db = _db(client)
+    events = db.scalars(select(AuditEvent).where(
+        AuditEvent.type == "partner.share_to_head")).all()
+    assert [e.detail["share_id"] for e in events] == [sid]
+    assert events[0].detail["key_id"] == "priya"

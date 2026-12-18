@@ -226,27 +226,37 @@ class StaffKey {
     required this.keyId,
     required this.publicKey,
     required this.version,
+    this.isHead = false,
   });
 
   final String keyId;
   final String publicKey; // base64, 32 bytes (X25519)
   final int version;
 
+  /// The firm marked this key as its head.
+  final bool isHead;
+
   factory StaffKey.fromJson(Map<String, dynamic> j) => StaffKey(
         keyId: j['key_id'] as String,
         publicKey: j['public_key'] as String,
         version: (j['version'] ?? 1) as int,
+        isHead: j['is_head'] == true,
       );
 }
 
 /// The staff a firm behind a portal assigned to this customer, with their
 /// current keys; a share to the firm is sealed to each of them and to no
-/// one else at the firm.
+/// one else at the firm. While no one is assigned, the firm head alone
+/// ([toHead]).
 class StaffKeys {
-  const StaffKeys({required this.partnerId, required this.keys});
+  const StaffKeys(
+      {required this.partnerId, required this.keys, this.toHead = false});
 
   final String partnerId;
   final List<StaffKey> keys;
+
+  /// No staff is assigned to this customer yet: [keys] is the firm head's.
+  final bool toHead;
 
   bool get canReceive => keys.isNotEmpty;
 
@@ -269,6 +279,7 @@ class StaffKeys {
 
   factory StaffKeys.fromJson(Map<String, dynamic> j) => StaffKeys(
         partnerId: j['partner_id'] as String,
+        toHead: j['to_head'] == true,
         keys: [
           for (final k in (j['keys'] as List? ?? const []))
             StaffKey.fromJson(k as Map<String, dynamic>),

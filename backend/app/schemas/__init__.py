@@ -1264,11 +1264,16 @@ class StaffKeyOut(BaseModel):
     version: int
     first_seen_at: str
     changed_at: str | None = None
+    # The key the portal marked as the firm head ("role": "head").
+    is_head: bool = False
 
 
 class StaffKeysOut(BaseModel):
     partner_id: str
     keys: list[StaffKeyOut]
+    # For the customer: true when no staff is assigned to them yet and
+    # [keys] is the firm head's key alone (ADR-017 slice 4).
+    to_head: bool = False
 
 
 class StaffAssignIn(BaseModel):

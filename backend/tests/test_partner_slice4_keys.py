@@ -329,3 +329,59 @@ def test_no_alert_address_no_email(client, portal_server, monkeypatch):
     portal_server.keys(FIRM, ("priya-1", _key()))
     assert cli.main(["partner-keys-refresh"]) == 0
     assert calls == []
+
+
+# ------------------------------------------------------------------ the firm head (2026-12-18)
+
+
+def _with_roles(firm_id, keys: list[tuple[str, str, str | None]]) -> bytes:
+    return json.dumps({"keys": [
+        {"key_id": k, "public_key": p, "version": 1, **({"role": r} if r else {})}
+        for k, p, r in keys]}).encode()
+
+
+def test_the_head_is_marked_and_can_move(client, portal_server):
+    portal_id, key = _portal(client)
+    anil, priya = _key(), _key()
+    portal_server.raw(FIRM, 200, _with_roles(FIRM, [("anil-1", anil, "head"),
+                                                    ("priya-1", priya, "staff")]))
+    _changed(client, key)
+    held = _held(client, key)
+    assert held["anil-1"]["is_head"] is True and held["priya-1"]["is_head"] is False
+    # Moving the mark is not a new key: no daily limit is used up.
+    portal_server.raw(FIRM, 200, _with_roles(FIRM, [("anil-1", anil, None),
+                                                    ("priya-1", priya, "head")]))
+    changes = staff_keys.refresh_firm(_db(client), _firm(client, portal_id))
+    assert changes.head == ("anil-1", "priya-1") and not changes.added and not changes.changed
+    held = _held(client, key)
+    assert held["anil-1"]["is_head"] is False and held["priya-1"]["is_head"] is True
+    # No head at all.
+    portal_server.raw(FIRM, 200, _with_roles(FIRM, [("anil-1", anil, None),
+                                                    ("priya-1", priya, None)]))
+    assert staff_keys.refresh_firm(_db(client), _firm(client, portal_id)).head == ("priya-1", "")
+    assert not any(v["is_head"] for v in _held(client, key).values())
+
+
+@pytest.mark.parametrize("roles, why", [
+    (["head", "head"], "more than one key has role head"),
+    (["boss", None], 'role must be "head" or "staff"'),
+])
+def test_bad_roles_change_nothing(client, portal_server, roles, why):
+    portal_id, key = _portal(client)
+    firm = _firm_after_first_call(client, key, portal_id)
+    portal_server.raw(FIRM, 200, _with_roles(FIRM, [(f"k{i}", _key(), r)
+                                                    for i, r in enumerate(roles)]))
+    with pytest.raises(staff_keys.KeyFetchError, match=why):
+        staff_keys.refresh_firm(_db(client), firm)
+    assert _held(client, key) == {}
+
+
+def test_a_removed_head_is_no_longer_head(client, portal_server):
+    portal_id, key = _portal(client)
+    anil = _key()
+    portal_server.raw(FIRM, 200, _with_roles(FIRM, [("anil-1", anil, "head")]))
+    _changed(client, key)
+    portal_server.raw(FIRM, 200, _with_roles(FIRM, []))
+    staff_keys.refresh_firm(_db(client), _firm(client, portal_id))
+    row = _db(client).scalars(select(PartnerStaffKey)).one()
+    assert row.status == "removed" and row.is_head is False
