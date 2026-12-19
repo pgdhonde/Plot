@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/bank_badges.dart';
 import '../core/record_title.dart';
 import '../core/features.dart';
 import '../core/connected_information_registry.dart';
@@ -12,9 +13,7 @@ import '../models/share_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/active_filters.dart';
-import '../widgets/activity_widgets.dart';
 import '../widgets/record_form.dart';
-import '../widgets/record_tags_card.dart' show TagPill;
 import '../widgets/share_widgets.dart';
 import '../widgets/tijori_ui.dart';
 import 'add_record_screen.dart';
@@ -58,8 +57,9 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
   /// The chosen tag's [tagKey]; null shows every record.
   late String? _tag =
       widget.initialTag == null ? null : tagKey(widget.initialTag!);
-  String _attention = _all;
-  String _sort = _sortAttention;
+
+  /// The search box, opened from the header.
+  bool _searching = false;
 
   /// Decrypted values, documents and shares per record (loaded in the
   /// background; missing until known).
@@ -68,11 +68,9 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
   final _shares = <String, int>{};
 
   static const _all = 'All';
-  static const _needs = 'Needs attention';
-  static const _ready = 'In good shape';
-  static const _sortAttention = 'Attention first';
-  static const _sortReady = 'Lowest readiness';
-  static const _sortName = 'Name';
+
+  /// The "Shared" chip: records others shared with me.
+  static const _sharedOnly = '\u0000shared';
 
   @override
   void initState() {
@@ -137,8 +135,7 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
         _search.clear();
         _whose = _all;
         _tag = null;
-        _attention = _all;
-        _sort = _sortAttention;
+        _searching = false;
       });
 
   @override
@@ -171,7 +168,15 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
           : b == 'me'
               ? 1
               : people[a]!.toLowerCase().compareTo(people[b]!.toLowerCase()));
-    if (_whose != _all && !people.containsKey(_whose)) _whose = _all;
+    final anyShared = views.any((v) => v.shared);
+    if (_whose == _sharedOnly && !anyShared) _whose = _all;
+    if (_whose != _all && _whose != _sharedOnly && !people.containsKey(_whose)) {
+      _whose = _all;
+    }
+    // Short names on the chips ("Asha"), unless two would look the same.
+    final short = {for (final k in whoseOptions) k: _shortName(people[k]!)};
+    final clash = short.values.toSet().length < short.length;
+    String chipLabel(String k) => clash ? people[k]! : short[k]!;
 
     // This category's tags, with how many records carry each.
     final tagCounts = <String, int>{};
@@ -193,26 +198,19 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
         if ((query.isEmpty ||
                 v.title.toLowerCase().contains(query) ||
                 v.whose.toLowerCase().contains(query) ||
+                (v.place ?? '').toLowerCase().contains(query) ||
                 v.tags.any((t) => tagKey(t).contains(query)) ||
                 v.record.subtype.toLowerCase().contains(query)) &&
-            (_whose == _all || v.person.key == _whose) &&
-            (_tag == null || v.tags.any((t) => tagKey(t) == _tag)) &&
-            (_attention == _all || (_attention == _needs) == v.needsAttention))
+            (_whose == _all ||
+                (_whose == _sharedOnly ? v.shared : v.person.key == _whose)) &&
+            (_tag == null || v.tags.any((t) => tagKey(t) == _tag)))
           v,
-    ]..sort(switch (_sort) {
-        _sortName => (a, b) =>
-            a.title.toLowerCase().compareTo(b.title.toLowerCase()),
-        _sortReady => (a, b) => a.score.compareTo(b.score),
-        _ => (a, b) => a.needsAttention != b.needsAttention
-            ? (a.needsAttention ? -1 : 1)
-            : a.score.compareTo(b.score),
-      });
+    ]
+      // Those needing attention first, then the lowest readiness.
+      ..sort((a, b) => a.needsAttention != b.needsAttention
+          ? (a.needsAttention ? -1 : 1)
+          : a.score.compareTo(b.score));
     final attention = views.where((v) => v.needsAttention).length;
-    final filtered = query.isNotEmpty ||
-        _whose != _all ||
-        _tag != null ||
-        _attention != _all ||
-        _sort != _sortAttention;
     final wide = MediaQuery.sizeOf(context).width >= 760;
     final accent = pillar?.color ?? TijoriTheme.accent;
 
@@ -220,86 +218,85 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
           MaterialPageRoute(
               builder: (_) => AddRecordScreen(category: category)),
         );
-    void toDashboard() =>
-        Navigator.of(context).popUntil((route) => route.isFirst);
 
-    final search = TextField(
-      controller: _search,
-      onChanged: (_) => setState(() {}),
-      decoration: const InputDecoration(
-        isDense: true,
-        prefixIcon: Icon(Icons.search, size: 20),
-        hintText: 'Search records',
+    final filters = SingleChildScrollView(
+      key: const Key('category-people'),
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          _Chip(
+            label: 'All',
+            selected: _whose == _all,
+            onTap: () => setState(() => _whose = _all),
+          ),
+          for (final k in whoseOptions)
+            _Chip(
+              label: chipLabel(k),
+              icon: Icons.person_outline,
+              tooltip: people[k],
+              selected: _whose == k,
+              onTap: () => setState(() => _whose = k),
+            ),
+          if (anyShared)
+            _Chip(
+              label: 'Shared',
+              icon: Icons.people_outline,
+              selected: _whose == _sharedOnly,
+              onTap: () => setState(() => _whose = _sharedOnly),
+            ),
+          if (tagList.isNotEmpty) ...[
+            Container(
+              width: 1,
+              height: 26,
+              margin: const EdgeInsets.only(right: 8),
+              color: _line,
+            ),
+            // "Tags ▾": the menu lists each tag with how many records have it.
+            PopupMenuButton<String?>(
+              key: const Key('category-tags'),
+              tooltip: 'Filter by tag',
+              onSelected: (k) => setState(() => _tag = k),
+              itemBuilder: (_) => [
+                const PopupMenuItem<String?>(
+                    value: null, child: Text('All tags')),
+                for (final k in tagList)
+                  PopupMenuItem<String?>(
+                    value: k,
+                    child: Text('${tagNames[k]} · ${tagCounts[k] ?? 0}'),
+                  ),
+              ],
+              child: _ChipLook(
+                label: _tag == null ? 'Tags' : tagNames[_tag] ?? 'Tags',
+                icon: Icons.sell_outlined,
+                trailing: Icons.arrow_drop_down,
+                selected: _tag != null,
+              ),
+            ),
+          ],
+        ],
       ),
     );
-    final whoseFilter = _Filter(
-      label: 'Whose',
-      value: _whose,
-      options: [_all, ...whoseOptions],
-      labels: people,
-      onChanged: (v) => setState(() => _whose = v),
-    );
-    final attentionFilter = _Filter(
-      label: 'Attention',
-      value: _attention,
-      options: const [_all, _needs, _ready],
-      onChanged: (v) => setState(() => _attention = v),
-    );
-    final sortFilter = _Filter(
-      label: 'Sort',
-      value: _sort,
-      options: const [
-        _sortAttention,
-        if (readinessEnabled) _sortReady,
-        _sortName,
-      ],
-      onChanged: (v) => setState(() => _sort = v),
-    );
-    final reset = OutlinedButton(
-      onPressed: filtered ? _reset : null,
-      child: const Text('Reset'),
-    );
-    // "Tags: [All] [Monetise · 2] [Sell · 1]": tap one to show only those.
-    final tagRow = tagList.isEmpty
-        ? null
-        : Wrap(
-            key: const Key('category-tags'),
-            spacing: 6,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              const Text('Tags',
-                  style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 13,
-                      color: TijoriTheme.muted)),
-              const SizedBox(width: 2),
-              ChoiceChip(
-                label: const Text('All'),
-                selected: _tag == null,
-                onSelected: (_) => setState(() => _tag = null),
-              ),
-              for (final k in tagList)
-                ChoiceChip(
-                  avatar: const Icon(Icons.sell_outlined, size: 14),
-                  label: Text('${tagNames[k]} · ${tagCounts[k] ?? 0}'),
-                  selected: _tag == k,
-                  onSelected: (on) => setState(() => _tag = on ? k : null),
-                ),
-            ],
-          );
 
     return Scaffold(
+      backgroundColor: const Color(0xFFF6F8FD),
       appBar: AppBar(
-        toolbarHeight: wide ? 76 : kToolbarHeight,
+        backgroundColor: const Color(0xFFF6F8FD),
+        surfaceTintColor: Colors.transparent,
+        toolbarHeight: 76,
         titleSpacing: 0,
         title: Row(
           children: [
-            IconTile(
-              ConnectedInformationRegistry.iconForCategory(category.icon),
-              size: wide ? 46 : 36,
-              bg: accent.withValues(alpha: 0.1),
-              fg: accent,
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(15),
+              ),
+              child: Icon(
+                  ConnectedInformationRegistry.iconForCategory(category.icon),
+                  color: accent,
+                  size: 26),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -307,135 +304,115 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${pillar?.name ?? 'Family'} · family information'
-                        .toUpperCase(),
+                    (pillar?.name ?? 'Family').toUpperCase(),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                        fontSize: 9.5,
-                        letterSpacing: 0.8,
-                        fontWeight: FontWeight.w800,
+                        fontSize: 11,
+                        letterSpacing: 0.6,
+                        fontWeight: FontWeight.w600,
                         color: TijoriTheme.muted),
                   ),
                   Text(category.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: wide ? 22 : 17,
-                          fontWeight: FontWeight.w800)),
+                      style: const TextStyle(
+                          fontSize: 21,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.4,
+                          color: TijoriTheme.ink)),
                 ],
               ),
             ),
           ],
         ),
         actions: [
-          if (wide) ...[
-            _HeaderButton(
-                icon: Icons.arrow_back,
-                label: 'Dashboard',
-                onPressed: toDashboard,
-                primary: true),
-            const SizedBox(width: 8),
-            _HeaderButton(
-                icon: Icons.add, label: 'Add record', onPressed: addRecord),
-            const SizedBox(width: 16),
-          ],
+          IconButton(
+            key: const Key('category-search-toggle'),
+            tooltip: 'Search records',
+            icon: const Icon(Icons.search, size: 26),
+            onPressed: () => setState(() {
+              _searching = !_searching;
+              if (!_searching) _search.clear();
+            }),
+          ),
+          const SizedBox(width: 6),
+          _AddButton(onPressed: addRecord),
+          const SizedBox(width: 14),
         ],
       ),
-      floatingActionButton: wide
-          ? null
-          : FloatingActionButton.extended(
-              onPressed: addRecord,
-              icon: const Icon(Icons.add),
-              label: const Text('Add record'),
-            ),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
-            wide ? 24 : 16, wide ? 20 : 14, wide ? 24 : 16, 96),
+            wide ? 24 : 14, 6, wide ? 24 : 14, 96),
         children: [
           ContentWidth(
             max: 1440,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text.rich(
-                  TextSpan(
-                    text: '${category.name} inventory  ',
-                    style: TextStyle(
-                        fontSize: wide ? 22 : 19,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.5,
-                        color: TijoriTheme.ink),
-                    children: [
-                      TextSpan(
-                        text: '${shown.length} shown · '
-                            '$attention need${attention == 1 ? 's' : ''} '
-                            'attention',
-                        style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0,
-                            color: TijoriTheme.muted),
+                if (_searching) ...[
+                  TextField(
+                    controller: _search,
+                    autofocus: true,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      filled: true,
+                      fillColor: Colors.white,
+                      prefixIcon: const Icon(Icons.search, size: 20),
+                      hintText: 'Search records',
+                      suffixIcon: IconButton(
+                        tooltip: 'Close search',
+                        icon: const Icon(Icons.close, size: 20),
+                        onPressed: () => setState(() {
+                          _search.clear();
+                          _searching = false;
+                        }),
                       ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text('Kinds: ${category.types.take(4).join(' · ')}',
-                    style: const TextStyle(
-                        fontSize: 12, color: TijoriTheme.muted)),
-                if (views.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  if (wide)
-                    Row(
-                      children: [
-                        Expanded(flex: 3, child: search),
-                        const SizedBox(width: 10),
-                        Expanded(flex: 2, child: whoseFilter),
-                        const SizedBox(width: 10),
-                        Expanded(flex: 2, child: attentionFilter),
-                        const SizedBox(width: 10),
-                        Expanded(flex: 2, child: sortFilter),
-                        const SizedBox(width: 10),
-                        reset,
-                      ],
-                    )
-                  else ...[
-                    search,
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(child: whoseFilter),
-                        const SizedBox(width: 8),
-                        Expanded(child: attentionFilter),
-                      ],
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(30),
+                        borderSide: const BorderSide(color: _line),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(30),
+                        borderSide: const BorderSide(color: _line),
+                      ),
                     ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(child: sortFilter),
-                        const SizedBox(width: 8),
-                        reset,
-                      ],
-                    ),
-                  ],
-                  if (tagRow != null) ...[
-                    const SizedBox(height: 12),
-                    tagRow,
-                  ],
-                  ActiveFilters(
-                    filters: [
-                      if (_whose != _all && people[_whose] != null)
-                        ActiveFilter('Family: ${people[_whose]}',
-                            () => setState(() => _whose = _all)),
-                      if (_tag != null && tagNames[_tag] != null)
-                        ActiveFilter('Tag: ${tagNames[_tag]}',
-                            () => setState(() => _tag = null)),
-                    ],
-                    onClearAll: _reset,
                   ),
+                  const SizedBox(height: 12),
                 ],
-                const SizedBox(height: 16),
+                if (views.isNotEmpty) filters,
+                ActiveFilters(
+                  filters: [
+                    if (_whose != _all && people[_whose] != null)
+                      ActiveFilter('Family: ${people[_whose]}',
+                          () => setState(() => _whose = _all)),
+                    if (_tag != null && tagNames[_tag] != null)
+                      ActiveFilter('Tag: ${tagNames[_tag]}',
+                          () => setState(() => _tag = null)),
+                  ],
+                  onClearAll: _reset,
+                ),
+                if (views.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text(
+                      [
+                        shown.length == views.length
+                            ? '${views.length} '
+                                '${views.length == 1 ? 'record' : 'records'}'
+                            : '${shown.length} of ${views.length} records',
+                        if (attention > 0)
+                          '$attention need${attention == 1 ? 's' : ''} '
+                              'attention',
+                      ].join(' · '),
+                      style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: TijoriTheme.muted),
+                    ),
+                  ),
+                const SizedBox(height: 12),
                 if (views.isEmpty)
                   const _Empty(
                     title: 'No records here yet',
@@ -445,7 +422,7 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
                 else if (shown.isEmpty)
                   const _Empty(
                     title: 'Nothing matches',
-                    line: 'Try another search or reset the filters.',
+                    line: 'Try another search or clear the filters.',
                   )
                 else
                   _CardGrid(
@@ -453,12 +430,10 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
                       for (final v in shown)
                         _RecordCard(
                           view: v,
-                          familyName: state.activeFamily?.name ?? '',
+                          icon: ConnectedInformationRegistry.iconForCategory(
+                              category.icon),
+                          accent: accent,
                           onDetails: () => _openRecord(state, v),
-                          onTask: v.shared
-                              ? null
-                              : () => showActivityEditor(context,
-                                  recordId: v.record.id),
                         ),
                     ],
                   ),
@@ -468,6 +443,13 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
         ],
       ),
     );
+  }
+
+  /// "Asha" from "Asha (Spouse)", "Rajesh" from "Rajesh Dhonde".
+  static String _shortName(String label) {
+    final name = label.split(' (').first.trim();
+    final first = name.split(RegExp(r'\s+')).first;
+    return first.isEmpty ? label : first;
   }
 
   _RecordView _view(AppState state, Record r, WhoseResolver resolver,
@@ -520,7 +502,26 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
       docs: _docs[r.id],
       sharedWith: _shares[r.id],
       shared: shared,
+      bank: r.category == 'bank' ? bankBadgeFor(values) : null,
+      place: _placeOf(values),
     );
+  }
+
+  /// Where it is: the branch, city or address, as typed (one line).
+  static String? _placeOf(Map<String, String>? values) {
+    for (final f in const [
+      'Branch',
+      'City',
+      'Address / location',
+      'Location',
+      'Address',
+    ]) {
+      final text = values?[f]?.trim() ?? '';
+      if (text.isNotEmpty && text != AppState.unreadableValue) {
+        return text.split('\n').first;
+      }
+    }
+    return null;
   }
 
   void _openRecord(AppState state, _RecordView v) {
@@ -579,11 +580,19 @@ class _RecordView {
     required this.docs,
     required this.sharedWith,
     required this.shared,
+    this.bank,
+    this.place,
   });
 
   final Record record;
+
+  /// The branch, city or address, when the record has one.
+  final String? place;
   final String title;
   final String whose;
+
+  /// A bank account's badge (the bank's short name), when known.
+  final BankBadgeStyle? bank;
 
   /// Whose it is, for the filter (same people as Kya Hai's filter).
   final WhosePerson person;
@@ -604,40 +613,123 @@ class _RecordView {
   final bool shared;
 }
 
-class _Filter extends StatelessWidget {
-  const _Filter({
+const _line = Color(0xFFDDE3F0);
+
+/// A person chip ("All", "Asha", "Shared") at the top of the page.
+class _Chip extends StatelessWidget {
+  const _Chip({
     required this.label,
-    required this.value,
-    required this.options,
-    required this.onChanged,
-    this.labels = const {},
+    required this.selected,
+    required this.onTap,
+    this.icon,
+    this.tooltip,
   });
 
   final String label;
-  final String value;
-  final List<String> options;
-  final ValueChanged<String> onChanged;
-
-  /// What to show for an option, when it differs from the option itself.
-  final Map<String, String> labels;
+  final IconData? icon;
+  final String? tooltip;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return DropdownButtonFormField<String>(
-      // Re-created when the value changes (e.g. Reset).
-      key: ValueKey(value),
-      initialValue: value,
-      isExpanded: true,
-      decoration: InputDecoration(isDense: true, labelText: label),
-      items: [
-        for (final o in options)
-          DropdownMenuItem(
-            value: o,
-            child: Text(labels[o] ?? o,
-                maxLines: 1, overflow: TextOverflow.ellipsis),
+    final chip = Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(30),
+          onTap: onTap,
+          child: _ChipLook(label: label, icon: icon, selected: selected),
+        ),
+      ),
+    );
+    return tooltip == null || tooltip == label
+        ? chip
+        : Tooltip(message: tooltip!, child: chip);
+  }
+}
+
+class _ChipLook extends StatelessWidget {
+  const _ChipLook({
+    required this.label,
+    required this.selected,
+    this.icon,
+    this.trailing,
+  });
+
+  final String label;
+  final IconData? icon;
+  final IconData? trailing;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = selected ? Colors.white : TijoriTheme.ink;
+    return Container(
+      padding: EdgeInsets.symmetric(
+          horizontal: icon == null ? 18 : 12, vertical: 9),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(30),
+        gradient: selected
+            ? const LinearGradient(
+                colors: [Color(0xFF4F6BF5), Color(0xFF2F4FE0)])
+            : null,
+        color: selected ? null : Colors.white,
+        border: selected ? null : Border.all(color: _line),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 18, color: fg),
+            const SizedBox(width: 6),
+          ],
+          Text(label,
+              style: TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w600, color: fg)),
+          if (trailing != null) Icon(trailing, size: 20, color: fg),
+        ],
+      ),
+    );
+  }
+}
+
+/// The blue "+" in the header: add a record here.
+class _AddButton extends StatelessWidget {
+  const _AddButton({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Add record',
+      child: Container(
+        width: 50,
+        height: 50,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF7E8CFB), Color(0xFF3F5CF0)],
           ),
-      ],
-      onChanged: (v) => onChanged(v ?? _CategoryDetailScreenState._all),
+          boxShadow: const [
+            BoxShadow(
+                color: Color(0x333F5CF0), blurRadius: 14, offset: Offset(0, 6)),
+          ],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: const Key('category-add'),
+            borderRadius: BorderRadius.circular(16),
+            onTap: onPressed,
+            child: const Icon(Icons.add, color: Colors.white, size: 28),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -664,273 +756,229 @@ class _Empty extends StatelessWidget {
   }
 }
 
+/// One record: the bank's badge (or the category's icon), its name, kind
+/// and place, whose it is, and the one thing to know about it.
 class _RecordCard extends StatelessWidget {
   const _RecordCard({
     required this.view,
-    required this.familyName,
+    required this.icon,
+    required this.accent,
     required this.onDetails,
-    required this.onTask,
   });
 
   final _RecordView view;
-  final String familyName;
+  final IconData icon;
+  final Color accent;
   final VoidCallback onDetails;
-  final VoidCallback? onTask;
-
-  static const _low = Color(0xFFC0563F);
-  static const _mid = Color(0xFFD08A1E);
-  static const _good = Color(0xFF2B8A3E);
 
   @override
   Widget build(BuildContext context) {
     final v = view;
-    final scoreColor = v.score < _attentionBelow
-        ? _low
-        : v.score < 80
-            ? _mid
-            : _good;
-    return Surface(
-      radius: 18,
-      padding: const EdgeInsets.all(16),
-      borderColor:
-          v.needsAttention ? const Color(0xFFF1D3CB) : TijoriTheme.line,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  familyName.isEmpty ? 'Family' : '$familyName family',
-                  style:
-                      const TextStyle(fontSize: 11.5, color: TijoriTheme.muted),
-                ),
-              ),
-              if (readinessEnabled)
-                Text('${v.score}%',
-                  style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: scoreColor)),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(v.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                  fontSize: 16.5,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.3,
-                  color: TijoriTheme.ink)),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  [
-                    v.whose,
-                    if (v.record.subtype.isNotEmpty) v.record.subtype,
-                  ].join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style:
-                      const TextStyle(fontSize: 12.5, color: TijoriTheme.muted),
-                ),
-              ),
-              if (v.value != null)
-                Text(v.value!,
-                    style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: TijoriTheme.ink)),
-            ],
-          ),
-          if (readinessEnabled) ...[
-            const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: LinearProgressIndicator(
-                value: v.score / 100,
-                minHeight: 6,
-                color: scoreColor,
-                backgroundColor: const Color(0xFFEDEFF5),
-              ),
-            ),
-          ],
-          if (v.tags.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [for (final t in v.tags) TagPill(t)],
-            ),
-          ],
-          if (v.needsAttention || v.openTasks > 0 || v.shared) ...[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        boxShadow: const [
+          BoxShadow(
+              color: Color(0x0F1F3C88), blurRadius: 18, offset: Offset(0, 6)),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: ValueKey('record-card-${v.record.id}'),
+          borderRadius: BorderRadius.circular(22),
+          onTap: onDetails,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (v.needsAttention)
-                  const _Tag('Needs attention',
-                      fg: Color(0xFFB0412A), bg: Color(0xFFFCEBE7)),
-                if (v.openTasks > 0)
-                  _Tag(
-                      '${v.openTasks} open ${v.openTasks == 1 ? 'task' : 'tasks'}',
-                      fg: const Color(0xFF9A6200),
-                      bg: const Color(0xFFFFF4DF)),
-                if (v.shared)
-                  const _Tag('Shared with you',
-                      fg: Color(0xFF2F5BC2), bg: Color(0xFFE9EFFE)),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (v.bank != null)
+                      BankBadge(v.bank!, size: 46)
+                    else
+                      Container(
+                        width: 46,
+                        height: 46,
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Icon(icon, color: accent, size: 24),
+                      ),
+                    const Spacer(),
+                    const Icon(Icons.chevron_right_rounded,
+                        color: TijoriTheme.ink),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(v.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 16,
+                        height: 1.2,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.2,
+                        color: TijoriTheme.ink)),
+                if (v.record.subtype.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(v.record.subtype,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 12.5, color: TijoriTheme.muted)),
+                ],
+                if (v.place case final place?) ...[
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      const Icon(Icons.location_on_outlined,
+                          size: 15, color: TijoriTheme.muted),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(place,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 12.5, color: TijoriTheme.muted)),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 10),
+                _Person(
+                    name: _CategoryDetailScreenState._shortName(v.whose),
+                    shared: v.shared),
+                if (_status(v) case final s?) ...[
+                  const SizedBox(height: 8),
+                  s,
+                ],
               ],
             ),
-          ],
-          // Cards in a row share a height: line up the lower halves.
-          const Spacer(),
-          const Divider(height: 22, color: TijoriTheme.line),
-          _Line('Kya Karna Hai', v.todo),
-          const SizedBox(height: 4),
-          _Line('Kaun Karega', v.doer),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              _Stat(Icons.folder_outlined, v.shared ? '–' : _n(v.docs), 'Docs'),
-              const SizedBox(width: 6),
-              if (readinessEnabled) ...[
-                _Stat(Icons.track_changes, '${v.score}%', 'Ready'),
-                const SizedBox(width: 6),
-              ],
-              _Stat(Icons.group_outlined, v.shared ? '–' : _n(v.sharedWith),
-                  'Shared'),
-              const SizedBox(width: 6),
-              if (readinessEnabled)
-                _Stat(Icons.flag_outlined, '${v.gaps}', 'Gaps')
-              else
-                _Stat(Icons.task_alt, '${v.openTasks}', 'Tasks'),
-            ],
           ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton(
-                  onPressed: onDetails,
-                  child: const Text('View details ↗'),
-                ),
-              ),
-              if (onTask != null) ...[
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: onTask,
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Task'),
-                  ),
-                ),
-              ],
-            ],
+        ),
+      ),
+    );
+  }
+
+  /// The one thing to know: needs attention, open tasks, missing
+  /// documents, or all up to date (once the documents are counted).
+  static Widget? _status(_RecordView v) {
+    if (v.needsAttention) {
+      return const _Status('Needs attention', Icons.error,
+          fg: Color(0xFFD9480F), bg: Color(0xFFFFF0E3));
+    }
+    if (v.openTasks > 0) {
+      return _Status(
+          '${v.openTasks} open ${v.openTasks == 1 ? 'task' : 'tasks'}',
+          Icons.check,
+          fg: const Color(0xFF2F4FE0),
+          bg: const Color(0xFFEAEEFD));
+    }
+    if (v.shared || v.docs == null || v.docs! < 0) return null;
+    return v.docs == 0
+        ? const _Status('Documents missing', Icons.description_outlined,
+            fg: Color(0xFF2F4FE0), bg: Color(0xFFEAEEFD))
+        : const _Status('All up to date', Icons.check,
+            fg: Color(0xFF2B8A3E), bg: Color(0xFFE6F6EA));
+  }
+}
+
+/// Whose it is: initials in a circle, then the name. Records shared with
+/// me say so.
+class _Person extends StatelessWidget {
+  const _Person({required this.name, required this.shared});
+
+  final String name;
+  final bool shared;
+
+  static const _colors = [
+    Color(0xFF3F5CF0),
+    Color(0xFF1FA463),
+    Color(0xFFD9480F),
+    Color(0xFF7B4FE0),
+    Color(0xFF0C8599),
+    Color(0xFFC2255C),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final letter = name.isEmpty ? '?' : name.characters.first.toUpperCase();
+    final color = _colors[name.hashCode.abs() % _colors.length];
+    return Container(
+      padding: const EdgeInsets.fromLTRB(4, 4, 12, 4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF2F4FA),
+        borderRadius: BorderRadius.circular(30),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CircleAvatar(
+            radius: 12,
+            backgroundColor: color.withValues(alpha: 0.15),
+            child: Text(letter,
+                style: TextStyle(
+                    fontSize: 11.5, fontWeight: FontWeight.w800, color: color)),
+          ),
+          const SizedBox(width: 7),
+          Flexible(
+            child: Text(shared ? '$name · Shared' : name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: TijoriTheme.ink)),
           ),
         ],
       ),
     );
   }
-
-  static String _n(int? n) => n == null
-      ? '…'
-      : n < 0
-          ? '–'
-          : '$n';
 }
 
-class _Tag extends StatelessWidget {
-  const _Tag(this.text, {required this.fg, required this.bg});
+class _Status extends StatelessWidget {
+  const _Status(this.text, this.icon, {required this.fg, required this.bg});
 
   final String text;
+  final IconData icon;
   final Color fg;
   final Color bg;
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        padding: const EdgeInsets.fromLTRB(7, 6, 10, 6),
         decoration:
-            BoxDecoration(color: bg, borderRadius: BorderRadius.circular(7)),
-        child: Text(text,
-            style: TextStyle(
-                fontSize: 11, fontWeight: FontWeight.w700, color: fg)),
-      );
-}
-
-class _Line extends StatelessWidget {
-  const _Line(this.label, this.text);
-
-  final String label;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Text.rich(
-        TextSpan(
+            BoxDecoration(color: bg, borderRadius: BorderRadius.circular(30)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            TextSpan(
-                text: '$label  ',
-                style: const TextStyle(
-                    fontWeight: FontWeight.w800, color: TijoriTheme.ink)),
-            TextSpan(
-                text: text, style: const TextStyle(color: TijoriTheme.muted)),
+            Icon(icon, size: 14, color: fg),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w600, color: fg)),
+            ),
           ],
         ),
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 12.5),
       );
 }
 
-class _Stat extends StatelessWidget {
-  const _Stat(this.icon, this.value, this.label);
-
-  final IconData icon;
-  final String value;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => Expanded(
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF7F8FC),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: TijoriTheme.line),
-          ),
-          child: Column(
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(icon, size: 13, color: TijoriTheme.accent),
-                  const SizedBox(width: 3),
-                  Text(value,
-                      style: const TextStyle(
-                          fontSize: 12.5, fontWeight: FontWeight.w800)),
-                ],
-              ),
-              const SizedBox(height: 2),
-              Text(label,
-                  style:
-                      const TextStyle(fontSize: 10, color: TijoriTheme.muted)),
-            ],
-          ),
-        ),
-      );
-}
-
-/// Cards in as many columns as fit (one on a phone, up to four on a wide
-/// screen); cards in a row share the tallest one's height.
+/// Cards two to a row on a phone, up to four on a wide screen; cards in a
+/// row share the tallest one's height.
 class _CardGrid extends StatelessWidget {
   const _CardGrid({required this.children});
 
   final List<Widget> children;
 
-  static const _gap = 14.0;
+  static const _gap = 12.0;
 
   @override
   Widget build(BuildContext context) {
@@ -940,7 +988,7 @@ class _CardGrid extends StatelessWidget {
           ? 4
           : w >= 860
               ? 3
-              : w >= 560
+              : w >= 300
                   ? 2
                   : 1;
       final rows = <Widget>[];
@@ -963,35 +1011,5 @@ class _CardGrid extends StatelessWidget {
       }
       return Column(children: rows);
     });
-  }
-}
-
-class _HeaderButton extends StatelessWidget {
-  const _HeaderButton({
-    required this.icon,
-    required this.label,
-    required this.onPressed,
-    this.primary = false,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onPressed;
-  final bool primary;
-
-  @override
-  Widget build(BuildContext context) {
-    return OutlinedButton.icon(
-      onPressed: onPressed,
-      style: OutlinedButton.styleFrom(
-        backgroundColor: primary ? const Color(0xFFE9F1FF) : Colors.white,
-        side: BorderSide(
-            color: primary ? const Color(0xFFB5CCF5) : TijoriTheme.line),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-      icon: Icon(icon, size: 18),
-      label: Text(label, style: const TextStyle(fontWeight: FontWeight.w800)),
-    );
   }
 }

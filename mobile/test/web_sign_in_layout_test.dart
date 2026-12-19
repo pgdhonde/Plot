@@ -113,6 +113,6 @@ void main() {
     await _pump(tester, const Size(390, 844));
     expect(find.byType(WebSignInLayout), findsNothing);
     expect(find.text('Welcome back'), findsNothing);
-    expect(find.text('I already have an account'), findsOneWidget);
+    expect(find.textContaining('I already have an account'), findsOneWidget);
   });
 }

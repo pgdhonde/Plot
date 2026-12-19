@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/bank_badges.dart';
 import '../core/record_title.dart';
 import '../core/features.dart';
 import '../core/connected_information_registry.dart';
@@ -19,6 +20,7 @@ import '../widgets/category_experience.dart';
 import '../widgets/connected_information_section.dart';
 import '../widgets/grace_widgets.dart' show graceDate;
 import '../widgets/record_form.dart';
+import '../widgets/record_phone_view.dart';
 import '../widgets/record_tags_card.dart';
 import '../widgets/typed_record_form.dart';
 import '../widgets/share_widgets.dart';
@@ -385,6 +387,101 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
         ),
     };
 
+    // Phones: the summary card, value tiles, a grid of details and the four
+    // questions as a bottom bar.
+    if (width < 600) {
+      final picks = RecordPicks.of(typeSpec, shownValues);
+      final icon =
+          ConnectedInformationRegistry.iconForCategory(category?.icon ?? '');
+      final phoneContent = _tab != _Tab.overview
+          ? content
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (r.viewOnly) gap(const _ViewOnlyNote()),
+                if (picks.tiles.isNotEmpty)
+                  gap(RecordValueTiles(tiles: picks.tiles)),
+                gap(RecordDetailGrid(
+                  // "Account details", as in the design.
+                  title: _detailsTitles(r.category, categoryLabel)
+                      .$1
+                      .replaceFirst(RegExp(r' information$'), ' details'),
+                  cells: picks.rest,
+                  loading: shownValues == null,
+                  onEdit: _decrypted == null ? null : _edit,
+                )),
+                if (!experience &&
+                    readiness.results.isNotEmpty &&
+                    readinessEnabled)
+                  gap(_CompletenessCard(
+                    readiness: readiness,
+                    onAddDetail: _decrypted == null ? null : _edit,
+                    onConnect: () => _show(_Tab.documents),
+                  )),
+                gap(RecordLinkedCard(
+                  openTasks: openTasks.length,
+                  shares: _shareCount,
+                  documents: _docCount,
+                  onTasks: () => _show(_Tab.todo),
+                  onShares: () => _show(_Tab.share),
+                  onDocuments: () => _show(_Tab.documents),
+                )),
+                if (canTag || tags.isNotEmpty)
+                  gap(RecordTagsCard(
+                      tags: tags, canEdit: canTag, onChanged: _saveTags)),
+                // Categories with their own page (property, …) add it
+                // below the details.
+                if (experience)
+                  gap(CategoryExperience(
+                    record: r,
+                    values: shownValues,
+                    readiness: readiness,
+                    onSave: _saveDetails,
+                    onGo: _goTo,
+                  )),
+              ],
+            );
+      return Scaffold(
+        backgroundColor: recordPhoneBackground,
+        bottomNavigationBar: RecordQuestionBar(
+          items: [
+            (_Tab.overview.name, icon, 'Kya Hai'),
+            (_Tab.todo.name, Icons.task_alt_outlined, 'Kya Karna Hai'),
+            (_Tab.people.name, Icons.groups_outlined, 'Kaun Karega'),
+            (_Tab.when.name, Icons.calendar_month_outlined, 'Kab'),
+          ],
+          selected: _tab.name,
+          onTap: (name) => _show(_Tab.values.byName(name)),
+        ),
+        body: SafeArea(
+          bottom: false,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+            children: [
+              RecordPhoneHeader(
+                title: _sectionTitles[_tab]!.$1,
+                line: _sectionTitles[_tab]!.$2,
+                onEdit: _decrypted == null ? null : _edit,
+                onDelete: isOwner ? () => _delete(r, name) : null,
+              ),
+              const SizedBox(height: 12),
+              RecordHeroCard(
+                name: name,
+                kind: r.subtype.isNotEmpty ? r.subtype : categoryLabel,
+                icon: icon,
+                bank: r.category == 'bank' ? bankBadgeFor(_decrypted) : null,
+                cells: picks.hero,
+              ),
+              const SizedBox(height: 16),
+              phoneContent,
+              const SizedBox(height: 8),
+              const _Footer(),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: _pageBg,
       body: SafeArea(
@@ -397,6 +494,7 @@ class _RecordDetailScreenState extends State<RecordDetailScreen> {
               worldName: world?.name,
               icon: ConnectedInformationRegistry.iconForCategory(
                   category?.icon ?? ''),
+              bank: r.category == 'bank' ? bankBadgeFor(_decrypted) : null,
               chips: [
                 categoryLabel,
                 if (r.subtype.isNotEmpty) r.subtype,
@@ -464,11 +562,15 @@ class _Banner extends StatelessWidget {
     required this.chips,
     required this.onEdit,
     required this.onDelete,
+    this.bank,
   });
 
   final String name;
   final String? worldName;
   final IconData icon;
+
+  /// A bank account's badge, shown in place of [icon].
+  final BankBadgeStyle? bank;
   final List<String> chips;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
@@ -561,17 +663,22 @@ class _Banner extends StatelessWidget {
                   padding: EdgeInsets.only(left: narrow ? 8 : 18),
                   child: Row(
                     children: [
-                      Container(
-                        width: 52,
-                        height: 52,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.28)),
+                      if (bank != null)
+                        BankBadge(bank!,
+                            size: 52,
+                            border: Colors.white.withValues(alpha: 0.28))
+                      else
+                        Container(
+                          width: 52,
+                          height: 52,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.28)),
+                          ),
+                          child: Icon(icon, color: Colors.white, size: 26),
                         ),
-                        child: Icon(icon, color: Colors.white, size: 26),
-                      ),
                       const SizedBox(width: 16),
                       Expanded(child: text),
                       if (!narrow) ...[const SizedBox(width: 16), buttons],

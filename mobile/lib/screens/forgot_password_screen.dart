@@ -1,13 +1,15 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api_client.dart';
+import '../core/platform.dart';
 import '../models/signup_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/otp_boxes.dart';
+import '../widgets/sign_in_look.dart';
 
 /// Forgot password: the email gets a 6-digit code (and the mobile one too
 /// while SMS is on); with it, a new password. Then this device is signed in.
@@ -123,21 +125,19 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     }
   }
 
-  Widget _codeField(TextEditingController c, String label, {String? helper}) =>
-      TextFormField(
+  /// Six boxes for a code; [required] codes must be all six digits.
+  Widget _codeBoxes(TextEditingController c, String label,
+          {required Key key, String? helper, bool required = true}) =>
+      OtpBoxes(
+        key: key,
         controller: c,
-        keyboardType: TextInputType.number,
-        maxLength: 6,
-        autofillHints: const [AutofillHints.oneTimeCode],
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-        decoration: InputDecoration(
-          labelText: label,
-          helperText: helper,
-          counterText: '',
-        ),
-        validator: (v) => RegExp(r'^\d{6}$').hasMatch(v ?? '')
-            ? null
-            : 'Enter the 6-digit code',
+        label: label,
+        helper: helper,
+        validator: required
+            ? (v) => RegExp(r'^\d{6}$').hasMatch(v ?? '')
+                ? null
+                : 'Enter the 6-digit code'
+            : null,
       );
 
   List<Widget> _askEmail() => [
@@ -169,20 +169,14 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           style: const TextStyle(color: TijoriTheme.muted, height: 1.4),
         ),
         const SizedBox(height: 16),
-        _codeField(_code, 'Code from your email'),
+        _codeBoxes(_code, 'Code from your email',
+            key: const ValueKey('otp-email')),
         if (started.needsSms) ...[
           const SizedBox(height: 12),
-          TextFormField(
-            controller: _sms,
-            keyboardType: TextInputType.number,
-            maxLength: 6,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            decoration: const InputDecoration(
-              labelText: 'Code from your SMS',
-              helperText: 'If your account has a mobile number',
-              counterText: '',
-            ),
-          ),
+          _codeBoxes(_sms, 'Code from your SMS',
+              key: const ValueKey('otp-sms'),
+              helper: 'If your account has a mobile number',
+              required: false),
         ],
         const SizedBox(height: 12),
         TextFormField(
@@ -220,9 +214,148 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         ),
       ];
 
+  // ------------------------------------------------------------ the phone
+
+  /// Phones: the sign-in look, with the envelope beside the headline.
+  Widget _phone(PasswordResetStart? started) {
+    final busy = _busy;
+    return SignInPage(
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SignInBrand(),
+            const SizedBox(height: 14),
+            Align(
+              alignment: Alignment.centerLeft,
+              // Lined up with the logo's edge.
+              child: Transform.translate(
+                offset: const Offset(-8, 0),
+                child: IconButton(
+                key: const ValueKey('reset-back'),
+                tooltip: 'Back',
+                padding: EdgeInsets.zero,
+                icon: const Icon(Icons.arrow_back, color: signInInk),
+                onPressed: () => Navigator.of(context).maybePop(),
+                ),
+              ),
+            ),
+            SignInHero(
+              title: started == null
+                  ? 'Reset your\npassword'
+                  : 'Set a new\npassword',
+              line: started == null
+                  ? "Enter your account email. We'll send you a 6-digit code "
+                      'so you can set a new password.'
+                  : 'If an account exists for ${_email.text.trim()}, we have '
+                      'sent a 6-digit code. It expires in 10 minutes. Not '
+                      'there? Check your spam folder.',
+              image: 'assets/images/reset_password_mail.png',
+            ),
+            const SizedBox(height: 22),
+            SignInCard(
+              children: [
+                if (started == null)
+                  SignInField(
+                    controller: _email,
+                    hint: 'Email address',
+                    icon: Icons.mail_outline,
+                    keyboard: TextInputType.emailAddress,
+                    autofill: const [AutofillHints.email],
+                    onSubmitted: (_) => busy ? null : _send(),
+                    validator: (_) => null,
+                  )
+                else ...[
+                  _codeBoxes(_code, 'Code from your email',
+                      key: const ValueKey('otp-email')),
+                  if (started.needsSms) ...[
+                    const SizedBox(height: 14),
+                    _codeBoxes(_sms, 'Code from your SMS',
+                        key: const ValueKey('otp-sms'),
+                        helper: 'If your account has a mobile number',
+                        required: false),
+                  ],
+                  const SizedBox(height: 14),
+                  SignInField(
+                    controller: _password,
+                    hint: 'New password',
+                    icon: Icons.lock_outline,
+                    obscure: !_show,
+                    autofill: const [AutofillHints.newPassword],
+                    helper: 'At least 8 characters',
+                    suffix: IconButton(
+                      tooltip: _show ? 'Hide password' : 'Show password',
+                      icon: Icon(_show
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined),
+                      onPressed: () => setState(() => _show = !_show),
+                    ),
+                    validator: (v) => (v ?? '').length < 8
+                        ? 'Use at least 8 characters'
+                        : null,
+                  ),
+                  const SizedBox(height: 14),
+                  SignInField(
+                    controller: _confirm,
+                    hint: 'Confirm new password',
+                    icon: Icons.lock_outline,
+                    obscure: !_show,
+                    validator: (v) => v != _password.text
+                        ? "The passwords don't match"
+                        : null,
+                  ),
+                ],
+                const SizedBox(height: 22),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(_error!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Color(0xFFC62828))),
+                  ),
+                SignInButton(
+                  key: const ValueKey('reset-submit'),
+                  label: started == null
+                      ? (busy ? 'Sending…' : 'Send code')
+                      : (busy ? 'Resetting…' : 'Reset password'),
+                  arrow: false,
+                  busy: false,
+                  onPressed: busy
+                      ? null
+                      : started == null
+                          ? _send
+                          : _reset,
+                ),
+                const SizedBox(height: 12),
+                if (started != null)
+                  TextButton(
+                    onPressed: busy || _wait > 0 ? null : _send,
+                    child: Text(
+                        _wait > 0 ? 'Resend code in ${_wait}s' : 'Resend code',
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                TextButton(
+                  key: const ValueKey('reset-back-to-sign-in'),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  child: const Text('Back to Sign in',
+                      style: TextStyle(
+                          color: signInBlue,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 16)),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final started = _started;
+    if (!AppPlatform.isWeb) return _phone(started);
     return Scaffold(
       appBar: AppBar(title: const Text('Reset your password')),
       body: SafeArea(

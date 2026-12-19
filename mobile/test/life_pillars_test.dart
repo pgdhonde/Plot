@@ -189,31 +189,32 @@ void main() {
       CategoryDetailScreen(category: _cat('bank', 'Bank accounts')),
     );
 
-    expect(find.textContaining('2 shown'), findsOneWidget);
-    expect(find.text('Dhonde family'), findsNWidgets(2));
-    // The open task is the next step, and its assignee does it.
-    expect(find.textContaining('Update nominee'), findsOneWidget);
-    expect(find.textContaining('Parth'), findsOneWidget);
+    expect(find.text('2 records'), findsOneWidget);
+    // The group over the name, as in the header.
+    expect(find.text('FINANCES'), findsOneWidget);
+    // Whose it is, the kind, and the one thing to know.
+    expect(find.text('Pournima'), findsNWidgets(2));
+    expect(find.text('Savings'), findsNWidgets(2));
     expect(find.text('1 open task'), findsOneWidget);
-    if (!readinessEnabled) {
-      // No score, Ready or Gaps boxes; a Tasks count instead.
-      expect(find.text('Ready'), findsNothing);
-      expect(find.text('Gaps'), findsNothing);
-      expect(find.text('Tasks'), findsNWidgets(2));
-    }
-    expect(find.text('View details ↗'), findsNWidgets(2));
+    // No documents on SBI (the server says none): it says so.
+    expect(find.text('Documents missing'), findsOneWidget);
+    if (!readinessEnabled) expect(find.textContaining('%'), findsNothing);
 
+    // Search opens from the header.
+    await tester.tap(find.byKey(const Key('category-search-toggle')));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'sbi');
     await tester.pump();
     expect(find.text('HDFC savings'), findsNothing);
     expect(find.text('SBI joint account'), findsOneWidget);
-    expect(find.textContaining('1 shown'), findsOneWidget);
+    expect(find.text('1 of 2 records'), findsOneWidget);
 
-    await tester.tap(find.text('Reset'));
+    await tester.tap(find.byTooltip('Close search'));
     await tester.pump();
     expect(find.text('HDFC savings'), findsOneWidget);
 
-    await tester.tap(find.text('View details ↗').first);
+    // The whole card opens the record.
+    await tester.tap(find.byKey(const ValueKey('record-card-b1')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(RecordDetailScreen), findsOneWidget);

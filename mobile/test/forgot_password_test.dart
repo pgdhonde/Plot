@@ -61,7 +61,7 @@ Future<void> _pump(WidgetTester tester, AppState state, Widget home) async {
 Future<void> _fillAndReset(WidgetTester tester,
     {String code = '123456', String pw = 'new-password-1'}) async {
   await tester.enterText(
-      find.widgetWithText(TextFormField, 'Code from your email'), code);
+      _otp('otp-email'), code);
   await tester.enterText(find.widgetWithText(TextFormField, 'New password'), pw);
   await tester.enterText(
       find.widgetWithText(TextFormField, 'Confirm new password'), pw);
@@ -69,6 +69,10 @@ Future<void> _fillAndReset(WidgetTester tester,
   await tester.tap(find.text('Reset password'));
   await tester.pumpAndSettle();
 }
+
+/// The text field under a set of code boxes.
+Finder _otp(String key) => find.descendant(
+    of: find.byKey(ValueKey(key)), matching: find.byType(TextField));
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
@@ -78,7 +82,7 @@ void main() {
     await _pump(tester, _state([]), const LoginScreen());
     // Not while creating an account.
     expect(find.text('Forgot password?'), findsNothing);
-    await tester.tap(find.text('I already have an account'));
+    await tester.tap(find.byKey(const ValueKey('sign-in-switch')));
     await tester.pump();
     await tester.enterText(
         find.widgetWithText(TextFormField, 'Email'), 'asha@example.com');
@@ -122,7 +126,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(
-        find.widgetWithText(TextFormField, 'Code from your email'), '123456');
+        _otp('otp-email'), '123456');
     await tester.enterText(
         find.widgetWithText(TextFormField, 'New password'), 'short');
     await tester.enterText(
@@ -153,7 +157,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Code from your SMS'), findsOneWidget);
     await tester.enterText(
-        find.widgetWithText(TextFormField, 'Code from your SMS'), '654321');
+        _otp('otp-sms'), '654321');
     await _fillAndReset(tester);
     final complete =
         requests.where((r) => r.$1 == '/auth/password-reset/complete').single;
@@ -162,7 +166,7 @@ void main() {
 
   testWidgets('the eye button shows and hides the password', (tester) async {
     await _pump(tester, _state([]), const LoginScreen());
-    final field = find.widgetWithText(TextFormField, 'Password');
+    final field = find.widgetWithText(TextFormField, 'Create a password');
     await tester.enterText(field, 'secret-pass-1');
     bool hidden() => tester
         .widget<EditableText>(

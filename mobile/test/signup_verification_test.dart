@@ -95,15 +95,15 @@ void main() {
     ));
 
     await tester.enterText(
-        find.widgetWithText(TextFormField, 'Your name'), 'Asha');
+        find.widgetWithText(TextFormField, 'Your full name'), 'Asha');
     await tester.enterText(
-        find.widgetWithText(TextFormField, 'Email'), 'asha@example.com');
+        find.widgetWithText(TextFormField, 'Email address'), 'asha@example.com');
     await tester.enterText(
         find.widgetWithText(TextFormField, 'Mobile number'), '9876543210');
     await tester.enterText(
-        find.widgetWithText(TextFormField, 'Password'), 'a-long-password-1');
-    await tester.ensureVisible(find.text('Send verification codes'));
-    await tester.tap(find.text('Send verification codes'));
+        find.widgetWithText(TextFormField, 'Create a password'), 'a-long-password-1');
+    await tester.ensureVisible(find.text('Create My Tijori Account'));
+    await tester.tap(find.text('Create My Tijori Account'));
     await tester.pumpAndSettle();
     await _agreeToConsent(tester);
 
@@ -158,13 +158,13 @@ void main() {
     expect(state.smsEnabled, isFalse);
     expect(find.widgetWithText(TextFormField, 'Mobile number'), findsNothing);
     await tester.enterText(
-        find.widgetWithText(TextFormField, 'Your name'), 'Asha');
+        find.widgetWithText(TextFormField, 'Your full name'), 'Asha');
     await tester.enterText(
-        find.widgetWithText(TextFormField, 'Email'), 'asha@example.com');
+        find.widgetWithText(TextFormField, 'Email address'), 'asha@example.com');
     await tester.enterText(
-        find.widgetWithText(TextFormField, 'Password'), 'a-long-password-1');
-    await tester.ensureVisible(find.text('Send verification codes'));
-    await tester.tap(find.text('Send verification codes'));
+        find.widgetWithText(TextFormField, 'Create a password'), 'a-long-password-1');
+    await tester.ensureVisible(find.text('Create My Tijori Account'));
+    await tester.tap(find.text('Create My Tijori Account'));
     await tester.pumpAndSettle();
     await _agreeToConsent(tester);
 
@@ -175,5 +175,64 @@ void main() {
     expect(find.text('Email code'), findsOneWidget);
     expect(find.text('SMS code'), findsNothing);
     expect(find.textContaining('It expires in 5 minutes'), findsOneWidget);
+  });
+
+  test('a new password needs 8 characters, with letters and numbers', () {
+    const problem = 'Use at least 8 characters, with letters and numbers';
+    expect(newPasswordProblem('short1'), problem);
+    expect(newPasswordProblem('onlyletters'), problem);
+    expect(newPasswordProblem('12345678'), problem);
+    expect(newPasswordProblem('letters123'), isNull);
+    expect(newPasswordProblem('a-long-password-1'), isNull);
+  });
+
+  testWidgets('signup refuses a password without a number, and sends nothing',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.reset);
+
+    final requests = <http.Request>[];
+    final state = AppState(
+      api: ApiClient(
+        baseUrl: 'http://test',
+        client: MockClient((r) async {
+          if (r.url.path.endsWith('/plan/public')) {
+            return http.Response(jsonEncode({'enforced': false}), 200);
+          }
+          if (r.url.path.endsWith('/auth/options')) {
+            return http.Response(jsonEncode({'sms_enabled': false}), 200);
+          }
+          requests.add(r);
+          return http.Response('{}', 500);
+        }),
+      ),
+      crypto: CryptoService(),
+      store: SecureStore(),
+    );
+    await tester.pumpWidget(ChangeNotifierProvider.value(
+      value: state,
+      child: MaterialApp(theme: TijoriTheme.build(), home: const LoginScreen()),
+    ));
+    await tester.pumpAndSettle();
+
+    // The design: the three promises and the helper under the password.
+    expect(find.text('Encrypted\non Device'), findsOneWidget);
+    expect(find.text('At least 8 characters, with letters and numbers'),
+        findsOneWidget);
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Your full name'), 'Asha');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Email address'), 'asha@example.com');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Create a password'), 'only-letters');
+    await tester.ensureVisible(find.text('Create My Tijori Account'));
+    await tester.tap(find.text('Create My Tijori Account'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Use at least 8 characters, with letters and numbers'),
+        findsOneWidget);
+    expect(find.byType(SignupConsentSheet), findsNothing);
+    expect(requests, isEmpty);
   });
 }

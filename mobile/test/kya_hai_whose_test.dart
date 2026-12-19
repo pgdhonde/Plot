@@ -208,7 +208,9 @@ void main() {
     await tester.tap(find.text('Health records'));
     await tester.pumpAndSettle();
     expect(find.text('Record h1'), findsOneWidget);
-    expect(find.text('Rohan (Child)'), findsWidgets);
+    // The person chip is chosen, and the filter shows as a chip too.
+    expect(find.text('Rohan'), findsWidgets);
+    expect(find.text('Family: Rohan (Child)'), findsOneWidget);
 
     await tester.pageBack();
     await tester.pumpAndSettle();

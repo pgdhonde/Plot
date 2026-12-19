@@ -1,13 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api_client.dart';
 import '../models/signup_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/otp_boxes.dart';
 
 /// Second signup step: enter the codes sent by email and by SMS. The account
 /// is created only once both are verified.
@@ -299,23 +299,12 @@ class _CodeCardState extends State<_CodeCard> {
             ),
             if (!widget.verified) ...[
               const SizedBox(height: 12),
-              TextField(
+              OtpBoxes(
+                key: ValueKey('otp-${widget.channel}'),
                 controller: _code,
                 enabled: !_busy,
-                keyboardType: TextInputType.number,
-                autofillHints: widget.channel == 'mobile'
-                    ? const [AutofillHints.oneTimeCode]
-                    : null,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(6),
-                ],
-                style: const TextStyle(fontSize: 22, letterSpacing: 8),
-                decoration: InputDecoration(
-                  hintText: '••••••',
-                  errorText: _error,
-                  border: const OutlineInputBorder(),
-                ),
+                autofill: widget.channel == 'mobile',
+                errorText: _error,
                 onSubmitted: (_) => _submit(),
                 onChanged: (v) {
                   if (v.length == 6) _submit();

@@ -211,9 +211,13 @@ void main() {
     await tester.tap(find.text('Insurance'));
     await tester.pumpAndSettle();
     expect(find.text('Record i1'), findsOneWidget);
+    // "Tags" shows the chosen tag; its menu counts each one.
     expect(find.byKey(const Key('category-tags')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('category-tags')));
+    await tester.pumpAndSettle();
     expect(find.text('Monetise · 1'), findsOneWidget);
-    expect(find.widgetWithText(TagPill, 'Monetise'), findsOneWidget);
+    await tester.tap(find.text('Monetise · 1'));
+    await tester.pumpAndSettle();
 
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -299,6 +303,8 @@ void main() {
     expect(find.text('Record b1'), findsOneWidget);
     expect(find.text('Record b2'), findsOneWidget);
 
+    await tester.tap(find.byKey(const Key('category-tags')));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Renew · 1'));
     await tester.pumpAndSettle();
     expect(find.text('Record b1'), findsNothing);

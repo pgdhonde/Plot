@@ -637,15 +637,17 @@ class _Rail extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('✦',
-                    style: TextStyle(fontSize: 22, color: Color(0xFF5970E7))),
+                Image.asset('assets/images/tijori_safe.png',
+                    height: 112, excludeFromSemantics: true),
                 const SizedBox(height: 4),
                 const Text('Every detail matters.',
+                    textAlign: TextAlign.center,
                     style: TextStyle(
                         fontWeight: FontWeight.w800, color: Color(0xFF2D3657))),
                 const SizedBox(height: 5),
                 const Text(
                   'From what you own to what your loved ones need to know.',
+                  textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 11.5, color: Color(0xFF747E98)),
                 ),
                 const SizedBox(height: 11),

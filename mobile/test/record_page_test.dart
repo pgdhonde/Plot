@@ -83,7 +83,8 @@ void main() {
     });
 
     expect(find.text('Worli flat'), findsWidgets);
-    expect(find.text('WHAT YOU BUILD'), findsOneWidget);
+    // Phones: the section header and the blue summary card.
+    expect(find.text('What do we have?'), findsOneWidget);
     // Properties have their own page: its "Tijori noticed" card lists what
     // is missing (other categories keep the "steps to complete" card).
     expect(find.text('More than a property record.'), findsOneWidget);
@@ -107,12 +108,13 @@ void main() {
   testWidgets('four question cards; Share and Documents buttons; no Readiness',
       (tester) async {
     await _pump(tester, {'Address / location': 'Flat 1203, Worli'});
-    expect(find.text('THE TIJORI FRAMEWORK'), findsOneWidget);
+    // Phones: the four questions are the bottom bar.
     for (final q in ['Kya Hai', 'Kya Karna Hai', 'Kaun Karega', 'Kab']) {
       expect(find.text(q), findsWidgets);
     }
     expect(find.text('Who can see this'), findsNothing);
     await tester.ensureVisible(find.byKey(const ValueKey('open-share')));
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('open-share')));
     await tester.pumpAndSettle();
     expect(find.text('Who can see this'), findsOneWidget);
@@ -138,21 +140,20 @@ void main() {
     expect(find.textContaining('Legacy readiness'), findsNothing);
   });
 
-  testWidgets('details show the category and type; unnamed records use '
+  testWidgets('the summary card shows the type; unnamed records use '
       'the type as their title', (tester) async {
     await _pump(tester, {'Address / location': 'Flat 1203, Worli'}, title: '');
-    expect(find.text('Apartment'), findsWidgets); // title and hero chip
-    // Details are on the first tab, Kya Hai.
-    Finder row(String text) => find.byWidgetPredicate(
-        (w) => w is SelectableText && w.data == text);
-    expect(row('Apartment'), findsOneWidget); // the Type row
-    expect(row('Property'), findsOneWidget); // category, readable
+    // The title and the kind line of the summary card (the property
+    // section below repeats it).
+    expect(find.text('Apartment'), findsWidgets);
+    expect(find.text('Property details'), findsOneWidget);
   });
 
   testWidgets("someone else's record: only their shared files, view only",
       (tester) async {
     Future<void> documents() async {
       await tester.ensureVisible(find.byKey(const ValueKey('open-documents')));
+      await tester.pump();
       await tester.tap(find.byKey(const ValueKey('open-documents')));
       await tester.pump(const Duration(seconds: 1));
     }
@@ -174,6 +175,7 @@ void main() {
   testWidgets('my own record still lets me attach files', (tester) async {
     await _pump(tester, {'Address / location': 'Flat 1203, Worli'});
     await tester.ensureVisible(find.byKey(const ValueKey('open-documents')));
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('open-documents')));
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Attach'), findsOneWidget);

@@ -58,13 +58,13 @@ Future<(AppState, List<http.Request>)> _pump(WidgetTester tester,
   ));
   await tester.pumpAndSettle();
   await tester.enterText(
-      find.widgetWithText(TextFormField, 'Your name'), 'Asha');
+      find.widgetWithText(TextFormField, 'Your full name'), 'Asha');
   await tester.enterText(
-      find.widgetWithText(TextFormField, 'Email'), 'Asha@Example.com');
+      find.widgetWithText(TextFormField, 'Email address'), 'Asha@Example.com');
   await tester.enterText(
-      find.widgetWithText(TextFormField, 'Password'), 'a-long-password-1');
-  await tester.ensureVisible(find.text('Send verification codes'));
-  await tester.tap(find.text('Send verification codes'));
+      find.widgetWithText(TextFormField, 'Create a password'), 'a-long-password-1');
+  await tester.ensureVisible(find.text('Create My Tijori Account'));
+  await tester.tap(find.text('Create My Tijori Account'));
   await tester.pumpAndSettle();
   return (state, requests);
 }

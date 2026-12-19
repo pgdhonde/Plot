@@ -7,6 +7,7 @@ import '../core/features.dart';
 import '../core/platform.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/sign_in_look.dart';
 import '../widgets/signup_consent.dart';
 import '../widgets/web_sign_in_layout.dart';
 import 'forgot_password_screen.dart';
@@ -22,6 +23,15 @@ import 'verify_signup_screen.dart';
 /// refuse.
 const bool kVerifySignup =
     bool.fromEnvironment('TIJORI_VERIFY_SIGNUP', defaultValue: true);
+
+/// A new password: at least 8 characters, with a letter and a number.
+/// Checked when an account is created; existing passwords still work.
+String? newPasswordProblem(String v) =>
+    v.length < 8 || !RegExp(r'[A-Za-z]').hasMatch(v) || !RegExp(r'\d').hasMatch(v)
+        ? 'Use at least 8 characters, with letters and numbers'
+        : null;
+
+// The sign-in screens' own blues (from the design).
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -116,194 +126,269 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  void _switchMode() => setState(() {
+        _register = !_register;
+        _signupError = null;
+      });
+
+  void _forgot() => Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => ForgotPasswordScreen(email: _email.text.trim()),
+      ));
+
+  // ------------------------------------------------------------ shared parts
+
+  String? _nameProblem(String? v) =>
+      (v ?? '').trim().isEmpty ? 'Enter your name' : null;
+
+  String? _emailProblem(String? v) =>
+      RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch((v ?? '').trim())
+          ? null
+          : 'Enter a valid email';
+
+  String? _mobileProblem(String? v) => RegExp(r'^[6-9]\d{9}$').hasMatch(v ?? '')
+      ? null
+      : 'Enter a 10-digit Indian mobile number';
+
+  String? _passwordProblem(String? v) => _register
+      ? newPasswordProblem(v ?? '')
+      : (v ?? '').isEmpty
+          ? 'Enter your password'
+          : null;
+
+  Widget _eye() => IconButton(
+        tooltip: _showPassword ? 'Hide password' : 'Show password',
+        icon: Icon(_showPassword
+            ? Icons.visibility_off_outlined
+            : Icons.visibility_outlined),
+        onPressed: () => setState(() => _showPassword = !_showPassword),
+      );
+
+  /// Why the person was signed out, and similar notes.
+  List<Widget> _notices(AppState state) => [
+        if (state.passwordChangedElsewhere && !_register)
+          const SignInNote('Your password was changed, so you were signed out '
+              'here. Sign in with the new password.'),
+        if (state.signedOutIdle && !_register)
+          const SignInNote('You were signed out because Tijori was closed or in '
+              'the background for 15 minutes. Please sign in again.')
+        else if (state.sessionExpired && !_register)
+          const SignInNote('Your sign-in has ended. Please sign in again.'),
+        if (state.webSessionEnded)
+          const SignInNote('Your web sign-in ended after 12 hours. Please sign '
+              'in again.'),
+        if (state.deviceWasRemoved)
+          Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF4E5),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Expanded(
+                  child: Text(
+                    'This device was removed from your Tijori '
+                    'account. Its keys have been deleted from it.',
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Dismiss',
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: state.dismissDeviceRemoved,
+                ),
+              ],
+            ),
+          ),
+      ];
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final busy = state.loading || _starting;
     final verifying = _register && kVerifySignup;
     final error = verifying ? _signupError : state.error;
+    if (AppPlatform.isWeb) {
+      return Scaffold(
+        body: SafeArea(
+          child: WebSignInLayout(
+              form: _webForm(state, busy: busy, error: error)),
+        ),
+      );
+    }
+    return _phone(state, busy: busy, verifying: verifying, error: error);
+  }
 
-    final form = Form(
+  // ------------------------------------------------------------ the phone
+
+  Widget _phone(AppState state,
+      {required bool busy, required bool verifying, required String? error}) {
+    final register = _register;
+    return SignInPage(
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SignInBrand(),
+            const SizedBox(height: 22),
+            SignInHero(
+              title: register
+                  ? 'Create your\nTijori account'
+                  : 'Your family,\nbetter prepared.',
+              line: register
+                  ? "Bring your family's important records, plans "
+                      'and legacy to one secure place.'
+                  : 'Encrypted on your device.',
+            ),
+            const SizedBox(height: 22),
+            const SignInPromises(),
+            const SizedBox(height: 18),
+            _card(state, busy: busy, verifying: verifying, error: error),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _card(AppState state,
+      {required bool busy, required bool verifying, required String? error}) {
+    final register = _register;
+    return SignInCard(
+      children: [
+          ..._notices(state),
+          if (register) ...[
+            SignInField(
+              controller: _name,
+              hint: 'Your full name',
+              icon: Icons.person_outline,
+              capitalization: TextCapitalization.words,
+              autofill: const [AutofillHints.name],
+              validator: _nameProblem,
+            ),
+            const SizedBox(height: 14),
+          ],
+          SignInField(
+            controller: _email,
+            hint: register ? 'Email address' : 'Email',
+            icon: Icons.mail_outline,
+            keyboard: TextInputType.emailAddress,
+            autofill: const [AutofillHints.email],
+            validator: _emailProblem,
+          ),
+          if (verifying && state.smsEnabled) ...[
+            const SizedBox(height: 14),
+            SignInField(
+              controller: _mobile,
+              hint: 'Mobile number',
+              icon: Icons.phone_iphone,
+              prefix: '+91 ',
+              keyboard: TextInputType.phone,
+              autofill: const [AutofillHints.telephoneNumberNational],
+              formatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(10),
+              ],
+              helper: 'We will send a code by SMS',
+              validator: _mobileProblem,
+            ),
+          ],
+          const SizedBox(height: 14),
+          SignInField(
+            controller: _password,
+            hint: register ? 'Create a password' : 'Password',
+            icon: Icons.lock_outline,
+            obscure: !_showPassword,
+            autofill: [
+              register ? AutofillHints.newPassword : AutofillHints.password,
+            ],
+            suffix: _eye(),
+            helper: register
+                ? 'At least 8 characters, with letters and numbers'
+                : null,
+            validator: _passwordProblem,
+          ),
+          if (!register)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: busy ? null : _forgot,
+                child: const Text('Forgot password?',
+                    style: TextStyle(
+                        color: signInBlue,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15)),
+              ),
+            ),
+          SizedBox(height: register ? 22 : 10),
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(error,
+                  style: const TextStyle(color: Color(0xFFC62828))),
+            ),
+          SignInButton(
+            key: const ValueKey('sign-in-submit'),
+            label: register ? 'Create My Tijori Account' : 'Sign in',
+            arrow: register,
+            busy: busy,
+            onPressed: busy ? null : _submit,
+          ),
+          const SizedBox(height: 18),
+          const SignInOr(),
+          const SizedBox(height: 18),
+          SignInSwitchButton(
+            key: const ValueKey('sign-in-switch'),
+            lead: register ? 'I already have an account' : 'New here?',
+            action: register ? 'Login' : 'Create account',
+            onPressed: busy ? null : _switchMode,
+          ),
+        ],
+    );
+  }
+
+  // ------------------------------------------------------------ the web
+
+  /// The web form, unchanged (ADR-008): sign in only.
+  Widget _webForm(AppState state,
+      {required bool busy, required String? error}) {
+    return Form(
       key: _formKey,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // On the web, WebSignInLayout shows the name and the welcome.
-          if (!AppPlatform.isWeb) ...[
-            const SizedBox(height: 24),
-            // Text.rich, not RichText: it inherits the app's font.
-            const Text.rich(
-              TextSpan(
-                style: TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.w700,
-                    color: TijoriTheme.brand),
-                children: [
-                  TextSpan(text: 'tijori'),
-                  TextSpan(
-                      text: '.ai',
-                      style: TextStyle(color: TijoriTheme.accent)),
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Your family, better prepared.\nEncrypted on your device.',
-              style: TextStyle(color: TijoriTheme.muted, height: 1.5),
-            ),
-            const SizedBox(height: 32),
-          ],
-          if (state.passwordChangedElsewhere && !_register) ...[
-            const Text(
-              'Your password was changed, so you were signed out '
-              'here. Sign in with the new password.',
-              style: TextStyle(color: TijoriTheme.muted),
-            ),
-            const SizedBox(height: 16),
-          ],
-          if (state.signedOutIdle && !_register) ...[
-            const Text(
-              'You were signed out because Tijori was closed or in '
-              'the background for 15 minutes. Please sign in again.',
-              style: TextStyle(color: TijoriTheme.muted),
-            ),
-            const SizedBox(height: 16),
-          ] else if (state.sessionExpired && !_register) ...[
-            const Text(
-              'Your sign-in has ended. Please sign in again.',
-              style: TextStyle(color: TijoriTheme.muted),
-            ),
-            const SizedBox(height: 16),
-          ],
-          if (state.webSessionEnded) ...[
-            const Text(
-              'Your web sign-in ended after 12 hours. Please sign '
-              'in again.',
-              style: TextStyle(color: TijoriTheme.muted),
-            ),
-            const SizedBox(height: 16),
-          ],
-          if (state.deviceWasRemoved) ...[
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFFF4E5),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'This device was removed from your Tijori '
-                      'account. Its keys have been deleted from it.',
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Dismiss',
-                    icon: const Icon(Icons.close, size: 18),
-                    onPressed: state.dismissDeviceRemoved,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-          ],
-          if (_register) ...[
-            TextFormField(
-              controller: _name,
-              textCapitalization: TextCapitalization.words,
-              decoration:
-                  const InputDecoration(labelText: 'Your name'),
-              validator: (v) =>
-                  (v ?? '').trim().isEmpty ? 'Enter your name' : null,
-            ),
-            const SizedBox(height: 14),
-          ],
+          ..._notices(state),
           TextFormField(
             controller: _email,
             keyboardType: TextInputType.emailAddress,
             autofillHints: const [AutofillHints.email],
             decoration: const InputDecoration(labelText: 'Email'),
-            validator: (v) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
-                    .hasMatch((v ?? '').trim())
-                ? null
-                : 'Enter a valid email',
+            validator: _emailProblem,
           ),
-          if (verifying && state.smsEnabled) ...[
-            const SizedBox(height: 14),
-            TextFormField(
-              controller: _mobile,
-              keyboardType: TextInputType.phone,
-              autofillHints: const [
-                AutofillHints.telephoneNumberNational
-              ],
-              inputFormatters: [
-                FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(10),
-              ],
-              decoration: const InputDecoration(
-                labelText: 'Mobile number',
-                prefixText: '+91 ',
-                helperText: 'We will send a code by SMS',
-              ),
-              validator: (v) =>
-                  RegExp(r'^[6-9]\d{9}$').hasMatch(v ?? '')
-                      ? null
-                      : 'Enter a 10-digit Indian mobile number',
-            ),
-          ],
           const SizedBox(height: 14),
           TextFormField(
             controller: _password,
             obscureText: !_showPassword,
             autocorrect: false,
             enableSuggestions: false,
-            autofillHints: [
-              _register
-                  ? AutofillHints.newPassword
-                  : AutofillHints.password,
-            ],
-            decoration: InputDecoration(
-              labelText: 'Password',
-              helperText: _register ? 'At least 8 characters' : null,
-              suffixIcon: IconButton(
-                tooltip:
-                    _showPassword ? 'Hide password' : 'Show password',
-                icon: Icon(_showPassword
-                    ? Icons.visibility_off_outlined
-                    : Icons.visibility_outlined),
-                onPressed: () =>
-                    setState(() => _showPassword = !_showPassword),
-              ),
-            ),
-            validator: (v) => _register && (v ?? '').length < 8
-                ? 'Use at least 8 characters'
-                : (v ?? '').isEmpty
-                    ? 'Enter your password'
-                    : null,
+            autofillHints: const [AutofillHints.password],
+            decoration:
+                InputDecoration(labelText: 'Password', suffixIcon: _eye()),
+            validator: _passwordProblem,
           ),
-          if (!_register)
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(
-                onPressed: busy
-                    ? null
-                    : () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => ForgotPasswordScreen(
-                                email: _email.text.trim()),
-                          ),
-                        ),
-                child: const Text('Forgot password?'),
-              ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: busy ? null : _forgot,
+              child: const Text('Forgot password?'),
             ),
+          ),
           const SizedBox(height: 20),
           if (error != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
-              child: Text(error,
-                  style: const TextStyle(color: Colors.red)),
+              child: Text(error, style: const TextStyle(color: Colors.red)),
             ),
           FilledButton(
             onPressed: busy ? null : _submit,
@@ -313,60 +398,25 @@ class _LoginScreenState extends State<LoginScreen> {
                     width: 20,
                     child: CircularProgressIndicator(
                         strokeWidth: 2, color: Colors.white))
-                : Text(!_register
-                    ? 'Sign in'
-                    : verifying
-                        ? 'Send verification codes'
-                        : 'Create account'),
+                : const Text('Sign in'),
           ),
-          // On the web, WebSignInLayout adds "New to Tijori?" below.
-          if (AppPlatform.isWeb)
-            const Padding(
-              padding: EdgeInsets.only(top: 14),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.lock_outline, size: 15, color: TijoriTheme.muted),
-                  SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      "On a shared computer? Sign out when you're done.",
-                      style:
-                          TextStyle(color: TijoriTheme.muted, fontSize: 13),
-                    ),
+          const Padding(
+            padding: EdgeInsets.only(top: 14),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.lock_outline, size: 15, color: TijoriTheme.muted),
+                SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    "On a shared computer? Sign out when you're done.",
+                    style: TextStyle(color: TijoriTheme.muted, fontSize: 13),
                   ),
-                ],
-              ),
-            )
-          else
-            TextButton(
-              onPressed: busy
-                  ? null
-                  : () => setState(() {
-                        _register = !_register;
-                        _signupError = null;
-                      }),
-              child: Text(_register
-                  ? 'I already have an account'
-                  : 'Create a new account'),
-            ),
-        ],
-      ),
-    );
-    if (AppPlatform.isWeb) {
-      return Scaffold(body: SafeArea(child: WebSignInLayout(form: form)));
-    }
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: form,
+                ),
+              ],
             ),
           ),
-        ),
+        ],
       ),
     );
   }

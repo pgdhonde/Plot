@@ -100,6 +100,9 @@ void main() {
     expect(find.text('Your devices'), findsOneWidget);
     // Privacy policy is on the web too, where Link a device isn't.
     expect(find.text('Privacy policy'), findsOneWidget);
+    // Under both cards on the web's Account page.
+    await tester.scrollUntilVisible(find.text(webHelpMessage), 300,
+        scrollable: find.byType(Scrollable).first);
     expect(find.text(webHelpMessage), findsOneWidget);
   });
 

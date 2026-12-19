@@ -5,6 +5,7 @@ import '../core/features.dart';
 import '../core/platform.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/account_web_view.dart';
 import '../widgets/activity_widgets.dart';
 import '../widgets/flow_widgets.dart';
 import '../widgets/home_widgets.dart';
@@ -34,6 +35,120 @@ class MoreScreen extends StatelessWidget {
     final state = context.watch<AppState>();
     void push(Widget w) =>
         Navigator.of(context).push(MaterialPageRoute(builder: (_) => w));
+
+    // The web: the header with the shield and two cards. Password checks
+    // and Link a device stay app-only (ADR-008), as below.
+    if (AppPlatform.isWeb) {
+      final name = state.displayName.trim();
+      return ListenableBuilder(
+        listenable: state.doorSounds,
+        builder: (context, _) => AccountWebView(
+          security: [
+            AccountRow(
+              letter: name.isEmpty ? '?' : name[0].toUpperCase(),
+              title: name.isEmpty ? 'Signed in' : name,
+              subtitle: state.activeFamily == null
+                  ? null
+                  : '${state.activeFamily!.name} family',
+            ),
+            AccountRow(
+              icon: Icons.groups_outlined,
+              title: 'People & helpers',
+              subtitle: 'Family members and trusted contacts you share with',
+              onTap: () => push(const PeopleScreen()),
+            ),
+            if (state.showPlans)
+              AccountRow(
+                icon: Icons.workspace_premium_outlined,
+                title: 'Your plan',
+                subtitle: state.accountPlan?.enforced == true
+                    ? state.accountPlan!.label
+                    : 'Plans and what each includes',
+                onTap: () => push(const PlansScreen()),
+              ),
+            if (partnerPortalEnabled)
+              AccountRow(
+                icon: Icons.handshake_outlined,
+                title: 'Partners',
+                subtitle: 'Your CA, advisors and the documents they send',
+                onTap: () => push(const PartnersScreen()),
+              ),
+            AccountRow(
+              icon: Icons.health_and_safety_outlined,
+              title: 'Recovery',
+              subtitle: 'Backup codes and Emergency Kit',
+              onTap: () => push(const RecoverySettingsScreen()),
+            ),
+            AccountRow(
+              icon: Icons.devices_outlined,
+              title: 'Your devices',
+              subtitle: 'Phones and computers with your keys',
+              onTap: () => push(const DevicesScreen()),
+            ),
+            AccountRow(
+              icon: Icons.lock_outline,
+              title: 'Privacy & Data Controls',
+              subtitle:
+                  'Your information, permissions and personal-data rights',
+              onTap: () => push(const PrivacyControlsScreen()),
+            ),
+            AccountRow(
+              icon: Icons.download_outlined,
+              title: 'Download my data',
+              subtitle:
+                  'Your records and documents in one file, made on this device',
+              onTap: () => push(const DownloadDataScreen()),
+            ),
+          ],
+          others: [
+            AccountRow(
+              icon: Icons.tour_outlined,
+              title: 'Take the app tour',
+              subtitle: 'A quick look at the main buttons',
+              onTap: state.requestAppTour,
+            ),
+            AccountRow(
+              icon: Icons.privacy_tip_outlined,
+              title: 'Privacy policy',
+              subtitle: 'How Tijori handles your information',
+              onTap: () => push(const PrivacyPolicyScreen()),
+            ),
+            AccountRow(
+              icon: Icons.volume_up_outlined,
+              title: 'Vault door sounds',
+              subtitle: 'Play sounds as your Tijori opens and locks',
+              toggle: (
+                value: state.doorSounds.enabled,
+                onChanged: state.doorSounds.setEnabled,
+              ),
+            ),
+            AccountRow(
+              icon: Icons.logout,
+              title: 'Sign out',
+              subtitle: 'Sign out of your Tijori account',
+              onTap: () => signOutWithDoors(context),
+            ),
+            AccountRow(
+              icon: Icons.delete_forever_outlined,
+              title: 'Delete account',
+              subtitle: 'Permanently delete your account and data',
+              highlight: true,
+              onTap: () => push(const DeleteAccountScreen()),
+            ),
+          ],
+          footer: const [
+            Text(webHelpMessage,
+                style: TextStyle(fontSize: 12, color: TijoriTheme.muted)),
+            SizedBox(height: 8),
+            Text(
+              'Details are encrypted on your device. Tijori cannot read '
+              'them — share only what someone needs.',
+              style: TextStyle(fontSize: 11, color: Color(0xFFA3ABB7)),
+            ),
+          ],
+        ),
+      );
+    }
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(18, 20, 18, 110),
