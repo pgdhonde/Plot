@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 
+import 'stream_cipher.dart';
+
 /// Client-side zero-knowledge cryptography.
 ///
 /// V2 architecture:
@@ -515,6 +517,50 @@ class CryptoService {
             recipientPublicKey: recipientPublicKey,
             senderKeyPair: ownKeyPair,
           );
+  }
+
+  /// Starts a "Tijori stream v1" file (ADR-023): a fresh DEK, fresh salt and
+  /// prefix, and the DEK wrapped (v2) to [recipientPublicKey] exactly as
+  /// [encryptBytes] wraps it, so sharing works unchanged.
+  Future<({StreamSealer sealer, String wrappedDek})> startStreamFile({
+    required String context,
+    required SimplePublicKey recipientPublicKey,
+    required SimpleKeyPair senderKeyPair,
+  }) async {
+    final dek = await _aead.newSecretKey();
+    final sealer = await StreamSealer.create(
+      dek: dek,
+      context: context,
+      salt: randomBytes(32),
+      prefix: randomBytes(7),
+    );
+    final wrapped = await _wrapDek(
+      dek: dek,
+      context: context,
+      recipientPublicKey: recipientPublicKey,
+      senderKeyPair: senderKeyPair,
+    );
+    return (sealer: sealer, wrappedDek: wrapped);
+  }
+
+  /// Opens a stream file's key. Only v2 wraps are accepted for stream files.
+  Future<StreamOpener> openStreamFile({
+    required String wrappedDek,
+    required List<int> header,
+    required String context,
+    required SimpleKeyPair recipientKeyPair,
+    required List<SimplePublicKey> senders,
+  }) async {
+    final (dek, version) = await _unwrapDek(
+      wrapped: wrappedDek,
+      context: context,
+      recipientKeyPair: recipientKeyPair,
+      senders: senders,
+    );
+    if (version != _wrapV2) {
+      throw const EnvelopeException('Stream files need envelope v2');
+    }
+    return StreamOpener.create(dek: dek, context: context, header: header);
   }
 
   List<int> _dataAad(String context) =>

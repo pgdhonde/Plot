@@ -114,6 +114,37 @@ Future<bool> openOutsideTijori({
   return result.type == ResultType.done;
 }
 
+/// Phones only: a chunked file (ADR-023) for another app. [download] hands
+/// over the opened pieces in order and throws if any chunk fails; they go to
+/// a ".part" file in the private temp folder, which becomes the real file
+/// (and opens) only after the last chunk checked out. On failure it is
+/// deleted and the error passed on.
+Future<bool> openStreamOutsideTijori({
+  required String name,
+  required String mimeType,
+  required Future<void> Function(Future<void> Function(Uint8List piece) sink)
+      download,
+}) async {
+  final file = await _openedFile(name);
+  final part = File('${file.path}.part');
+  final out = part.openWrite();
+  try {
+    await download((piece) async => out.add(piece));
+    await out.flush();
+    await out.close();
+  } catch (_) {
+    try {
+      await out.close();
+    } catch (_) {}
+    if (await part.exists()) await part.delete();
+    rethrow;
+  }
+  if (await file.exists()) await file.delete();
+  await part.rename(file.path);
+  final result = await OpenFilex.open(file.path, type: mimeType);
+  return result.type == ResultType.done;
+}
+
 /// The warning before a shared Word, Excel or PowerPoint file leaves Tijori
 /// (ADR-020). True when the person chose to go ahead.
 Future<bool> confirmOpenOutside(BuildContext context) async {

@@ -1444,6 +1444,75 @@ class RecordAttachment(Base):
     key_version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
+    # ADR-023: "whole-v1" (content above) or "stream-v1" (content_ciphertext
+    # and content_nonce empty; the chunks are in the file store under
+    # storage_key, and stream_header is the file's 45-byte header).
+    content_format: Mapped[str] = mapped_column(String(16), default="whole-v1")
+    chunk_size: Mapped[int] = mapped_column(Integer, default=0)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    stream_header: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    storage_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
+
+
+class UploadSession(Base):
+    """A stream file being uploaded, chunk by chunk (ADR-023).
+
+    Holds everything the finished file will have except the chunks, which
+    go to the file store as they arrive. Dropped after
+    `stream_upload_hours` if never finished."""
+
+    __tablename__ = "upload_sessions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    record_id: Mapped[str] = mapped_column(ForeignKey("records.id"), index=True)
+    attachment_id: Mapped[str] = mapped_column(String, unique=True)
+    storage_key: Mapped[str] = mapped_column(String(80), unique=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    mime_type: Mapped[str] = mapped_column(String(100))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    chunk_size: Mapped[int] = mapped_column(Integer)
+    chunk_count: Mapped[int] = mapped_column(Integer)
+    name_ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    name_nonce: Mapped[bytes] = mapped_column(LargeBinary)
+    name_wrapped_dek: Mapped[bytes] = mapped_column(LargeBinary)
+    content_wrapped_dek: Mapped[bytes] = mapped_column(LargeBinary)
+    stream_header: Mapped[bytes] = mapped_column(LargeBinary)
+    key_version: Mapped[int] = mapped_column(Integer, default=2)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class UploadSessionChunk(Base):
+    """One chunk that arrived for an upload session (ADR-023)."""
+
+    __tablename__ = "upload_session_chunks"
+
+    session_id: Mapped[str] = mapped_column(ForeignKey("upload_sessions.id"), primary_key=True)
+    chunk_index: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+
+class StoredChunk(Base):
+    """A stream file's chunk kept in the database (TIJORI_FILE_STORE=db:
+    tests and local use). With "s3" this table stays empty."""
+
+    __tablename__ = "stored_chunks"
+
+    storage_key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    chunk_index: Mapped[int] = mapped_column(Integer, primary_key=True)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class StoredFileDeletion(Base):
+    """Chunks to remove from the file store: queued in the same transaction
+    that deletes the file's row, removed straight after and by the daily
+    job (ADR-023)."""
+
+    __tablename__ = "stored_file_deletions"
+
+    storage_key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
 
 class AttachmentWrap(Base):
     """A file's name and content DEKs wrapped to a share recipient (ADR-013).

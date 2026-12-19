@@ -2,11 +2,11 @@ name: Mobile CI
 
 on:
   pull_request:
-    paths: ["mobile/**", "backend/app/**", "backend/pyproject.toml", ".github/workflows/mobile-ci.yml"]
+    paths: ["mobile/**", "backend/app/**", "backend/pyproject.toml", "backend/tests/fixtures/**", ".github/workflows/mobile-ci.yml"]
   push:
     # feat/tijori-full-app runs this through release.yml instead.
     branches: [main, feat/family-os-frontend-mockup]
-    paths: ["mobile/**", "backend/app/**", "backend/pyproject.toml", ".github/workflows/mobile-ci.yml"]
+    paths: ["mobile/**", "backend/app/**", "backend/pyproject.toml", "backend/tests/fixtures/**", ".github/workflows/mobile-ci.yml"]
   workflow_call:
     inputs:
       # ADR-017: build the website with More → Partners. release.yml turns it

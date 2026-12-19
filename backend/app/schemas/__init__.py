@@ -1003,12 +1003,51 @@ class AttachmentOut(BaseModel):
     # a file without downloading it (ADR-013). The content itself comes from
     # /attachments/{id}/content.
     content_wrapped_dek: str = ""
+    # ADR-023: "whole-v1" or "stream-v1". For stream files the chunks come
+    # from /attachments/{id}/chunks/{n}; the header (base64) and counts are
+    # here. The chunk count is a hint: the app checks the file's end itself.
+    content_format: str = "whole-v1"
+    chunk_size: int = 0
+    chunk_count: int = 0
+    stream_header: str = ""
 
 
 class AttachmentContentOut(BaseModel):
     id: str
-    content: Sealed
+    # Empty for stream files (ADR-023): see the fields below.
+    content: Sealed | None = None
     key_version: int
+    content_format: str = "whole-v1"
+    content_wrapped_dek: str = ""
+    chunk_size: int = 0
+    chunk_count: int = 0
+    stream_header: str = ""
+
+
+class StreamUploadIn(BaseModel):
+    """Start uploading a stream file (ADR-023). The chunks follow as raw
+    bytes; the file appears on the record only when all have arrived.
+    The id is required: the app seals the file to it before uploading."""
+
+    id: ClientId
+    kind: str = Field(default="document", max_length=32)
+    mime_type: str = Field(default="application/octet-stream", max_length=100)
+    size_bytes: int = Field(ge=0)
+    name: Sealed
+    content_wrapped_dek: str = Field(min_length=1, max_length=512)
+    stream_header: str = Field(min_length=1, max_length=128)
+    chunk_size: int
+    key_version: int = Field(default=2, ge=2, le=100)
+
+
+class StreamUploadOut(BaseModel):
+    upload_id: str
+    attachment_id: str
+    chunk_size: int
+    chunk_count: int
+    # Chunk numbers already received (for resuming).
+    received: list[int]
+    expires_at: str
 
 
 class FieldsUpsertIn(BaseModel):

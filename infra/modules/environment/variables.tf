@@ -136,7 +136,9 @@ variable "daily_jobs" {
     partner-upkeep = { command = "partner-upkeep", cron = "cron(15 6 * * ? *)" }
     # ADR-017 slice 4: fetch portal firms' staff keys again; email the day's list.
     partner-keys-refresh = { command = "partner-keys-refresh", cron = "cron(30 6 * * ? *)" }
-    send-reminders = { command = "send-reminders", cron = "cron(0 8 * * ? *)" }
+    send-reminders       = { command = "send-reminders", cron = "cron(0 8 * * ? *)" }
+    # ADR-023: unfinished chunked uploads, and chunks of deleted files.
+    file-upkeep = { command = "file-upkeep", cron = "cron(45 6 * * ? *)" }
   }
 }
 

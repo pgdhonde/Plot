@@ -224,6 +224,22 @@ def storage_used(db: Session, user: User) -> int:
     return int(total or 0)
 
 
+def pending_upload_bytes(db: Session, user: User) -> int:
+    """Space held by unfinished stream uploads (ADR-023) in the families
+    `user` owns, so several uploads at once can't go over the plan."""
+    from app.models import UploadSession  # noqa: PLC0415
+
+    families = owned_family_ids(db, user)
+    if not families:
+        return 0
+    total = db.scalar(
+        select(func.coalesce(func.sum(UploadSession.size_bytes), 0))
+        .join(Record, Record.id == UploadSession.record_id)
+        .where(Record.family_id.in_(families), UploadSession.expires_at > _now())
+    )
+    return int(total or 0)
+
+
 def _people(db: Session, family_id: str, family: bool) -> int:
     relation = FamilyContact.relation == "family"
     return int(db.scalar(
@@ -345,7 +361,7 @@ def check_upload(db: Session, rec: Record, size_bytes: int) -> None:
     if plan.storage_bytes <= 0:
         raise _limit(f"The {plan.name} plan doesn't include document upload. "
                      "Upgrade to add files.")
-    if storage_used(db, owner) + size_bytes > plan.storage_bytes:
+    if storage_used(db, owner) + pending_upload_bytes(db, owner) + size_bytes > plan.storage_bytes:
         raise _limit(f"This file would go over the {plan.name} plan's "
                      f"{plan.storage_bytes // MB} MB of storage. Upgrade for more space.")
 

@@ -14,6 +14,10 @@ import '../models/attachment_models.dart';
 /// [path] is set when the file exists on disk (needed for text recognition).
 /// Call [discard] once it has been encrypted and uploaded: it deletes the
 /// plaintext copies the pickers (or this app) left in the cache.
+///
+/// A large file (over 10 MB, only where chunked files are on, ADR-023) is
+/// not read into memory: [bytes] is empty and [openStream] reads it in
+/// pieces.
 class PickedAttachment {
   PickedAttachment({
     required this.bytes,
@@ -22,9 +26,23 @@ class PickedAttachment {
     required this.path,
     required this.ownsPath,
     required this.viaFilePicker,
-  });
+    int? size,
+    Stream<List<int>> Function()? reader,
+  })  : size = size ?? bytes.length,
+        _reader = reader;
 
   final Uint8List bytes;
+
+  /// The file's length in bytes.
+  final int size;
+  final Stream<List<int>> Function()? _reader;
+
+  /// True when only [openStream] has the content (a large file).
+  bool get isLarge => _reader != null;
+
+  /// Reads the file from the start, in pieces.
+  Stream<List<int>> openStream() => _reader?.call() ?? Stream.value(bytes);
+
   final String name;
   final String mimeType;
   final String? path;
@@ -67,7 +85,10 @@ Future<PickedAttachment?> pickAttachment(
   bool imagesOnly = false,
   // Scanning reads photos and PDFs only, so it doesn't offer other files.
   bool forScanning = false,
+  // Up to 200 MB where chunked files are on (ADR-023); 10 MB elsewhere.
+  int maxBytes = attachmentMaxBytes,
 }) async {
+  final limitLabel = '${maxBytes ~/ (1024 * 1024)} MB';
   const scanExtensions = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'pdf'];
   final source = await showModalBottomSheet<String>(
     context: context,
@@ -134,16 +155,48 @@ Future<PickedAttachment?> pickAttachment(
       }
     }
 
-    if ((await file.length() ?? 0) > attachmentMaxBytes) {
+    final length = await file.length() ?? 0;
+    if (length > maxBytes) {
       await clearPickerCopy();
-      tell('Files must be 10 MB or smaller');
+      tell('Files must be $limitLabel or smaller');
       return null;
+    }
+    final mimeType = attachmentMimeType(file.name);
+    if (length > attachmentMaxBytes) {
+      // A large file (ADR-023) is never read whole. Office and text files
+      // can only be checked whole (ADR-020), so above that size only photos,
+      // PDFs and voice notes are taken.
+      final checkedWithoutReading = mimeType != null &&
+          (mimeType.startsWith('image/') ||
+              mimeType == 'application/pdf' ||
+              mimeType.startsWith('audio/'));
+      final allowedHere = checkedWithoutReading &&
+          (imagesOnly
+              ? mimeType.startsWith('image/')
+              : !forScanning);
+      if (!allowedHere) {
+        await clearPickerCopy();
+        tell(checkedWithoutReading
+            ? 'Files must be 10 MB or smaller'
+            : 'Over 10 MB, only photos and PDFs can be attached');
+        return null;
+      }
+      return PickedAttachment(
+        bytes: Uint8List(0),
+        name: file.name,
+        mimeType: mimeType,
+        path: file.path,
+        ownsPath: false,
+        viaFilePicker: true,
+        size: length,
+        reader: file.readAsByteStream,
+      );
     }
     final bytes = await file.readAsBytes();
     // Checked here, before encryption: the server can't see the content
     // (ADR-020). Old Office formats and macros get an explanation.
     final problem = attachmentProblem(file.name, bytes);
-    final mime = attachmentMimeType(file.name);
+    final mime = mimeType;
     final allowedHere = mime != null &&
         (imagesOnly
             ? mime.startsWith('image/')

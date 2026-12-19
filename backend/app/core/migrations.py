@@ -119,6 +119,14 @@ ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
     "partner_staff_keys": [
         ("is_head", "BOOLEAN NOT NULL DEFAULT FALSE"),
     ],
+    # ADR-023: files encrypted in chunks.
+    "record_attachments": [
+        ("content_format", "VARCHAR(16) NOT NULL DEFAULT 'whole-v1'"),
+        ("chunk_size", "INTEGER NOT NULL DEFAULT 0"),
+        ("chunk_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("stream_header", "BLOB"),
+        ("storage_key", "VARCHAR(80)"),
+    ],
 }
 
 # ADR-017 slice 4: added after the columns; removed before them.
@@ -130,6 +138,11 @@ ADDED_INDEXES = [
 DROPPED_INDEXES = ["uq_partners_parent_external", "ix_partners_parent_id"]
 
 ADDED_TABLES = [
+    # ADR-023 (chunks first: they refer to sessions).
+    "upload_session_chunks",
+    "upload_sessions",
+    "stored_chunks",
+    "stored_file_deletions",
     # ADR-017 slice 4.
     "partner_staff_keys",
     "checkin_answers",

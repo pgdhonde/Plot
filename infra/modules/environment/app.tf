@@ -140,8 +140,9 @@ resource "aws_iam_role_policy" "execution_secrets" {
   policy = data.aws_iam_policy_document.read_secrets.json
 }
 
-# The running server. It calls no AWS APIs; only ECS Exec (the shell used
-# for app.cli commands, like Render's shell) needs these.
+# The running server. Its only AWS calls are to its files bucket (files.tf,
+# ADR-023); ECS Exec (the shell used for app.cli commands, like Render's
+# shell) needs the permissions below.
 resource "aws_iam_role" "task" {
   name               = "${local.name}-task"
   assume_role_policy = data.aws_iam_policy_document.ecs_tasks_trust.json
@@ -175,6 +176,10 @@ locals {
       TIJORI_ENVIRONMENT        = var.env
       TIJORI_DATABASE_URL       = local.database_url
       TIJORI_TRUSTED_PROXY_HOPS = "1"
+      # ADR-023: chunks of stream files go to this environment's bucket.
+      # Whether new files use chunks is TIJORI_STREAM_FILES (app_settings).
+      TIJORI_FILE_STORE  = "s3"
+      TIJORI_FILE_BUCKET = aws_s3_bucket.files.bucket
     },
     var.app_settings,
   )

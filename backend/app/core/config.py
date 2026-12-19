@@ -144,6 +144,25 @@ class Settings(BaseSettings):
     # Attachments (plaintext size limit; ciphertext is 16 bytes larger)
     attachment_max_bytes: int = 10 * 1024 * 1024
 
+    # ADR-023: files encrypted in chunks ("Tijori stream v1"), "off" | "on"
+    # (TIJORI_STREAM_FILES). Off: the upload-session endpoints answer 404 and
+    # only whole files can be added; stream files already stored still open.
+    # Anything else counts as off.
+    stream_files: str = "off"
+    # Categories whose records may get stream files, comma-separated
+    # (the first trial: "bank" only).
+    stream_file_categories: str = "bank"
+    # Largest stream file, in MB (1 MB = 1,048,576 bytes).
+    max_file_mb: int = 200
+    # Unfinished uploads are dropped after this many hours.
+    stream_upload_hours: int = 24
+    # Chunks uploaded per account per minute.
+    stream_chunks_per_minute: int = 600
+    # Where the chunks are kept: "db" (a table; tests and local use) or "s3"
+    # (TIJORI_FILE_BUCKET, in this server's AWS region, ADR-019).
+    file_store: str = "db"
+    file_bucket: str = ""
+
     # Signup verification codes
     # Off (TIJORI_SMS_ENABLED=false): signup asks for email only, no SMS is
     # sent, and recovery uses the email code plus a backup code. For use until
@@ -201,6 +220,10 @@ class Settings(BaseSettings):
                 "TIJORI_DATABASE_URL must point to PostgreSQL "
                 "(postgresql+psycopg://user:password@host:5432/tijori)"
             )
+        if self.file_store not in {"db", "s3"}:
+            raise ValueError('TIJORI_FILE_STORE must be "db" or "s3"')
+        if self.file_store == "s3" and not self.file_bucket:
+            raise ValueError("TIJORI_FILE_BUCKET is required when TIJORI_FILE_STORE is s3")
         if self.partner_key_autoconfirm and self.environment != "staging":
             raise ValueError(
                 "TIJORI_PARTNER_KEY_AUTOCONFIRM is for staging only; firm keys "

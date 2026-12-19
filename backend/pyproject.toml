@@ -13,6 +13,8 @@ dependencies = [
     "PyJWT[crypto]>=2.10",
     "bcrypt>=4.0",
     "python-multipart>=0.0.9",
+    # ADR-023: chunks of stream files in S3 (Amazon's official SDK).
+    "boto3>=1.35",
 ]
 
 [project.optional-dependencies]

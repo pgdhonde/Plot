@@ -193,6 +193,7 @@ HANDLED_USER_COLUMNS = {
     ("reminder_dispatches", "user_id"),
     ("share_grants", "recipient_user_id"),
     ("tijori_handles", "user_id"),
+    ("upload_sessions", "user_id"),  # ADR-023: unfinished uploads dropped
     ("user_keys", "user_id"),
 }
 

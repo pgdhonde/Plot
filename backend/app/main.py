@@ -23,6 +23,7 @@ from app.api import (
     records,
     recovery,
     sharing,
+    stream_files,
     support,
 )
 from app.core.config import get_settings
@@ -173,6 +174,12 @@ def create_app() -> FastAPI:
     # Encrypted attachments + field updates
     app.include_router(
         attachments.router,
+        prefix=prefix,
+        tags=["attachments"],
+    )
+    # Files encrypted in chunks (ADR-023)
+    app.include_router(
+        stream_files.router,
         prefix=prefix,
         tags=["attachments"],
     )

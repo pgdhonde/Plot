@@ -1,0 +1,69 @@
+{
+  "about": "Tijori stream v1 (ADR-023) shared test values. Plain byte i = (i*7+3) & 0xFF. Made by tools/stream_v1.py; checked by tests/test_stream_v1.py and mobile/test/stream_cipher_test.dart.",
+  "dek": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "salt": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+  "prefix": "40414243444546",
+  "context": "rec:r1|att:a1|content",
+  "cases": [
+    {
+      "size": 0,
+      "header": "544a53310114202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243444546",
+      "chunk_sha256": [
+        "62eac89b3a7769fc6710de8ff13d3e5a16b659e0ee429fbbeee3158c4a6824dd"
+      ],
+      "chunk_lengths": [
+        16
+      ],
+      "chunks_hex": [
+        "998388fb55fcd0023b3b1064b1014833"
+      ]
+    },
+    {
+      "size": 13,
+      "header": "544a53310114202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243444546",
+      "chunk_sha256": [
+        "ffb5dff3955afd7b16e4750716ddb420a2b279ef33648fd50ab1b3494cf9e304"
+      ],
+      "chunk_lengths": [
+        29
+      ],
+      "chunks_hex": [
+        "a701974d51dfe0e52b2f0a0747361b66e2ec81b1c7f069b2dc47b6a372"
+      ]
+    },
+    {
+      "size": 1048576,
+      "header": "544a53310114202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243444546",
+      "chunk_sha256": [
+        "05e282e182e29ddd2f437750e5d191daf3ba15ae2de1c6a7168ccc3d1d422e5f"
+      ],
+      "chunk_lengths": [
+        1048592
+      ]
+    },
+    {
+      "size": 1048577,
+      "header": "544a53310114202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243444546",
+      "chunk_sha256": [
+        "2dc9b9d8811e7b0bc19bcc990e1410c19f42021124ba87a3897bed39aad29f3d",
+        "f40fe177bf9970827a43b68cedc445f5dfa66093d89a523db714734256039ac3"
+      ],
+      "chunk_lengths": [
+        1048592,
+        17
+      ]
+    },
+    {
+      "size": 2097152,
+      "header": "544a53310114202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243444546",
+      "chunk_sha256": [
+        "2dc9b9d8811e7b0bc19bcc990e1410c19f42021124ba87a3897bed39aad29f3d",
+        "9a98886351f2dff67dcbeaf6d3e718b679858aa22f2357e3c293d52236f0afea"
+      ],
+      "chunk_lengths": [
+        1048592,
+        1048592
+      ]
+    }
+  ]
+}

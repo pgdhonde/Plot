@@ -41,7 +41,7 @@ from app.schemas import (
     RecordUpdateIn,
     Sealed,
 )
-from app.services import plans
+from app.services import plans, stream_files
 from app.services.attachment_shares import drop_wraps_for_attachments
 from app.services.audit import record_event
 from app.services.authz import _active_grant, can_write_record, readable_field_scope
@@ -147,7 +147,19 @@ def _out(a: RecordAttachment, wrap: AttachmentWrap | None = None) -> AttachmentO
         content_wrapped_dek=_b64(wrap.content_wrapped_dek if wrap else a.content_wrapped_dek),
         key_version=a.key_version,
         created_at=a.created_at.isoformat(),
+        **_stream_fields(a),
     )
+
+
+def _stream_fields(a: RecordAttachment) -> dict:
+    if a.content_format != "stream-v1":
+        return {}
+    return {
+        "content_format": a.content_format,
+        "chunk_size": a.chunk_size,
+        "chunk_count": a.chunk_count,
+        "stream_header": _b64(a.stream_header or b""),
+    }
 
 
 @router.post("/records/{record_id}/attachments", response_model=AttachmentOut, status_code=201)
@@ -251,14 +263,21 @@ def download_attachment(
         "attachment.download",
         {"attachment_id": a.id, "record_id": a.record_id, "shared": wrap is not None},
     )
+    wrapped_dek = _b64(wrap.content_wrapped_dek if wrap else a.content_wrapped_dek)
+    if a.content_format == "stream-v1":
+        return AttachmentContentOut(
+            id=a.id, key_version=a.key_version, content_wrapped_dek=wrapped_dek,
+            **_stream_fields(a),
+        )
     return AttachmentContentOut(
         id=a.id,
         content=Sealed(
             ciphertext=_b64(a.content_ciphertext),
             nonce=_b64(a.content_nonce),
-            wrapped_dek=_b64(wrap.content_wrapped_dek if wrap else a.content_wrapped_dek),
+            wrapped_dek=wrapped_dek,
         ),
         key_version=a.key_version,
+        content_wrapped_dek=wrapped_dek,
     )
 
 
@@ -274,6 +293,7 @@ def delete_attachment(
     _writable_record(db, user, a.record_id)
     record_id = a.record_id
     drop_wraps_for_attachments(db, [a.id])
+    stream_files.queue_attachment_chunks(db, [a.id])
     for grant in db.scalars(
         select(ShareGrant).where(ShareGrant.record_id == record_id)
     ).all():
@@ -281,6 +301,7 @@ def delete_attachment(
             grant.attachment_scope = [f for f in grant.attachment_scope if f != a.id]
     db.delete(a)
     db.commit()
+    stream_files.remove_queued(db, limit=20)
     record_event(
         db, user.id, "attachment.delete", {"attachment_id": attachment_id, "record_id": record_id}
     )

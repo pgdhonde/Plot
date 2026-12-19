@@ -141,6 +141,9 @@ def _delete(db: Session, d: Due, now: datetime) -> tuple[int, int]:
                 ShareGrant.record_id.in_(set(lone.values())))).all():
             if any(f in lone for f in (grant.attachment_scope or [])):
                 grant.attachment_scope = [f for f in grant.attachment_scope if f not in lone]
+        from app.services.stream_files import queue_attachment_chunks
+
+        queue_attachment_chunks(db, list(lone))
         db.execute(delete(RecordAttachment).where(RecordAttachment.id.in_(list(lone))))
     delete_records(db, list(gone))
 

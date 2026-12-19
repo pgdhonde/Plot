@@ -69,7 +69,7 @@ from app.models import (
     WrappedDEK,
 )
 from app.services.attachment_shares import drop_wraps_for_attachments, drop_wraps_for_keys
-from app.services import support
+from app.services import stream_files, support
 from app.services.audit import record_event
 
 
@@ -140,6 +140,11 @@ def delete_records(db: Session, record_ids: list[str]) -> None:
     drop_wraps_for_attachments(
         db, select(RecordAttachment.id).where(RecordAttachment.record_id.in_(record_ids))
     )
+    # ADR-023: chunks of stream files, and unfinished uploads to these records.
+    stream_files.queue_attachment_chunks(
+        db, select(RecordAttachment.id).where(RecordAttachment.record_id.in_(record_ids))
+    )
+    stream_files.drop_sessions_for_records(db, record_ids)
     db.execute(delete(RecordAttachment).where(RecordAttachment.record_id.in_(record_ids)))
     db.execute(delete(FlowRun).where(FlowRun.record_id.in_(record_ids)))
     db.execute(delete(ShareGrant).where(ShareGrant.record_id.in_(record_ids)))
@@ -243,7 +248,12 @@ def delete_account(db: Session, user: User) -> dict[str, int]:
     drop_wraps_for_attachments(
         db, select(RecordAttachment.id).where(RecordAttachment.uploaded_by == user_id)
     )
+    stream_files.queue_attachment_chunks(
+        db, select(RecordAttachment.id).where(RecordAttachment.uploaded_by == user_id)
+    )
     db.execute(delete(RecordAttachment).where(RecordAttachment.uploaded_by == user_id))
+    # ADR-023: their unfinished uploads, to any record.
+    stream_files.drop_sessions_for_user(db, user_id)
 
     # 4. Their part in families that stay: the family keeps its tasks and
     # instructions, without this user.

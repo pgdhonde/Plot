@@ -10,6 +10,9 @@ class AttachmentItem {
     required this.createdAt,
     this.nameWrappedDek = '',
     this.contentWrappedDek = '',
+    this.contentFormat = 'whole-v1',
+    this.chunkCount = 0,
+    this.streamHeader = '',
   });
 
   final String id;
@@ -24,6 +27,15 @@ class AttachmentItem {
   /// it without downloading it (ADR-013).
   final String nameWrappedDek;
   final String contentWrappedDek;
+
+  /// ADR-023: "whole-v1" or "stream-v1" (encrypted in 1 MiB chunks). For
+  /// stream files [streamHeader] is the base64 header and [chunkCount] the
+  /// server's count, a hint only: the app checks the file's end itself.
+  final String contentFormat;
+  final int chunkCount;
+  final String streamHeader;
+
+  bool get isStream => contentFormat == 'stream-v1';
 
   bool get isImage => mimeType.startsWith('image/');
 
@@ -92,3 +104,12 @@ String? officeKind(String mimeType) => switch (mimeType) {
     };
 
 const attachmentMaxBytes = 10 * 1024 * 1024;
+
+/// ADR-023: the largest file encrypted in chunks (records in the categories
+/// where that is on; see AppState.streamFilesFor).
+const streamFileMaxBytes = 200 * 1024 * 1024;
+
+/// Above this size only photos, PDFs and voice notes can be added: Office
+/// and text files are checked whole before encryption (ADR-020), and text
+/// is read from files only up to this size.
+const wholeCheckMaxBytes = 20 * 1024 * 1024;

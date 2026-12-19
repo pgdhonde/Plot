@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/platform.dart';
+import '../core/stream_cipher.dart' show StreamFilesUnavailable;
 import '../models/attachment_models.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
@@ -54,8 +55,14 @@ class _AttachmentsSectionState extends State<AttachmentsSection> {
     }
   }
 
+  /// ADR-023: chunked files (up to 200 MB) on this record's category.
+  bool get _chunked =>
+      context.read<AppState>().streamFilesFor(widget.record.category);
+
   Future<void> _add() async {
-    final picked = await pickAttachment(context, title: 'Attach a file');
+    final picked = await pickAttachment(context,
+        title: 'Attach a file',
+        maxBytes: _chunked ? streamFileMaxBytes : attachmentMaxBytes);
     if (picked == null || !mounted) return;
     await _upload(picked);
   }
@@ -68,26 +75,61 @@ class _AttachmentsSectionState extends State<AttachmentsSection> {
 
   /// Encrypts [picked] on this device and attaches it.
   Future<void> _upload(PickedAttachment picked) async {
-    setState(() => _uploading = true);
+    setState(() {
+      _uploading = true;
+      _progress = null;
+    });
     try {
       final state = context.read<AppState>();
-      final item = await state.uploadAttachment(
+      AttachmentItem? item;
+      if (_chunked) {
+        try {
+          item = await state.uploadStreamAttachment(
+            recordId: widget.record.id,
+            size: picked.size,
+            open: picked.openStream,
+            fileName: picked.name,
+            mimeType: picked.mimeType,
+            kind: picked.kind,
+            onProgress: (done) {
+              if (mounted) setState(() => _progress = done);
+            },
+          );
+        } on StreamFilesUnavailable {
+          // The server doesn't take chunked files here: small files go up
+          // whole, as before.
+          if (picked.isLarge) {
+            _toast('Files must be 10 MB or smaller');
+            return;
+          }
+        }
+      }
+      item ??= await state.uploadAttachment(
         recordId: widget.record.id,
         bytes: picked.bytes,
         fileName: picked.name,
         mimeType: picked.mimeType,
         kind: picked.kind,
       );
-      if (mounted) setState(() => _items = [item, ..._items]);
+      final added = item;
+      if (mounted) setState(() => _items = [added, ..._items]);
       // New files go to everyone the record is shared with (ADR-013).
       if (state.lastFileShareProblem case final problem?) _toast(problem);
     } catch (_) {
       _toast('Could not attach the file');
     } finally {
       await picked.discard();
-      if (mounted) setState(() => _uploading = false);
+      if (mounted) {
+        setState(() {
+          _uploading = false;
+          _progress = null;
+        });
+      }
     }
   }
+
+  /// Upload or download progress of a chunked file, 0–1 (ADR-023).
+  double? _progress;
 
   Future<void> _open(AttachmentItem item) async {
     // The website can't show PDFs; the owner may download one after a
@@ -97,7 +139,28 @@ class _AttachmentsSectionState extends State<AttachmentsSection> {
     }
     if (!mounted) return;
     try {
-      final bytes = await context.read<AppState>().downloadAttachment(item);
+      final state = context.read<AppState>();
+      // A large chunked file for another app on the phone goes straight to
+      // a private file, chunk by chunk, and opens only once every chunk
+      // checked out (ADR-023).
+      if (item.isStream &&
+          !AppPlatform.isWeb &&
+          !item.isAudio &&
+          !item.isImage &&
+          !item.isText) {
+        setState(() => _opening = item.id);
+        final opened = await openStreamOutsideTijori(
+          name: item.name,
+          mimeType: item.mimeType,
+          download: (sink) => state.downloadStreamAttachment(item, sink,
+              onProgress: (done) {
+            if (mounted) setState(() => _progress = done);
+          }),
+        );
+        if (!opened) _toast('No app found to open this file');
+        return;
+      }
+      final bytes = await state.downloadAttachment(item);
       if (!mounted) return;
       if (item.isAudio) {
         await playVoiceNote(context, title: item.name, bytes: bytes);
@@ -126,8 +189,18 @@ class _AttachmentsSectionState extends State<AttachmentsSection> {
       if (!opened) _toast('No app found to open this file');
     } catch (_) {
       _toast('Could not open the file');
+    } finally {
+      if (mounted && _opening == item.id) {
+        setState(() {
+          _opening = null;
+          _progress = null;
+        });
+      }
     }
   }
+
+  /// The chunked file being downloaded to open (ADR-023).
+  String? _opening;
 
   Future<void> _delete(AttachmentItem item) async {
     final ok = await showDialog<bool>(
@@ -184,7 +257,11 @@ class _AttachmentsSectionState extends State<AttachmentsSection> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.attach_file),
-              label: Text(_uploading ? 'Encrypting…' : 'Attach'),
+              label: Text(!_uploading
+                  ? 'Attach'
+                  : _progress == null
+                      ? 'Encrypting…'
+                      : 'Uploading ${(_progress! * 100).round()}%'),
             ),
           ],
         ),
@@ -215,11 +292,13 @@ class _AttachmentsSectionState extends State<AttachmentsSection> {
                     title: Text(item.name,
                         maxLines: 1, overflow: TextOverflow.ellipsis),
                     subtitle: Text(
-                      '${switch (item.kind) {
-                        'bill' => 'Bill · ',
-                        'audio' => 'Voice note · ',
-                        _ => '',
-                      }}${item.sizeLabel}',
+                      _opening == item.id
+                          ? 'Opening${_progress == null ? '…' : ' ${(_progress! * 100).round()}%'}'
+                          : '${switch (item.kind) {
+                              'bill' => 'Bill · ',
+                              'audio' => 'Voice note · ',
+                              _ => '',
+                            }}${item.sizeLabel}',
                     ),
                     onTap: () => _open(item),
                     trailing: IconButton(

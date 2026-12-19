@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'dart:convert';
+import 'dart:typed_data' show BytesBuilder;
 
 
 
@@ -28,6 +29,7 @@ import '../core/platform.dart';
 import '../core/confirm_pictures.dart';
 
 import '../core/crypto_service.dart';
+import '../core/stream_cipher.dart';
 
 import '../core/secure_store.dart';
 
@@ -2368,6 +2370,9 @@ SecretKey? _userRootKey;// ignore: unused_field
       nameWrappedDek:
           ((json['name'] as Map<String, dynamic>)['wrapped_dek'] ?? '') as String,
       contentWrappedDek: (json['content_wrapped_dek'] ?? '') as String,
+      contentFormat: (json['content_format'] ?? 'whole-v1') as String,
+      chunkCount: (json['chunk_count'] ?? 0) as int,
+      streamHeader: (json['stream_header'] ?? '') as String,
     );
   }
 
@@ -2407,8 +2412,14 @@ SecretKey? _userRootKey;// ignore: unused_field
   Future<int> countAttachments(String recordId) async =>
       (await api.get('/records/$recordId/attachments') as List).length;
 
-  /// Downloads and decrypts an attachment's content on this device.
+  /// Downloads and decrypts an attachment's content on this device. A
+  /// stream file (ADR-023) is returned only once every chunk has opened.
   Future<Uint8List> downloadAttachment(AttachmentItem item) async {
+    if (item.isStream) {
+      final out = BytesBuilder(copy: false);
+      await downloadStreamAttachment(item, (piece) async => out.add(piece));
+      return out.takeBytes();
+    }
     final (keyPair, _) = _identity();
     final res = await api.get('/attachments/${item.id}/content')
         as Map<String, dynamic>;
@@ -2422,6 +2433,157 @@ SecretKey? _userRootKey;// ignore: unused_field
 
   Future<void> deleteAttachment(String attachmentId) async {
     await api.delete('/attachments/$attachmentId');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Files encrypted in chunks (ADR-023, "Tijori stream v1")
+  // ---------------------------------------------------------------------------
+
+  /// Whether new files on a record in [category] are encrypted in chunks
+  /// (up to [streamFileMaxBytes]). The server can still refuse; see
+  /// [uploadStreamAttachment].
+  bool streamFilesFor(String category) =>
+      streamFilesEnabled && streamFileCategories.contains(category);
+
+  /// Encrypts a file chunk by chunk on this device and uploads each chunk
+  /// as it is ready, so the whole file is never in memory. [open] reads the
+  /// file from the start; [size] is its length in bytes. A dropped chunk is
+  /// sent again (the server keeps the ones that arrived). Throws
+  /// [StreamFilesUnavailable] when the server doesn't take chunked files
+  /// here, before anything is uploaded.
+  Future<AttachmentItem> uploadStreamAttachment({
+    required String recordId,
+    required int size,
+    required Stream<List<int>> Function() open,
+    required String fileName,
+    required String mimeType,
+    String kind = 'document',
+    void Function(double done)? onProgress,
+  }) async {
+    if (size > streamFileMaxBytes) {
+      throw StateError('Files must be 200 MB or smaller');
+    }
+    final (keyPair, publicKey) = _identity();
+    final id = _newId();
+    final name = await crypto.encryptBytes(
+      data: utf8.encode(fileName),
+      context: SealContext.attachment(recordId, id, 'name'),
+      recipientPublicKey: publicKey,
+      senderKeyPair: keyPair,
+    );
+    final started = await crypto.startStreamFile(
+      context: SealContext.attachment(recordId, id, 'content'),
+      recipientPublicKey: publicKey,
+      senderKeyPair: keyPair,
+    );
+    final Map<String, dynamic> session;
+    try {
+      session = await api.post('/records/$recordId/attachments/uploads', {
+        'id': id,
+        'kind': kind,
+        'mime_type': mimeType,
+        'size_bytes': size,
+        'name': name.toJson(),
+        'content_wrapped_dek': started.wrappedDek,
+        'stream_header': base64Encode(started.sealer.header),
+        'chunk_size': streamChunkSize,
+      }) as Map<String, dynamic>;
+    } on ApiException catch (e) {
+      // Switched off on the server (404) or not for this category (409).
+      if (e.statusCode == 404 || e.statusCode == 409) {
+        throw const StreamFilesUnavailable();
+      }
+      rethrow;
+    }
+    final uploadId = session['upload_id'] as String;
+    final count = streamChunkCount(size);
+    try {
+      var index = 0;
+      await for (final piece in rechunk(open())) {
+        if (index >= count ||
+            piece.length != streamPlainChunkLength(size, index)) {
+          throw StateError('The file changed while reading');
+        }
+        final sealed =
+            await started.sealer.sealNext(piece, last: index == count - 1);
+        await _sendChunk(uploadId, index, sealed);
+        index++;
+        onProgress?.call(index / count);
+      }
+      if (index != count || !started.sealer.finished) {
+        throw StateError('The file changed while reading');
+      }
+      final res = await _withRetries(() =>
+          api.post('/attachments/uploads/$uploadId/complete'));
+      final item =
+          await _attachmentFromJson(res as Map<String, dynamic>, keyPair, [publicKey]);
+      await _shareNewFile(item);
+      return item;
+    } catch (_) {
+      // Nothing half-uploaded is kept (the server also drops it in 24 h).
+      try {
+        await api.delete('/attachments/uploads/$uploadId');
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  Future<void> _sendChunk(String uploadId, int index, Uint8List data) =>
+      _withRetries(() =>
+          api.putBytes('/attachments/uploads/$uploadId/chunks/$index', data));
+
+  /// Tries [send] again after a dropped connection or a server hiccup (up
+  /// to about a minute), so a weak signal doesn't restart a big upload.
+  /// Refusals (4xx) are not retried.
+  Future<T> _withRetries<T>(Future<T> Function() send) async {
+    const waits = [1, 2, 4, 8, 15, 30];
+    for (var attempt = 0;; attempt++) {
+      try {
+        return await send();
+      } on ApiException catch (e) {
+        if (e.statusCode < 500 || attempt >= waits.length) rethrow;
+      } catch (e) {
+        if (attempt >= waits.length) rethrow;
+      }
+      await Future<void>.delayed(Duration(seconds: waits[attempt]));
+    }
+  }
+
+  /// Downloads a stream file chunk by chunk, checking each, and hands the
+  /// opened pieces to [sink] in order. Throws [StreamFileException] if any
+  /// chunk fails or the file doesn't end where it should: the caller must
+  /// then throw away everything [sink] received.
+  Future<void> downloadStreamAttachment(
+    AttachmentItem item,
+    Future<void> Function(Uint8List piece) sink, {
+    void Function(double done)? onProgress,
+  }) async {
+    final (keyPair, _) = _identity();
+    final res = await api.get('/attachments/${item.id}/content')
+        as Map<String, dynamic>;
+    if (res['content_format'] != 'stream-v1') {
+      throw const StreamFileException('Not a stream file');
+    }
+    final opener = await crypto.openStreamFile(
+      wrappedDek: res['content_wrapped_dek'] as String,
+      header: base64Decode(res['stream_header'] as String),
+      context: SealContext.attachment(item.recordId, item.id, 'content'),
+      recipientKeyPair: keyPair,
+      senders: await _sendersForFiles(item.recordId, null),
+    );
+    // The server's count is only a hint: a wrong one fails at the chunk
+    // wrongly expected to be the last.
+    final count = res['chunk_count'] as int;
+    if (count < 1 || count > streamChunkCount(streamFileMaxBytes)) {
+      throw const StreamFileException('Bad chunk count');
+    }
+    for (var i = 0; i < count; i++) {
+      final chunk = await _withRetries(
+          () => api.getBytes('/attachments/${item.id}/chunks/$i'));
+      await sink(await opener.openNext(chunk, last: i == count - 1));
+      onProgress?.call((i + 1) / count);
+    }
+    opener.ensureFinished();
   }
 
   /// Adds or replaces fields on an existing record (values encrypted here).

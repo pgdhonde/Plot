@@ -160,6 +160,12 @@ def main(argv: list[str] | None = None) -> int:
         "(ADR-018; safe to re-run)",
     )
 
+    sub.add_parser(
+        "file-upkeep",
+        help="daily: drop unfinished chunked uploads, remove deleted files' chunks "
+        "(ADR-023; safe to re-run)",
+    )
+
     sub.add_parser("consent-verify", help="check the consent ledger chain (ADR-015)")
     sub.add_parser(
         "consent-purge",
@@ -264,6 +270,12 @@ def main(argv: list[str] | None = None) -> int:
                   f"stopped {run.stopped}, skipped {run.skipped}")
             if run.stopped:
                 return 3
+        elif args.command == "file-upkeep":
+            from app.services import stream_files
+
+            result = stream_files.run_upkeep(db)
+            print(f"unfinished uploads dropped {result['expired']}, deleted files removed "
+                  f"{result['removed']}, leftovers removed {result['orphans']}")
         elif args.command == "consent-verify":
             ok, problem = consent_ledger.verify_chain(db)
             print("consent ledger: intact" if ok else f"consent ledger: BROKEN: {problem}")

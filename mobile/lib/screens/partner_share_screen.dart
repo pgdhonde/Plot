@@ -49,6 +49,16 @@ String _fieldLabel(String title, String field, Set<String> used) {
   return label;
 }
 
+/// A ticked file is over 10 MB: firms can't receive files that large yet
+/// (ADR-023). Nothing was sent.
+class PartnerFileTooLarge implements Exception {
+  const PartnerFileTooLarge(this.name);
+  final String name;
+
+  String get message => '"$name" is over 10 MB. Files that large can\'t be '
+      'shared with a firm yet. Untick it and try again.';
+}
+
 /// Opens what [sel] holds on this phone, ready for
 /// [AppState.shareWithPartner]. New files are saved to the vault first, in
 /// a new record named after [item]'s sub-type (record titles aren't
@@ -66,6 +76,9 @@ Future<(Map<String, String>, List<PartnerShareFileInput>)> openPartnerShare(
       fields[_fieldLabel(r.title, key, used)] = value;
     }
     for (final a in sel.files[r.id] ?? const <AttachmentItem>[]) {
+      // Firms read whole files up to 10 MB only (ADR-023 decision 12): a
+      // larger chunked file can't go to a firm yet.
+      if (a.sizeBytes > attachmentMaxBytes) throw PartnerFileTooLarge(a.name);
       files.add(PartnerShareFileInput(
         name: a.name,
         mimeType: a.mimeType,
@@ -447,6 +460,11 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
       );
       if (!mounted) return;
       Navigator.pop(context, true);
+    } on PartnerFileTooLarge catch (e) {
+      if (!mounted) return;
+      setState(() => _sharing = false);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
     } catch (_) {
       if (!mounted) return;
       setState(() => _sharing = false);

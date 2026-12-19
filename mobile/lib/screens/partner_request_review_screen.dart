@@ -272,6 +272,11 @@ class _PartnerRequestReviewScreenState
       }
       if (!mounted) return;
       Navigator.pop(context, true);
+    } on PartnerFileTooLarge catch (e) {
+      if (!mounted) return;
+      setState(() => _sending = false);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
     } catch (_) {
       if (!mounted) return;
       setState(() => _sending = false);

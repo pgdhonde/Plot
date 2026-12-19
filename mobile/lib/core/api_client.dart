@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -92,17 +93,42 @@ class ApiClient {
   Future<dynamic> delete(String path) =>
       _send(path, () => _client.delete(_uri(path), headers: _headers));
 
+  /// Uploads raw bytes (an encrypted chunk of a stream file, ADR-023).
+  Future<void> putBytes(String path, List<int> data) async {
+    final res = await _sendRaw(
+        path,
+        () => _client.put(_uri(path),
+            headers: {
+              ..._headers,
+              'Content-Type': 'application/octet-stream',
+            },
+            body: data));
+    _decode(res);
+  }
+
+  /// Downloads raw bytes (an encrypted chunk of a stream file, ADR-023).
+  Future<Uint8List> getBytes(String path) async {
+    final res =
+        await _sendRaw(path, () => _client.get(_uri(path), headers: _headers));
+    if (res.statusCode >= 400) _decode(res);
+    return res.bodyBytes;
+  }
+
   /// Sends a request. If the sign-in pass has expired, renews it once and
   /// sends the same request again (headers are rebuilt, so the new pass is
   /// used).
   Future<dynamic> _send(
+          String path, Future<http.Response> Function() request) async =>
+      _decode(await _sendRaw(path, request));
+
+  Future<http.Response> _sendRaw(
       String path, Future<http.Response> Function() request) async {
     final sentWith = _accessToken;
     var res = await request();
     if (_passExpired(res, sentWith, path) && await _renew(sentWith)) {
       res = await request();
     }
-    return _decode(res);
+    return res;
   }
 
   /// The server's answer for an expired or unreadable sign-in pass.
