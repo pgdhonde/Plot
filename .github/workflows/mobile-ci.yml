@@ -111,4 +111,6 @@ jobs:
           name: tijori-web-${{ github.sha }}
           path: mobile/build/web
           include-hidden-files: true
-          retention-days: 90
+          # Only this run's release uses it (it goes into the server image),
+          # so keep it briefly: the repo's artifact storage is limited.
+          retention-days: 3
