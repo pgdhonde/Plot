@@ -23,6 +23,7 @@ class ExportRecord {
     required this.values,
     this.files = const [],
     this.missingFiles = 0,
+    this.largeFiles = const [],
   });
 
   final String family;
@@ -33,7 +34,16 @@ class ExportRecord {
 
   /// Files that couldn't be downloaded or opened.
   final int missingFiles;
+
+  /// Names of files too large for the ZIP ([exportFileMaxBytes]): saved from
+  /// their record instead.
+  final List<String> largeFiles;
 }
+
+/// The largest document put in the ZIP. The whole ZIP is built in memory
+/// (the save dialog takes it in one piece), so bigger files (ADR-023 allows
+/// up to 200 MB) are listed instead and saved from their record.
+const exportFileMaxBytes = 50 * 1024 * 1024;
 
 const exportFolder = 'Tijori data';
 
@@ -65,6 +75,7 @@ Future<Uint8List> buildDataZip({
           'title': r.title,
           'details': r.values,
           'documents': [for (final f in r.files) f.name],
+          if (r.largeFiles.isNotEmpty) 'documents_not_included': r.largeFiles,
         },
     ],
   })));
@@ -87,6 +98,10 @@ Future<Uint8List> buildDataZip({
 String _readme(DateTime at, List<ExportRecord> records) {
   final files = records.fold<int>(0, (n, r) => n + r.files.length);
   final missing = records.fold<int>(0, (n, r) => n + r.missingFiles);
+  final large = [
+    for (final r in records)
+      for (final name in r.largeFiles) '  ${r.title.isEmpty ? r.category : r.title}: $name',
+  ];
   return [
     'Your Tijori data, downloaded on '
         '${DateFormat('d MMM yyyy, h:mm a').format(at)}.',
@@ -97,6 +112,12 @@ String _readme(DateTime at, List<ExportRecord> records) {
         'and record.',
     if (missing > 0)
       '- $missing document(s) could not be downloaded and are not included.',
+    if (large.isNotEmpty) ...[
+      '- ${large.length} large document(s), over '
+          '${exportFileMaxBytes ~/ (1024 * 1024)} MB each, are not in this '
+          'ZIP. Open each one from its record in Tijori to save it:',
+      ...large,
+    ],
     '',
     'This file is not encrypted. Keep it somewhere safe and delete it when '
         'you no longer need it.',

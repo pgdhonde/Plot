@@ -2440,10 +2440,14 @@ SecretKey? _userRootKey;// ignore: unused_field
   // ---------------------------------------------------------------------------
 
   /// Whether new files on a record in [category] are encrypted in chunks
-  /// (up to [streamFileMaxBytes]). The server can still refuse; see
-  /// [uploadStreamAttachment].
+  /// (up to [streamFileMaxBytes]): every category where the build has them
+  /// on. The server can still refuse a category; see [uploadStreamAttachment].
   bool streamFilesFor(String category) =>
-      streamFilesEnabled && streamFileCategories.contains(category);
+      streamFilesOverride ?? streamFilesEnabled;
+
+  /// Lets tests turn chunked files on or off without a build define.
+  @visibleForTesting
+  bool? streamFilesOverride;
 
   /// Encrypts a file chunk by chunk on this device and uploads each chunk
   /// as it is ready, so the whole file is never in memory. [open] reads the

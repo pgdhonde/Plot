@@ -117,7 +117,7 @@ def start_upload(
     db: Session = Depends(get_db),
 ) -> StreamUploadOut:
     rec = _writable_record(db, user, record_id)
-    if rec.category not in stream_files.allowed_categories():
+    if not stream_files.category_allowed(rec.category):
         raise HTTPException(status_code=409, detail="chunked files are not on for this category")
     if body.kind not in ATTACHMENT_KINDS:
         raise HTTPException(status_code=422, detail="unknown attachment kind")

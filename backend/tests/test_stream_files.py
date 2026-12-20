@@ -161,6 +161,16 @@ def test_only_allowed_categories(client):
     assert _start(client, u, rec, body).status_code == 409
 
 
+def test_all_categories(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "stream_file_categories", "all")
+    u = make_user(client, "allcats@example.com")
+    fam = _family(client, u)
+    for category in ("property", "health", "recipes"):
+        rec = _record(client, u, fam, category=category)
+        _, _, _, _, body = _sealed_file(u, rec, b"deed")
+        assert _start(client, u, rec, body).status_code == 201, category
+
+
 def test_limits_and_checks_at_start(client, monkeypatch):
     u = make_user(client, "limits@example.com")
     rec = _record(client, u, _family(client, u))

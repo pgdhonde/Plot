@@ -14,6 +14,8 @@ import 'package:tijori/core/crypto_service.dart';
 import 'package:tijori/core/secure_store.dart';
 import 'package:tijori/core/stream_cipher.dart';
 import 'package:tijori/state/app_state.dart';
+import 'package:tijori/widgets/attachment_picker.dart';
+import 'package:tijori/widgets/picked_upload.dart';
 
 import 'fake_tijori_server.dart';
 
@@ -160,6 +162,12 @@ class _StreamServer {
 }
 
 Future<(AppState, _StreamServer)> _signedUp() async {
+  final (app, s, _) = await _signedUpWithAsha();
+  return (app, s);
+}
+
+/// Also returns Asha's key pair: the person records are shared with.
+Future<(AppState, _StreamServer, SimpleKeyPair)> _signedUpWithAsha() async {
   final crypto = CryptoService();
   final asha = await crypto.generateKeyPair();
   final server = FakeTijoriServer(
@@ -180,8 +188,44 @@ Future<(AppState, _StreamServer)> _signedUp() async {
   session = await app.verifySignupCode(session, 'mobile', '654321');
   await app.completeSignup(session);
   await app.createFamily('Dhonde');
-  return (app, streams);
+  return (app, streams, asha);
 }
+
+/// What Asha's phone does with a shared stream file: unwrap the key the
+/// owner wrapped for her, then open every chunk in order.
+Future<Uint8List> _ashaOpensStream(AppState app, SimpleKeyPair asha,
+    _StreamServer s, String recordId, String attId, String wrapped) async {
+  final owner = SimplePublicKey(
+      base64Decode((await app.store.readAccountPublicKey())!),
+      type: KeyPairType.x25519);
+  final a = s.server.attachments[attId]!;
+  final opener = await app.crypto.openStreamFile(
+    wrappedDek: wrapped,
+    header: base64Decode(a['stream_header'] as String),
+    context: SealContext.attachment(recordId, attId, 'content'),
+    recipientKeyPair: asha,
+    senders: [owner],
+  );
+  final chunks = s.chunks[attId]!;
+  final out = BytesBuilder();
+  for (var i = 0; i < chunks.length; i++) {
+    out.add(await opener.openNext(chunks[i]!, last: i == chunks.length - 1));
+  }
+  opener.ensureFinished();
+  return out.takeBytes();
+}
+
+PickedAttachment _picked(Uint8List data, {required bool large}) =>
+    PickedAttachment(
+      bytes: large ? Uint8List(0) : data,
+      name: 'scan.pdf',
+      mimeType: 'application/pdf',
+      path: null,
+      ownsPath: false,
+      viaFilePicker: false,
+      size: data.length,
+      reader: large ? _reader(data) : null,
+    );
 
 Uint8List _data(int n) =>
     Uint8List.fromList([for (var i = 0; i < n; i++) (i * 31 + 7) & 0xFF]);
@@ -394,5 +438,148 @@ void main() {
         base64Decode((await app.store.readAccountPublicKey())!),
         type: KeyPairType.x25519);
     expect(pub.bytes, hasLength(32));
+  });
+
+  group('sharing (ADR-013)', () {
+    test('sharing a record later gives her its chunked file', () async {
+      final (app, s, asha) = await _signedUpWithAsha();
+      final record = await app.createRecord(
+        categoryId: 'property',
+        subtype: 'Flat',
+        title: 'Pune flat',
+        fieldValues: const {'Address': 'Baner'},
+      );
+      final data = _data(_mb + 12345);
+      final item = await app.uploadStreamAttachment(
+        recordId: record.id,
+        size: data.length,
+        open: _reader(data),
+        fileName: 'deed.pdf',
+        mimeType: 'application/pdf',
+      );
+      await app.shareRecord(
+        record: record,
+        email: FakeTijoriServer.friendEmail,
+        fieldKeys: const ['Address'],
+        files: [item],
+      );
+      final grant = s.server.shares.single;
+      expect(grant['attachment_scope'], [item.id]);
+      final wrap = (grant['recipient_attachment_wraps'] as Map)[item.id] as Map;
+      expect(
+          await _ashaOpensStream(app, asha, s, record.id, item.id,
+              wrap['content_wrapped_dek'] as String),
+          data);
+    });
+
+    test('a chunked file added later is shared with people who have access',
+        () async {
+      final (app, s, asha) = await _signedUpWithAsha();
+      final record = await app.createRecord(
+        categoryId: 'health',
+        subtype: 'Report',
+        title: 'MRI',
+        fieldValues: const {},
+      );
+      await app.shareRecord(
+        record: record,
+        email: FakeTijoriServer.friendEmail,
+        fieldKeys: const [],
+        files: const [],
+      );
+      final data = _data(2 * _mb);
+      final item = await app.uploadStreamAttachment(
+        recordId: record.id,
+        size: data.length,
+        open: _reader(data),
+        fileName: 'mri.pdf',
+        mimeType: 'application/pdf',
+      );
+      expect(app.lastFileShareProblem, isNull);
+      final sent = s.server.shareWraps[item.id]!.single as Map;
+      expect(sent['grant_id'], s.server.shares.single['id']);
+      expect(
+          await _ashaOpensStream(app, asha, s, record.id, item.id,
+              sent['content_wrapped_dek'] as String),
+          data);
+    });
+
+    test("her key can't open someone else's file", () async {
+      final (app, s, _) = await _signedUpWithAsha();
+      final record = await app.createRecord(
+          categoryId: 'bank', subtype: '', title: 'x', fieldValues: const {});
+      final data = _data(100);
+      final item = await app.uploadStreamAttachment(
+        recordId: record.id,
+        size: data.length,
+        open: _reader(data),
+        fileName: 'a.pdf',
+        mimeType: 'application/pdf',
+      );
+      final stranger = await app.crypto.generateKeyPair();
+      // The owner's own wrap, not one made for her: refused.
+      await expectLater(
+          _ashaOpensStream(app, stranger, s, record.id, item.id,
+              item.contentWrappedDek),
+          throwsA(anything));
+    });
+  });
+
+  group('one upload path for every screen', () {
+    test('every category goes up in chunks when they are on', () async {
+      final (app, s) = await _signedUp();
+      app.streamFilesOverride = true;
+      for (final category in ['property', 'health', 'recipes']) {
+        final rec = (await app.createRecord(
+                categoryId: category,
+                subtype: '',
+                title: category,
+                fieldValues: const {}))
+            .id;
+        final data = _data(_mb + 1);
+        final item = await uploadPicked(app,
+            recordId: rec,
+            category: category,
+            picked: _picked(data, large: true));
+        expect(item.isStream, isTrue, reason: category);
+        expect(await app.downloadAttachment(item), data);
+      }
+      expect(s.starts, hasLength(3));
+    });
+
+    test('server says no: a small file goes up whole, a large one is refused',
+        () async {
+      final (app, s) = await _signedUp();
+      app.streamFilesOverride = true;
+      s.off = true;
+      final rec = await bankRecord(app);
+      final small = await uploadPicked(app,
+          recordId: rec,
+          category: 'bank',
+          picked: _picked(_data(5000), large: false));
+      expect(small.isStream, isFalse);
+      expect(await app.downloadAttachment(small), _data(5000));
+      await expectLater(
+          uploadPicked(app,
+              recordId: rec,
+              category: 'bank',
+              picked: _picked(_data(11 * _mb), large: true)),
+          throwsA(isA<FileTooLargeHere>()));
+    });
+
+    test('switched off in the build: whole files, as before', () async {
+      final (app, s) = await _signedUp();
+      app.streamFilesOverride = false;
+      final rec = await bankRecord(app);
+      final item = await uploadPicked(app,
+          recordId: rec,
+          category: 'bank',
+          picked: _picked(_data(3000), large: false));
+      expect(item.isStream, isFalse);
+      expect(s.starts, isEmpty);
+      expect(attachMaxBytesFor(app, 'bank'), 10 * _mb);
+      app.streamFilesOverride = true;
+      expect(attachMaxBytesFor(app, 'property'), 200 * _mb);
+    });
   });
 }

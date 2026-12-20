@@ -37,6 +37,13 @@ def allowed_categories() -> set[str]:
     return {c.strip() for c in raw.split(",") if c.strip()}
 
 
+def category_allowed(category: str) -> bool:
+    """Whether records in [category] may get stream files: listed, or every
+    category when the setting is "all"."""
+    allowed = allowed_categories()
+    return "all" in allowed or category in allowed
+
+
 def max_file_bytes() -> int:
     return get_settings().max_file_mb * 1024 * 1024
 

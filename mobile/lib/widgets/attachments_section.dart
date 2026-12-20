@@ -4,13 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/platform.dart';
-import '../core/stream_cipher.dart' show StreamFilesUnavailable;
 import '../models/attachment_models.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import 'attachment_picker.dart';
 import 'attachment_view.dart';
+import 'picked_upload.dart';
 import 'voice_note.dart';
 
 export 'attachment_view.dart' show clearOpenedAttachments;
@@ -55,14 +55,11 @@ class _AttachmentsSectionState extends State<AttachmentsSection> {
     }
   }
 
-  /// ADR-023: chunked files (up to 200 MB) on this record's category.
-  bool get _chunked =>
-      context.read<AppState>().streamFilesFor(widget.record.category);
-
   Future<void> _add() async {
     final picked = await pickAttachment(context,
         title: 'Attach a file',
-        maxBytes: _chunked ? streamFileMaxBytes : attachmentMaxBytes);
+        maxBytes: attachMaxBytesFor(
+            context.read<AppState>(), widget.record.category));
     if (picked == null || !mounted) return;
     await _upload(picked);
   }
@@ -81,40 +78,20 @@ class _AttachmentsSectionState extends State<AttachmentsSection> {
     });
     try {
       final state = context.read<AppState>();
-      AttachmentItem? item;
-      if (_chunked) {
-        try {
-          item = await state.uploadStreamAttachment(
-            recordId: widget.record.id,
-            size: picked.size,
-            open: picked.openStream,
-            fileName: picked.name,
-            mimeType: picked.mimeType,
-            kind: picked.kind,
-            onProgress: (done) {
-              if (mounted) setState(() => _progress = done);
-            },
-          );
-        } on StreamFilesUnavailable {
-          // The server doesn't take chunked files here: small files go up
-          // whole, as before.
-          if (picked.isLarge) {
-            _toast('Files must be 10 MB or smaller');
-            return;
-          }
-        }
-      }
-      item ??= await state.uploadAttachment(
+      final added = await uploadPicked(
+        state,
         recordId: widget.record.id,
-        bytes: picked.bytes,
-        fileName: picked.name,
-        mimeType: picked.mimeType,
-        kind: picked.kind,
+        category: widget.record.category,
+        picked: picked,
+        onProgress: (done) {
+          if (mounted) setState(() => _progress = done);
+        },
       );
-      final added = item;
       if (mounted) setState(() => _items = [added, ..._items]);
       // New files go to everyone the record is shared with (ADR-013).
       if (state.lastFileShareProblem case final problem?) _toast(problem);
+    } on FileTooLargeHere catch (e) {
+      _toast(e.toString());
     } catch (_) {
       _toast('Could not attach the file');
     } finally {

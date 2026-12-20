@@ -45,10 +45,15 @@ Future<List<ExportRecord>> collectExport(
     for (final r in records) {
       final values = await state.decryptRecord(r);
       final files = <ExportFile>[];
+      final large = <String>[];
       var missing = 0;
       try {
         final items = await state.loadAttachments(r.id, record: r);
         for (final item in items) {
+          if (item.sizeBytes > exportFileMaxBytes) {
+            large.add(item.name);
+            continue;
+          }
           progress?.call('Downloading ${item.name}…');
           try {
             files.add(ExportFile(
@@ -67,6 +72,7 @@ Future<List<ExportRecord>> collectExport(
         values: values,
         files: files,
         missingFiles: missing,
+        largeFiles: large,
       ));
     }
   }
@@ -98,9 +104,12 @@ class _DownloadDataScreenState extends State<DownloadDataScreen> {
       if (!mounted) return;
       final files = records.fold<int>(0, (n, r) => n + r.files.length);
       final missing = records.fold<int>(0, (n, r) => n + r.missingFiles);
+      final large = records.fold<int>(0, (n, r) => n + r.largeFiles.length);
       setState(() => _done = saved
           ? 'Saved: ${records.length} records and $files documents.'
               '${missing > 0 ? ' $missing documents could not be downloaded.' : ''}'
+              '${large > 0 ? ' $large large documents (over 50 MB) are not '
+                  'in the file: open each from its record to save it.' : ''}'
           : 'Not saved.');
     } catch (_) {
       if (!mounted) return;

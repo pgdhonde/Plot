@@ -57,6 +57,9 @@ jobs:
       # ADR-017: the staging website shows More → Partners for the partner
       # team's testing; the live website stays without it.
       partners: ${{ github.ref == 'refs/heads/develop' }}
+      # ADR-023: chunked files on the staging website only, until the
+      # crypto review clears them for production.
+      stream_files: ${{ github.ref == 'refs/heads/develop' }}
 
   image:
     needs: [backend, mobile]

@@ -27,14 +27,12 @@ const pricingEnabled = bool.fromEnvironment('TIJORI_PRICING');
 const partnerPortalEnabled = bool.fromEnvironment('TIJORI_PARTNERS');
 
 /// Files encrypted in 1 MiB chunks, up to 200 MB (ADR-023), for new files
-/// on records in [streamFileCategories]. Off unless a build turns it on with
+/// on records in every category. Off unless a build turns it on with
 /// --dart-define=TIJORI_STREAM_FILES=true (the staging test build). Stream
-/// files already stored open either way. The server has its own switch
-/// (TIJORI_STREAM_FILES); if it refuses, small files go up whole as before.
+/// files already stored open either way. The server has its own switch and
+/// category list (TIJORI_STREAM_FILES, TIJORI_STREAM_FILE_CATEGORIES); where
+/// it refuses, files of 10 MB or less go up whole as before.
 const streamFilesEnabled = bool.fromEnvironment('TIJORI_STREAM_FILES');
-
-/// The trial: bank account records only.
-const streamFileCategories = {'bank'};
 
 /// Private notes (phone, notes, fee, days) on a person's page. Off for now;
 /// notes already saved stay stored, encrypted, and show again when this is

@@ -14,6 +14,7 @@ import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/activity_widgets.dart';
 import '../widgets/attachment_picker.dart';
+import '../widgets/picked_upload.dart';
 import '../widgets/attachment_view.dart';
 import '../widgets/document_scan_card.dart';
 import '../widgets/guided_form.dart';
@@ -154,7 +155,10 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
   }
 
   Future<void> _attachFor(String prompt) async {
-    final file = await pickAttachment(context, title: 'Attach: $prompt');
+    final file = await pickAttachment(context,
+        title: 'Attach: $prompt',
+        maxBytes: attachMaxBytesFor(
+            context.read<AppState>(), widget.category.id));
     if (file != null && mounted) setState(() => _extras.add(file));
   }
 
@@ -196,7 +200,10 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
   }
 
   Future<void> _attachFile() async {
-    final file = await pickAttachment(context, title: 'Attach a file');
+    final file = await pickAttachment(context,
+        title: 'Attach a file',
+        maxBytes: attachMaxBytesFor(
+            context.read<AppState>(), widget.category.id));
     if (file != null && mounted) setState(() => _extras.add(file));
   }
 
@@ -359,12 +366,11 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
       var failed = 0;
       for (final extra in _extras) {
         try {
-          await state.uploadAttachment(
+          await uploadPicked(
+            state,
             recordId: record.id,
-            bytes: extra.bytes,
-            fileName: extra.name,
-            mimeType: extra.mimeType,
-            kind: extra.kind,
+            category: widget.category.id,
+            picked: extra,
           );
         } catch (_) {
           failed++;

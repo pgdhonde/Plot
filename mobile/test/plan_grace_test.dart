@@ -289,4 +289,37 @@ void main() {
     expect(utf8.decode((pdf.content as List<int>).take(5).toList()), '%PDF-');
     expect(exportFileName(DateTime(2026, 12, 5)), 'tijori-data-2026-12-05.zip');
   });
+
+  test('Download my data: files too large for the ZIP are listed, not lost',
+      () async {
+    final zip = await buildDataZip(
+      account: 'owner@example.com',
+      at: DateTime(2026, 12, 20, 10),
+      records: [
+        ExportRecord(
+          family: 'Dhonde',
+          category: 'Health',
+          title: 'MRI',
+          values: const {},
+          files: [
+            ExportFile(name: 'report.pdf', bytes: Uint8List.fromList([1])),
+          ],
+          largeFiles: const ['mri-scan.pdf'],
+        ),
+      ],
+    );
+    final archive = ZipDecoder().decodeBytes(zip);
+    final names = [for (final f in archive.files) f.name];
+    expect(names.where((n) => n.contains('mri-scan')), isEmpty);
+    final readme = utf8.decode(
+        archive.findFile('Tijori data/README.txt')!.content as List<int>);
+    expect(readme, contains('1 large document(s), over 50 MB'));
+    expect(readme, contains('MRI: mri-scan.pdf'));
+    final json = jsonDecode(utf8.decode(
+            archive.findFile('Tijori data/records.json')!.content as List<int>))
+        as Map<String, dynamic>;
+    final record = (json['records'] as List).single as Map<String, dynamic>;
+    expect(record['documents'], ['report.pdf']);
+    expect(record['documents_not_included'], ['mri-scan.pdf']);
+  });
 }

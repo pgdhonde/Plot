@@ -14,6 +14,11 @@ on:
       partners:
         type: boolean
         default: false
+      # ADR-023: files encrypted in chunks (up to 200 MB). release.yml turns
+      # it on for staging (develop) only, like partners.
+      stream_files:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -70,6 +75,7 @@ jobs:
       TIJORI_TEST_DATABASE_URL: postgresql+psycopg://tijori:ci-only-password@localhost:5432/tijori_test
       # "true" only when release.yml asks for it (staging); empty otherwise.
       PARTNERS: ${{ inputs.partners }}
+      STREAM_FILES: ${{ inputs.stream_files }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
@@ -83,7 +89,9 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - name: Build the website
         run: |
-          if [ "$PARTNERS" = "true" ]; then echo "Partners: on"; DEFINES="--dart-define=TIJORI_PARTNERS=true"; else DEFINES=""; fi
+          DEFINES=""
+          if [ "$PARTNERS" = "true" ]; then echo "Partners: on"; DEFINES="$DEFINES --dart-define=TIJORI_PARTNERS=true"; fi
+          if [ "$STREAM_FILES" = "true" ]; then echo "Chunked files: on"; DEFINES="$DEFINES --dart-define=TIJORI_STREAM_FILES=true"; fi
           flutter build web --no-web-resources-cdn --no-wasm-dry-run $DEFINES
       - name: Nothing loaded from outside Tijori
         run: python3 -I tool/check_web_build.py build/web
@@ -93,7 +101,9 @@ jobs:
         run: |
           cp build/web/.well-known/tijori-release.json /tmp/first.json
           flutter clean && flutter pub get --enforce-lockfile
-          if [ "$PARTNERS" = "true" ]; then DEFINES="--dart-define=TIJORI_PARTNERS=true"; else DEFINES=""; fi
+          DEFINES=""
+          if [ "$PARTNERS" = "true" ]; then DEFINES="$DEFINES --dart-define=TIJORI_PARTNERS=true"; fi
+          if [ "$STREAM_FILES" = "true" ]; then DEFINES="$DEFINES --dart-define=TIJORI_STREAM_FILES=true"; fi
           flutter build web --no-web-resources-cdn --no-wasm-dry-run $DEFINES
           python3 -I tool/finish_web_build.py build/web --commit "$GITHUB_SHA"
           python3 -I tool/finish_web_build.py --compare /tmp/first.json build/web/.well-known/tijori-release.json

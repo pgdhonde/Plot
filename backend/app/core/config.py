@@ -149,8 +149,8 @@ class Settings(BaseSettings):
     # only whole files can be added; stream files already stored still open.
     # Anything else counts as off.
     stream_files: str = "off"
-    # Categories whose records may get stream files, comma-separated
-    # (the first trial: "bank" only).
+    # Categories whose records may get stream files, comma-separated, or
+    # "all" for every category (the first trial was "bank" only).
     stream_file_categories: str = "bank"
     # Largest stream file, in MB (1 MB = 1,048,576 bytes).
     max_file_mb: int = 200
