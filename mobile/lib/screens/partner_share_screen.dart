@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/record_title.dart';
+import '../core/stream_cipher.dart';
 import '../models/attachment_models.dart';
 import '../models/models.dart';
 import '../models/partner_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/attachment_picker.dart';
+import '../widgets/picked_upload.dart';
 import '../widgets/tijori_ui.dart';
 
 /// What the customer chose to share from one category: fields and files of
@@ -56,7 +58,16 @@ String _fieldLabel(String title, String field, Set<String> used) {
 ///
 /// A file over 10 MB goes in chunks (ADR-023 Addendum A2) when the firm
 /// reads them ([acceptsStream]); it is then opened piece by piece while it
-/// is sent, never whole.
+/// is sent, never whole. A new file is saved to the vault the same way as
+/// any attachment (in chunks where they're on), then sent from this device.
+/// The largest new file to offer when sharing with a firm: 200 MB where
+/// files go in chunks and the firm reads them (ADR-023 Addendum A2), else
+/// 10 MB.
+int newShareFileMaxBytes(AppState state, String category, ShareKeys? keys) =>
+    (keys?.acceptsStream ?? false) && state.streamFilesFor(category)
+        ? streamFileMaxBytes
+        : attachmentMaxBytes;
+
 Future<(Map<String, String>, List<PartnerShareFileInput>)> openPartnerShare(
     AppState state, PartnerShareSelection sel,
     {PartnerRequestItem? item, bool acceptsStream = false}) async {
@@ -92,6 +103,10 @@ Future<(Map<String, String>, List<PartnerShareFileInput>)> openPartnerShare(
     }
   }
   if (sel.newFiles.isNotEmpty) {
+    // Refused before anything is saved, so nothing is left half done.
+    for (final f in sel.newFiles) {
+      if (f.isLarge && !acceptsStream) throw PartnerFileTooLarge(f.name);
+    }
     final record = await state.createRecord(
       categoryId: sel.category,
       subtype: item?.subtype ?? '',
@@ -101,13 +116,23 @@ Future<(Map<String, String>, List<PartnerShareFileInput>)> openPartnerShare(
       fieldValues: const {},
     );
     for (final f in sel.newFiles) {
-      await state.uploadAttachment(
-        recordId: record.id,
-        bytes: f.bytes,
-        fileName: f.name,
-        mimeType: f.mimeType,
-        kind: f.kind,
-      );
+      await uploadPicked(state,
+          recordId: record.id, category: sel.category, picked: f);
+      if (f.isLarge) {
+        // Read again from this device while it is sent, piece by piece.
+        files.add(PartnerShareFileInput.chunked(
+          name: f.name,
+          mimeType: f.mimeType,
+          kind: f.kind,
+          sizeBytes: f.size,
+          read: (sink) async {
+            await for (final piece in rechunk(f.openStream())) {
+              await sink(piece);
+            }
+          },
+        ));
+        continue;
+      }
       files.add(PartnerShareFileInput(
           name: f.name, mimeType: f.mimeType, kind: f.kind, bytes: f.bytes));
     }
@@ -392,7 +417,10 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
   }
 
   Future<void> _pickNewFile() async {
-    final picked = await pickAttachment(context, title: 'Upload a new file');
+    final picked = await pickAttachment(context,
+        title: 'Upload a new file',
+        maxBytes: newShareFileMaxBytes(
+            context.read<AppState>(), _sel.category, _keys));
     if (picked != null && mounted) setState(() => _sel.newFiles.add(picked));
   }
 

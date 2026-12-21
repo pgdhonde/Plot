@@ -13,6 +13,8 @@ import 'package:tijori/core/api_client.dart';
 import 'package:tijori/core/crypto_service.dart';
 import 'package:tijori/core/secure_store.dart';
 import 'package:tijori/core/stream_cipher.dart';
+import 'package:tijori/models/partner_models.dart';
+import 'package:tijori/screens/partner_share_screen.dart';
 import 'package:tijori/state/app_state.dart';
 import 'package:tijori/widgets/attachment_picker.dart';
 import 'package:tijori/widgets/picked_upload.dart';
@@ -580,6 +582,83 @@ void main() {
       expect(attachMaxBytesFor(app, 'bank'), 10 * _mb);
       app.streamFilesOverride = true;
       expect(attachMaxBytesFor(app, 'property'), 200 * _mb);
+    });
+  });
+
+  // ADR-023 Addendum A2: a file picked right on the share screen (or when
+  // answering a firm's request), not one already in the vault.
+  group('a new file picked while sharing with a firm', () {
+    ShareKeys firm({required bool stream}) => ShareKeys.firm(FirmKey(
+          partnerId: 'p1',
+          publicKey: 'x',
+          version: 1,
+          status: 'confirmed',
+          fileFormats: stream ? const ['whole-v1', 'stream-v1'] : const ['whole-v1'],
+        ));
+
+    test('the size offered follows the firm and the build', () async {
+      final (app, _) = await _signedUp();
+      app.streamFilesOverride = true;
+      expect(newShareFileMaxBytes(app, 'bank', firm(stream: true)), 200 * _mb);
+      expect(newShareFileMaxBytes(app, 'bank', firm(stream: false)), 10 * _mb);
+      expect(newShareFileMaxBytes(app, 'bank', null), 10 * _mb);
+      app.streamFilesOverride = false;
+      expect(newShareFileMaxBytes(app, 'bank', firm(stream: true)), 10 * _mb);
+    });
+
+    test('a large one is saved in chunks, then sent from this device', () async {
+      final (app, s) = await _signedUp();
+      app.streamFilesOverride = true;
+      final data = _data(2 * _mb + 777);
+      final sel = PartnerShareSelection(category: 'bank')
+        ..newFiles.add(_picked(data, large: true));
+      final (_, files) = await openPartnerShare(app, sel, acceptsStream: true);
+
+      // Saved to the vault in chunks, and it opens there.
+      expect(s.starts, hasLength(1));
+      final attId = s.chunks.keys.single;
+      final saved = app.records.last;
+      final items = await app.loadAttachments(saved.id, record: saved);
+      expect(items.single.id, attId);
+      expect(await app.downloadAttachment(items.single), data);
+
+      // Handed to the share as a chunked file read again from the device.
+      final f = files.single;
+      expect(f.isChunked, isTrue);
+      expect(f.sizeBytes, data.length);
+      final out = BytesBuilder();
+      var pieces = 0;
+      await f.read!((piece) async {
+        expect(piece.length, lessThanOrEqualTo(_mb));
+        pieces++;
+        out.add(piece);
+      });
+      expect(out.takeBytes(), data);
+      expect(pieces, streamChunkCount(data.length));
+    });
+
+    test('a large one for a firm that reads only whole files: nothing saved',
+        () async {
+      final (app, s) = await _signedUp();
+      app.streamFilesOverride = true;
+      final before = app.records.length;
+      final sel = PartnerShareSelection(category: 'bank')
+        ..newFiles.add(_picked(_data(11 * _mb), large: true));
+      await expectLater(openPartnerShare(app, sel, acceptsStream: false),
+          throwsA(isA<PartnerFileTooLarge>()));
+      expect(app.records.length, before);
+      expect(s.starts, isEmpty);
+    });
+
+    test('a small one still goes whole', () async {
+      final (app, s) = await _signedUp();
+      app.streamFilesOverride = false;
+      final sel = PartnerShareSelection(category: 'bank')
+        ..newFiles.add(_picked(_data(4000), large: false));
+      final (_, files) = await openPartnerShare(app, sel, acceptsStream: true);
+      expect(files.single.isChunked, isFalse);
+      expect(files.single.bytes, _data(4000));
+      expect(s.starts, isEmpty);
     });
   });
 }

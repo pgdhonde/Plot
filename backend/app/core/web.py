@@ -18,13 +18,16 @@ from fastapi.staticfiles import StaticFiles
 # - style 'unsafe-inline': Flutter sets page styles inline; scripts stay
 #   strict.
 # - blob:/data: images and blob: workers are made in the page itself.
+# - connect blob:: a large file the user picked is read from its blob:
+#   address in pieces (ADR-023). blob: is local to the page; data still
+#   goes only to Tijori's own server ('self').
 CONTENT_SECURITY_POLICY = "; ".join([
     "default-src 'none'",
     "script-src 'self' 'wasm-unsafe-eval'",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
-    "connect-src 'self'",
+    "connect-src 'self' blob:",
     "worker-src 'self' blob:",
     "manifest-src 'self'",
     "media-src 'self' blob:",

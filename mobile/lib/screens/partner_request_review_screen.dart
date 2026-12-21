@@ -159,7 +159,10 @@ class _PartnerRequestReviewScreenState
       });
 
   Future<void> _addFile() async {
-    final picked = await pickAttachment(context, title: 'Upload a document');
+    final picked = await pickAttachment(context,
+        title: 'Upload a document',
+        maxBytes: newShareFileMaxBytes(
+            context.read<AppState>(), _item.category, _keys));
     if (picked == null) return;
     if (!mounted) {
       picked.discard();

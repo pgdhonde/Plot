@@ -31,7 +31,11 @@ def test_every_response_carries_the_security_headers(client):
         assert csp == CONTENT_SECURITY_POLICY
         assert "script-src 'self' 'wasm-unsafe-eval'" in csp
         assert "'unsafe-inline'" not in csp.split("script-src")[1].split(";")[0]
-        assert "frame-ancestors 'none'" in csp and "connect-src 'self'" in csp
+        assert "frame-ancestors 'none'" in csp
+        # Fetches only to Tijori itself, plus the page's own picked files
+        # (blob:); never another site.
+        connect = next(d.strip() for d in csp.split(";") if d.strip().startswith("connect-src"))
+        assert connect == "connect-src 'self' blob:"
         assert "camera=()" in r.headers["Permissions-Policy"]
         assert r.headers["X-Frame-Options"] == "DENY"
         assert r.headers["Cross-Origin-Opener-Policy"] == "same-origin"
