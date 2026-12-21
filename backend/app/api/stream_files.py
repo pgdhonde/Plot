@@ -67,6 +67,15 @@ def cipher_length(size: int, index: int) -> int:
     return plain + TAG
 
 
+def parse_header(value: str) -> bytes:
+    """A base64 Tijori stream v1 header. The server can't check its random
+    parts, only its shape."""
+    header = _decode(value, "stream_header")
+    if len(header) != HEADER_LENGTH or header[:4] != _MAGIC or header[4] != 1 or header[5] != 20:
+        raise HTTPException(status_code=422, detail="not a Tijori stream v1 header")
+    return header
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -127,10 +136,7 @@ def start_upload(
         raise HTTPException(status_code=422, detail="unsupported chunk size")
     if body.size_bytes > stream_files.max_file_bytes():
         raise HTTPException(status_code=413, detail="file too large")
-    header = _decode(body.stream_header, "stream_header")
-    # The server can't check the header's random parts, only its shape.
-    if len(header) != HEADER_LENGTH or header[:4] != _MAGIC or header[4] != 1 or header[5] != 20:
-        raise HTTPException(status_code=422, detail="not a Tijori stream v1 header")
+    header = parse_header(body.stream_header)
     name = _decode(body.name.ciphertext, "name")
     if len(name) > 1024:
         raise HTTPException(status_code=422, detail="file name too long")

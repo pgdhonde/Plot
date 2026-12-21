@@ -1109,6 +1109,10 @@ class Partner(Base):
     renamed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # ADR-023 Addendum A: file formats the firm's software reads, set with
+    # PUT /partner/capabilities. Empty = "whole-v1" only. Firms behind a
+    # portal use the portal's list unless they have their own.
+    file_formats: Mapped[list] = mapped_column(JSON, default=list)
 
     __table_args__ = (
         # One row per Firm-Id per portal, even if two calls race.
@@ -1316,6 +1320,25 @@ class PartnerShareFile(Base):
     name_wraps: Mapped[list | None] = mapped_column(JSON, nullable=True)
     content_wraps: Mapped[list | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    # ADR-023 Addendum A: a file over 10 MB is sealed in chunks
+    # ("stream-v1"); content_ciphertext and content_nonce are then empty and
+    # the chunks are in the file store under storage_key. complete is false
+    # until every chunk has arrived; the share stays "uploading" until then.
+    content_format: Mapped[str] = mapped_column(String(16), default="whole-v1")
+    chunk_size: Mapped[int] = mapped_column(Integer, default=0)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    stream_header: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    storage_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    complete: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class PartnerShareFileChunk(Base):
+    """A chunk of a share file that has arrived (ADR-023 Addendum A)."""
+
+    __tablename__ = "partner_share_file_chunks"
+
+    file_id: Mapped[str] = mapped_column(ForeignKey("partner_share_files.id"), primary_key=True)
+    chunk_index: Mapped[int] = mapped_column(Integer, primary_key=True)
 
 
 class PartnerAccessLog(Base):

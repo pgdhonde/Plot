@@ -16,6 +16,20 @@ deliver them (ADR-017 slice 1).
         "Assessment year=2026-27" "Acknowledgement no.=123456789012345" \
         --file itr-v.pdf --file computation.pdf
 
+    # Say your software reads large files (stream-v1, ADR-023), or show it
+    python tools/partner_send.py capabilities https://staging.tijori.in --stream
+    python tools/partner_send.py capabilities https://staging.tijori.in
+
+    # Download and open a share customers sent you, large files included.
+    # FIRM_KEY_FILE holds your firm private key (32 bytes, raw or hex); it is
+    # only read here, never sent. Behind a portal, add --key-id <staff key id>.
+    python tools/partner_send.py fetch-share https://staging.tijori.in <share id> \
+        FIRM_KEY_FILE --out ./received
+
+    # Write the published large-file test values as chunk files, to test
+    # your own code against (see PARTNER_API.md, "Large files").
+    python tools/partner_send.py test-chunks ./stream-test
+
 Envelope v2 (must match the app's CryptoService exactly):
   per value (a field, a file name, a file content):
     dek          = 32 random bytes
@@ -126,6 +140,240 @@ def seal_file(
     }
 
 
+# ---------------------------------------------------------------------------
+# Reading what customers share with your firm (ADR-017 slice 3, ADR-023 A2)
+# ---------------------------------------------------------------------------
+
+
+def share_context(share_id: str, file_id: str, part: str) -> str:
+    return f"shr:{_e(share_id)}|file:{_e(file_id)}|{_e(part)}"
+
+
+def _public(private: X25519PrivateKey) -> bytes:
+    return private.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+
+def unwrap_v2(wrapped_b64: str, context: str, private: X25519PrivateKey,
+              expected_sender: bytes) -> bytes:
+    """The DEK inside an envelope v2 wrap sealed to [private], checking that
+    the customer's account key sent it. Raises InvalidTag if it was moved
+    from another place or tampered with."""
+    raw = base64.b64decode(wrapped_b64)
+    if len(raw) != 93 or raw[0] != 2:
+        raise ValueError("not an envelope v2 wrap")
+    sender, wnonce, body = raw[1:33], raw[33:45], raw[45:]
+    if sender != expected_sender:
+        raise ValueError("sealed by someone other than this customer")
+    shared = private.exchange(X25519PublicKey.from_public_bytes(sender))
+    kek = HKDF(
+        algorithm=hashes.SHA256(), length=32, salt=b"tijori", info=b"tijori-dek-wrap-v2"
+    ).derive(shared)
+    aad = (f"tijori-v2|wrap|{context}|from:{_b64(sender)}"
+           f"|to:{_b64(_public(private))}").encode()
+    return AESGCM(kek).decrypt(wnonce, body, aad)
+
+
+def _wrapped(sealed: dict, key_id: str | None) -> str:
+    """A firm's own wrap, or, behind a portal, this staff key's wrap."""
+    if sealed.get("wraps"):
+        if key_id is None:
+            raise ValueError("this share is sealed to staff keys: give --key-id")
+        return next(w["wrapped_dek"] for w in sealed["wraps"] if w["key_id"] == key_id)
+    return sealed["wrapped_dek"]
+
+
+def open_v2(sealed: dict, context: str, private: X25519PrivateKey, expected_sender: bytes,
+            key_id: str | None = None) -> bytes:
+    dek = unwrap_v2(_wrapped(sealed, key_id), context, private, expected_sender)
+    return AESGCM(dek).decrypt(base64.b64decode(sealed["nonce"]),
+                               base64.b64decode(sealed["ciphertext"]),
+                               f"tijori-v2|data|{context}".encode())
+
+
+def _safe_name(name: str) -> str:
+    keep = "".join(c if c.isalnum() or c in " ._-()" else "_" for c in name).strip()
+    return keep[:120] or "file"
+
+
+def fetch_share(base: str, share_id: str, key_file: str, out: str,
+                key_id: str | None = None) -> int:
+    """Download a share and open everything in it on this machine. A large
+    file is written to a temporary file chunk by chunk and kept only when
+    every chunk opened and the last one opened as the last."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    import stream_v1  # noqa: PLC0415
+
+    raw = Path(key_file).read_bytes().strip()
+    seed = bytes.fromhex(raw.decode()) if len(raw) == 64 else raw
+    private = X25519PrivateKey.from_private_bytes(seed)
+    folder = Path(out)
+    folder.mkdir(parents=True, exist_ok=True)
+    with _client(base) as client:
+        r = client.get(f"/partner/shares/{share_id}")
+        r.raise_for_status()
+        share = r.json()
+        sender = base64.b64decode(share["customer_public_key"])
+        for f in share["fields"]:
+            value = open_v2(f, f"shr:{_e(share_id)}|fld:{_e(f['field_key'])}", private,
+                            sender, key_id)
+            print(f"{f['field_key']}: {value.decode()}")
+        for f in share["files"]:
+            fid = f["id"]
+            name = _safe_name(open_v2(f["name"], share_context(share_id, fid, "name"),
+                                      private, sender, key_id).decode())
+            target = folder / name
+            context = share_context(share_id, fid, "content")
+            if f.get("content_format", "whole-v1") == "whole-v1":
+                c = client.get(f"/partner/shares/{share_id}/files/{fid}")
+                c.raise_for_status()
+                target.write_bytes(open_v2(c.json()["content"], context, private, sender,
+                                           key_id))
+            else:
+                dek = unwrap_v2(_wrapped(f["content_key"], key_id), context, private, sender)
+                header = base64.b64decode(f["stream_header"])
+                partial = target.with_name(target.name + ".part")
+                try:
+                    with partial.open("wb") as w:
+                        for piece in stream_v1.open_stream_chunks(
+                                dek, context, header,
+                                (_chunk(client, share_id, fid, i)
+                                 for i in range(f["chunk_count"])),
+                                f["chunk_count"]):
+                            w.write(piece)
+                    partial.replace(target)
+                except BaseException:
+                    # Never keep part of a file (PARTNER_API.md, "Large files").
+                    partial.unlink(missing_ok=True)
+                    raise
+            print(f"{target}  ({f['size_bytes']} bytes, {f.get('content_format', 'whole-v1')})")
+    return 0
+
+
+def _chunk(client, share_id: str, file_id: str, index: int) -> bytes:
+    import time  # noqa: PLC0415
+
+    for attempt in range(6):
+        r = client.get(f"/partner/shares/{share_id}/files/{file_id}/chunks/{index}")
+        if r.status_code == 429 or r.status_code >= 500:
+            time.sleep(float(r.headers.get("Retry-After", 2 ** attempt)))
+            continue
+        r.raise_for_status()
+        return r.content
+    r.raise_for_status()
+    return r.content
+
+
+def capabilities(base: str, stream: bool) -> int:
+    with _client(base) as client:
+        if stream:
+            r = client.put("/partner/capabilities",
+                           json={"file_formats": ["whole-v1", "stream-v1"]})
+        else:
+            r = client.get("/partner/capabilities")
+        r.raise_for_status()
+        print(r.json())
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Published test values for large shared files (PARTNER_API.md)
+# ---------------------------------------------------------------------------
+
+# The same keys as the other sharing test values.
+TEST_FIRM_PRIVATE = bytes(range(0x64, 0x84))
+TEST_CUSTOMER_PRIVATE = bytes([0x11]) * 32
+TEST_SHARE_ID = "fedcba9876543210fedcba9876543210"
+TEST_FILE_ID = "0123456789abcdef0123456789abcdef"
+TEST_DEK = bytes([0x08]) * 32
+TEST_WRAP_NONCE = bytes([0x0A]) * 12
+TEST_SALT = bytes([0x0C]) * 32
+TEST_PREFIX = bytes([0x0D]) * 7
+TEST_SIZES = (13, 2 * (1 << 20) + 100)
+
+
+def vector_plain(size: int) -> bytes:
+    """Plain byte i = (i * 7 + 3) & 0xFF, as in the other stream test values."""
+    return bytes(((i * 7 + 3) & 0xFF) for i in range(size))
+
+
+def share_test_values() -> dict:
+    """The large-file test values: a file shared to the firm test key. Small
+    chunks are given in full; 1 MiB chunks by their SHA-256 (write them with
+    `test-chunks`)."""
+    import hashlib  # noqa: PLC0415
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    import stream_v1  # noqa: PLC0415
+
+    firm_public = _public(X25519PrivateKey.from_private_bytes(TEST_FIRM_PRIVATE))
+    context = share_context(TEST_SHARE_ID, TEST_FILE_ID, "content")
+    wrapped = seal_v2(b"", context, firm_public, ephemeral_seed=TEST_CUSTOMER_PRIVATE,
+                      dek=TEST_DEK, nonce=bytes(12), wrap_nonce=TEST_WRAP_NONCE)["wrapped_dek"]
+    cases = []
+    for size in TEST_SIZES:
+        header, chunks = stream_v1.seal_stream(TEST_DEK, context, vector_plain(size),
+                                               salt=TEST_SALT, prefix=TEST_PREFIX)
+        case = {
+            "size": size,
+            "chunk_count": len(chunks),
+            "chunk_lengths": [len(c) for c in chunks],
+            "chunk_sha256": [hashlib.sha256(c).hexdigest() for c in chunks],
+            "plain_sha256": hashlib.sha256(vector_plain(size)).hexdigest(),
+        }
+        if size < 1024:
+            case["chunks_b64"] = [_b64(c) for c in chunks]
+        cases.append(case)
+    return {
+        "about": ("Large shared file test values (ADR-023 Addendum A2, PARTNER_API.md "
+                  "'Large files'). Plain byte i = (i*7+3) & 0xFF. Made by "
+                  "tools/partner_send.py share_test_values(); checked by "
+                  "tests/test_partner_stream_vectors.py and "
+                  "mobile/test/partners_stream_shares_test.dart."),
+        "firm_private_key_hex": TEST_FIRM_PRIVATE.hex(),
+        "firm_public_key": _b64(firm_public),
+        "customer_public_key": _b64(_public(
+            X25519PrivateKey.from_private_bytes(TEST_CUSTOMER_PRIVATE))),
+        "share_id": TEST_SHARE_ID,
+        "file_id": TEST_FILE_ID,
+        "context": context,
+        "content_key": {"wrapped_dek": wrapped},
+        "dek_hex": TEST_DEK.hex(),
+        "stream_header": _b64(header),
+        "cases": cases,
+        "must_fail": [
+            "chunks 0 and 1 swapped",
+            "the last chunk left out",
+            "the context with another file id",
+            "the last chunk opened without the last flag",
+        ],
+    }
+
+
+def write_test_chunks(out: str) -> int:
+    """Write each test case's sealed chunks as files (case<size>/<n>.bin)."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    import stream_v1  # noqa: PLC0415
+
+    values = share_test_values()
+    for case in values["cases"]:
+        _, chunks = stream_v1.seal_stream(TEST_DEK, values["context"], vector_plain(case["size"]),
+                                          salt=TEST_SALT, prefix=TEST_PREFIX)
+        folder = Path(out) / f"case{case['size']}"
+        folder.mkdir(parents=True, exist_ok=True)
+        for i, c in enumerate(chunks):
+            (folder / f"{i}.bin").write_bytes(c)
+    (Path(out) / "values.json").write_text(json_dumps(values))
+    print(f"wrote {out}")
+    return 0
+
+
+def json_dumps(value) -> str:
+    import json  # noqa: PLC0415
+
+    return json.dumps(value, indent=2) + "\n"
+
+
 def _client(base: str):
     import httpx  # noqa: PLC0415
 
@@ -192,6 +440,17 @@ def main(argv: list[str]) -> int:
         return connect(argv[1], argv[2])
     if len(argv) >= 2 and argv[0] == "categories":
         return categories(argv[1])
+    if len(argv) >= 2 and argv[0] == "capabilities":
+        return capabilities(argv[1], "--stream" in argv[2:])
+    if len(argv) >= 4 and argv[0] == "fetch-share":
+        rest = argv[1:]
+        opts = {rest[i]: rest[i + 1] for i in range(len(rest) - 1)
+                if rest[i] in ("--out", "--key-id")}
+        base, share_id, key_file = rest[:3]
+        return fetch_share(base, share_id, key_file, opts.get("--out", "."),
+                           opts.get("--key-id"))
+    if len(argv) >= 2 and argv[0] == "test-chunks":
+        return write_test_chunks(argv[1])
     if len(argv) >= 6 and argv[0] == "send":
         rest = argv[1:]
         files = [rest[i + 1] for i, a in enumerate(rest) if a == "--file" and i + 1 < len(rest)]

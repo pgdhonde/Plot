@@ -111,6 +111,50 @@ def _decode(value: str, what: str) -> bytes:
 # =============================================================================
 
 
+def _partner_for_call(
+    request: Request,
+    key: str | None,
+    firm_headers: tuple[str | None, str | None, str | None],
+    db: Session,
+    *,
+    chunks: bool,
+) -> Partner:
+    """The partner (or, for a portal, the firm) acting on this call. Chunk
+    calls (ADR-023 Addendum A4) are counted in their own, larger buckets so
+    that one 200 MB file doesn't use up the firm's 60 calls a minute; key
+    checks and the failed-key limit are the same for both."""
+    client_ip = request.client.host if request.client else "unknown"
+    # Throttle by IP before touching the DB. A portal carries many firms, so
+    # the ceiling is the portal's allowance; failed keys from one IP keep the
+    # old, lower limit, so key guessing stays expensive.
+    if chunks:
+        limiter.hit(f"partner-chunk-ip:{client_ip}", settings.partner_chunks_per_minute * 2)
+    else:
+        limiter.hit(f"partner-ip:{client_ip}", max(
+            settings.partner_rate_limit_per_minute * 2,
+            settings.partner_portal_rate_limit_per_minute,
+        ))
+    partner, prefix = authenticate_partner(db, key)
+    if partner is None:
+        record_event(db, None, "partner.auth_failed", {"key_prefix": prefix, "ip": client_ip})
+        limiter.hit(f"partner-ip-failed:{client_ip}", settings.partner_rate_limit_per_minute * 2)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid partner key")
+    bucket, per_minute = (("partner-chunk", settings.partner_chunks_per_minute) if chunks
+                          else ("partner", settings.partner_rate_limit_per_minute))
+    if not partner_firms.is_portal(partner):
+        if any(h is not None for h in firm_headers):
+            raise HTTPException(status_code=400, detail="firm headers are only for portals")
+        limiter.hit(f"{bucket}:{partner.id}", per_minute)
+        return partner
+    if not partner_firms.firms_on():
+        raise HTTPException(status_code=400, detail="firms behind a portal are not switched on")
+    if not chunks:
+        limiter.hit(f"portal:{partner.id}", settings.partner_portal_rate_limit_per_minute)
+    firm = partner_firms.resolve_firm(db, partner, *firm_headers)
+    limiter.hit(f"{bucket}:{firm.id}", per_minute)
+    return firm
+
+
 def get_partner(
     request: Request,
     x_tijori_partner_key: str | None = Header(default=None),
@@ -122,31 +166,23 @@ def get_partner(
     """The partner acting on this call. For a portal (ADR-017 slice 4) it is
     the firm named in the firm headers, so everything after this is scoped
     to that firm."""
-    client_ip = request.client.host if request.client else "unknown"
-    # Throttle by IP before touching the DB. A portal carries many firms, so
-    # the ceiling is the portal's allowance; failed keys from one IP keep the
-    # old, lower limit, so key guessing stays expensive.
-    limiter.hit(f"partner-ip:{client_ip}", max(
-        settings.partner_rate_limit_per_minute * 2,
-        settings.partner_portal_rate_limit_per_minute,
-    ))
-    partner, prefix = authenticate_partner(db, x_tijori_partner_key)
-    if partner is None:
-        record_event(db, None, "partner.auth_failed", {"key_prefix": prefix, "ip": client_ip})
-        limiter.hit(f"partner-ip-failed:{client_ip}", settings.partner_rate_limit_per_minute * 2)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid partner key")
-    firm_headers = (x_tijori_firm_id, x_tijori_firm_name, x_tijori_firm_type)
-    if not partner_firms.is_portal(partner):
-        if any(h is not None for h in firm_headers):
-            raise HTTPException(status_code=400, detail="firm headers are only for portals")
-        limiter.hit(f"partner:{partner.id}", settings.partner_rate_limit_per_minute)
-        return partner
-    if not partner_firms.firms_on():
-        raise HTTPException(status_code=400, detail="firms behind a portal are not switched on")
-    limiter.hit(f"portal:{partner.id}", settings.partner_portal_rate_limit_per_minute)
-    firm = partner_firms.resolve_firm(db, partner, *firm_headers)
-    limiter.hit(f"partner:{firm.id}", settings.partner_rate_limit_per_minute)
-    return firm
+    return _partner_for_call(
+        request, x_tijori_partner_key,
+        (x_tijori_firm_id, x_tijori_firm_name, x_tijori_firm_type), db, chunks=False)
+
+
+def get_partner_for_chunks(
+    request: Request,
+    x_tijori_partner_key: str | None = Header(default=None),
+    x_tijori_firm_id: str | None = Header(default=None),
+    x_tijori_firm_name: str | None = Header(default=None),
+    x_tijori_firm_type: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> Partner:
+    """As get_partner, for chunk downloads and uploads (ADR-023 A4)."""
+    return _partner_for_call(
+        request, x_tijori_partner_key,
+        (x_tijori_firm_id, x_tijori_firm_name, x_tijori_firm_type), db, chunks=True)
 
 
 def slice1_on() -> bool:

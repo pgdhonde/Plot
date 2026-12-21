@@ -1,0 +1,51 @@
+{
+  "about": "Large shared file test values (ADR-023 Addendum A2, PARTNER_API.md 'Large files'). Plain byte i = (i*7+3) & 0xFF. Made by tools/partner_send.py share_test_values(); checked by tests/test_partner_stream_vectors.py and mobile/test/partners_stream_shares_test.dart.",
+  "firm_private_key_hex": "6465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80818283",
+  "firm_public_key": "fZwkMWU5glwYluV/KBl3Rnk85gy+461H2p0HuF+lXio=",
+  "customer_public_key": "e06Qm75//kTEZaIgA31gjuNYl9Me+XLwf3SJLLD3PxM=",
+  "share_id": "fedcba9876543210fedcba9876543210",
+  "file_id": "0123456789abcdef0123456789abcdef",
+  "context": "shr:fedcba9876543210fedcba9876543210|file:0123456789abcdef0123456789abcdef|content",
+  "content_key": {
+    "wrapped_dek": "AntOkJu+f/5ExGWiIAN9YI7jWJfTHvly8H90iSyw9z8TCgoKCgoKCgoKCgoK1JCfHEHyb7g5dfNhlJ8IuvNS/m6uQ1aw4ABIzRvmNYuN6PfXEp13WieA7FtxsmFj"
+  },
+  "dek_hex": "0808080808080808080808080808080808080808080808080808080808080808",
+  "stream_header": "VEpTMQEUDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNDQ0NDQ0N",
+  "cases": [
+    {
+      "size": 13,
+      "chunk_count": 1,
+      "chunk_lengths": [
+        29
+      ],
+      "chunk_sha256": [
+        "cc338a4814d04bcec6e44b8636b190af5d2924bc6329f092d0ee20980d1faab2"
+      ],
+      "plain_sha256": "da92597518961b4c9909e090fcb1e11200e76b57a936ad0c54b2c431f9058ec3",
+      "chunks_b64": [
+        "fQh6B8euchCB14zI4DAYjbfC3RMN1J2gwy33q84="
+      ]
+    },
+    {
+      "size": 2097252,
+      "chunk_count": 3,
+      "chunk_lengths": [
+        1048592,
+        1048592,
+        116
+      ],
+      "chunk_sha256": [
+        "1051e94feaf6c1b2469ef3bfc166846102829148dece7adb771b561882b06cd4",
+        "6a46a7328e3d25868d52f315def3567eb305b95b556547ec678d164208a575df",
+        "ee5a2f99946d0e25e05def639cc976deff0732ef8e3325293e1573910285b1d7"
+      ],
+      "plain_sha256": "86444a76243f4b755f7c834e2d4b4f22857ab0ae9bc931c18203b45279973d5e"
+    }
+  ],
+  "must_fail": [
+    "chunks 0 and 1 swapped",
+    "the last chunk left out",
+    "the context with another file id",
+    "the last chunk opened without the last flag"
+  ]
+}

@@ -49,23 +49,17 @@ String _fieldLabel(String title, String field, Set<String> used) {
   return label;
 }
 
-/// A ticked file is over 10 MB: firms can't receive files that large yet
-/// (ADR-023). Nothing was sent.
-class PartnerFileTooLarge implements Exception {
-  const PartnerFileTooLarge(this.name);
-  final String name;
-
-  String get message => '"$name" is over 10 MB. Files that large can\'t be '
-      'shared with a firm yet. Untick it and try again.';
-}
-
 /// Opens what [sel] holds on this phone, ready for
 /// [AppState.shareWithPartner]. New files are saved to the vault first, in
 /// a new record named after [item]'s sub-type (record titles aren't
 /// encrypted, so the firm's item name, sealed to this phone, isn't used).
+///
+/// A file over 10 MB goes in chunks (ADR-023 Addendum A2) when the firm
+/// reads them ([acceptsStream]); it is then opened piece by piece while it
+/// is sent, never whole.
 Future<(Map<String, String>, List<PartnerShareFileInput>)> openPartnerShare(
     AppState state, PartnerShareSelection sel,
-    {PartnerRequestItem? item}) async {
+    {PartnerRequestItem? item, bool acceptsStream = false}) async {
   final fields = <String, String>{};
   final used = <String>{};
   final files = <PartnerShareFileInput>[];
@@ -76,9 +70,19 @@ Future<(Map<String, String>, List<PartnerShareFileInput>)> openPartnerShare(
       fields[_fieldLabel(r.title, key, used)] = value;
     }
     for (final a in sel.files[r.id] ?? const <AttachmentItem>[]) {
-      // Firms read whole files up to 10 MB only (ADR-023 decision 12): a
-      // larger chunked file can't go to a firm yet.
-      if (a.sizeBytes > attachmentMaxBytes) throw PartnerFileTooLarge(a.name);
+      if (a.sizeBytes > attachmentMaxBytes) {
+        // Whole files go up to 10 MB; larger ones only in chunks, to a firm
+        // that reads them.
+        if (!acceptsStream || !a.isStream) throw PartnerFileTooLarge(a.name);
+        files.add(PartnerShareFileInput.chunked(
+          name: a.name,
+          mimeType: a.mimeType,
+          kind: a.kind,
+          sizeBytes: a.sizeBytes,
+          read: (sink) => state.downloadStreamAttachment(a, sink),
+        ));
+        continue;
+      }
       files.add(PartnerShareFileInput(
         name: a.name,
         mimeType: a.mimeType,
@@ -445,7 +449,8 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
     setState(() => _sharing = true);
     try {
       final (fields, files) =
-          await openPartnerShare(state, _sel, item: widget.item);
+          await openPartnerShare(state, _sel,
+              item: widget.item, acceptsStream: _keys!.acceptsStream);
       await state.shareWithPartner(
         firmKey: _keys!.firm,
         staffKeys: _keys!.staff,

@@ -256,7 +256,8 @@ class _PartnerRequestReviewScreenState
         await state.declinePartnerRequest(_r.id, itemIds: [_item.id]);
       } else {
         final (fields, files) =
-            await openPartnerShare(state, _pick!, item: _item);
+            await openPartnerShare(state, _pick!,
+                item: _item, acceptsStream: _keys!.acceptsStream);
         await state.shareWithPartner(
           firmKey: _keys!.firm,
           staffKeys: _keys!.staff,

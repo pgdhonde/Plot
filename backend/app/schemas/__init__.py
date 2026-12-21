@@ -1292,6 +1292,22 @@ class PartnerKeyOut(BaseModel):
 
 class FirmKeyOut(PartnerKeyOut):
     partner_id: str
+    # ADR-023 Addendum A1: the file formats the firm reads. Without
+    # "stream-v1" only files of 10 MB or less can be shared with it.
+    file_formats: list[str] = ["whole-v1"]
+
+
+PartnerFileFormat = Literal["whole-v1", "stream-v1"]
+
+
+class PartnerCapabilitiesIn(BaseModel):
+    """ADR-023 Addendum A1: what the firm's software can read."""
+
+    file_formats: list[PartnerFileFormat] = Field(min_length=1, max_length=2)
+
+
+class PartnerCapabilitiesOut(BaseModel):
+    file_formats: list[str]
 
 
 class StaffKeyOut(BaseModel):
@@ -1313,6 +1329,8 @@ class StaffKeysOut(BaseModel):
     # For the customer: true when no staff is assigned to them yet and
     # [keys] is the firm head's key alone (ADR-017 slice 4).
     to_head: bool = False
+    # ADR-023 Addendum A1, as in FirmKeyOut.
+    file_formats: list[str] = ["whole-v1"]
 
 
 class StaffAssignIn(BaseModel):
@@ -1453,6 +1471,38 @@ class ShareFileIn(BaseModel):
     content: ShareSealed
 
 
+class ShareKeyIn(BaseModel):
+    """The key of a chunked share file: wrapped to the firm key
+    (wrapped_dek), or for a firm behind a portal to each staff key (wraps)."""
+
+    wrapped_dek: str = Field(default="", max_length=512)
+    wraps: list[StaffWrap] = Field(default_factory=list, max_length=20)
+
+
+class ShareStreamFileIn(BaseModel):
+    """Start sending a share file in chunks (ADR-023 Addendum A2). The
+    chunks follow as raw bytes; the file counts as received only when all
+    have arrived."""
+
+    id: ClientId
+    kind: str = Field(default="document", max_length=32)
+    mime_type: str = Field(max_length=100)
+    size_bytes: int = Field(ge=0)
+    name: ShareSealed
+    content_key: ShareKeyIn
+    stream_header: str = Field(min_length=1, max_length=128)
+    chunk_size: int
+
+
+class ShareStreamFileOut(BaseModel):
+    file_id: str
+    chunk_size: int
+    chunk_count: int
+    # Chunk numbers already received (for resuming).
+    received: list[int]
+    complete: bool
+
+
 class ShareRevokeIn(BaseModel):
     notice_version: str = Field(min_length=1, max_length=32)
     notice_hash: str | None = Field(default=None, max_length=64)
@@ -1501,6 +1551,14 @@ class PartnerShareFileOut(BaseModel):
     mime_type: str
     size_bytes: int
     name: dict
+    # ADR-023 Addendum A2. "stream-v1": fetch the chunks from
+    # /partner/shares/{id}/files/{file id}/chunks/{n}; content_key is
+    # {wrapped_dek} or {wraps}, and stream_header is the base64 header.
+    content_format: str = "whole-v1"
+    chunk_size: int = 0
+    chunk_count: int = 0
+    stream_header: str = ""
+    content_key: dict | None = None
 
 
 class PartnerShareOut(PartnerShareSummaryOut):
@@ -1517,4 +1575,10 @@ class PartnerShareOut(PartnerShareSummaryOut):
 
 class PartnerShareFileContentOut(BaseModel):
     id: str
-    content: dict
+    # None for a "stream-v1" file (its content is in chunks).
+    content: dict | None
+    content_format: str = "whole-v1"
+    chunk_size: int = 0
+    chunk_count: int = 0
+    stream_header: str = ""
+    content_key: dict | None = None

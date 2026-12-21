@@ -102,6 +102,8 @@ ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("key_url", "VARCHAR(300) NOT NULL DEFAULT ''"),
         ("previous_name", "VARCHAR(100) NOT NULL DEFAULT ''"),
         ("renamed_at", "DATETIME"),
+        # ADR-023 Addendum A.
+        ("file_formats", "JSON NOT NULL DEFAULT '[]'"),
     ],
     # ADR-017 slice 4: shares sealed to each staff key of a portal firm.
     "partner_shares": [
@@ -110,6 +112,13 @@ ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
     "partner_share_files": [
         ("name_wraps", "JSON"),
         ("content_wraps", "JSON"),
+        # ADR-023 Addendum A: share files in chunks.
+        ("content_format", "VARCHAR(16) NOT NULL DEFAULT 'whole-v1'"),
+        ("chunk_size", "INTEGER NOT NULL DEFAULT 0"),
+        ("chunk_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("stream_header", "BLOB"),
+        ("storage_key", "VARCHAR(80)"),
+        ("complete", "BOOLEAN NOT NULL DEFAULT TRUE"),
     ],
     # ADR-017 slice 4: the staff a firm assigned to each customer.
     "partner_connections": [
@@ -138,6 +147,8 @@ ADDED_INDEXES = [
 DROPPED_INDEXES = ["uq_partners_parent_external", "ix_partners_parent_id"]
 
 ADDED_TABLES = [
+    # ADR-023 Addendum A (refers to partner_share_files, which stays).
+    "partner_share_file_chunks",
     # ADR-023 (chunks first: they refer to sessions).
     "upload_session_chunks",
     "upload_sessions",

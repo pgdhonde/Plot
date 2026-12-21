@@ -19,11 +19,13 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.models import (
+    Partner,
     PartnerAccessLog,
     PartnerRequest,
     PartnerShare,
     PartnerShareFile,
 )
+from app.services import stream_files
 from app.services.audit import record_event
 from app.services.category_codes import CODES
 from app.services.partner_inbox import aware, now
@@ -51,13 +53,49 @@ def erase_share(db: Session, share: PartnerShare, new_status: str) -> None:
     share.ended_at = now()
     share.fields = []
     share.note = None
-    db.execute(delete(PartnerShareFile).where(PartnerShareFile.share_id == share.id))
+    stream_files.delete_share_files(db, [share.id])
 
 
 def files_received(db: Session, share_id: str) -> int:
+    """Files fully arrived (a chunked one counts once every chunk has)."""
+    return len(db.scalars(
+        select(PartnerShareFile.id).where(PartnerShareFile.share_id == share_id,
+                                          PartnerShareFile.complete.is_(True))
+    ).all())
+
+
+def files_started(db: Session, share_id: str) -> int:
+    """Files in the share, finished or still arriving in chunks."""
     return len(db.scalars(
         select(PartnerShareFile.id).where(PartnerShareFile.share_id == share_id)
     ).all())
+
+
+def bytes_in_share(db: Session, share_id: str) -> int:
+    """Declared size of every file in the share, finished or not."""
+    return sum(db.scalars(
+        select(PartnerShareFile.size_bytes).where(PartnerShareFile.share_id == share_id)
+    ).all())
+
+
+def max_share_bytes() -> int:
+    """ADR-023 Addendum A2: all files of one share together."""
+    return get_settings().share_max_mb * 1024 * 1024
+
+
+WHOLE_V1 = "whole-v1"
+STREAM_V1 = "stream-v1"
+
+
+def file_formats(db: Session, partner: Partner) -> list[str]:
+    """What the firm's software reads (ADR-023 Addendum A1): its own list,
+    else, for a firm behind a portal, the portal's; whole files only when
+    neither declared anything."""
+    formats = list(partner.file_formats or [])
+    if not formats and partner.parent_id:
+        portal = db.get(Partner, partner.parent_id)
+        formats = list(portal.file_formats or []) if portal else []
+    return formats or [WHOLE_V1]
 
 
 def request_status(req: PartnerRequest) -> str:
@@ -194,7 +232,7 @@ def purge_history(db: Session, at: datetime | None = None) -> int:
     )).all()
     for s in old_shares:
         db.execute(delete(PartnerAccessLog).where(PartnerAccessLog.share_id == s.id))
-        db.execute(delete(PartnerShareFile).where(PartnerShareFile.share_id == s.id))
+        stream_files.delete_share_files(db, [s.id])
         db.delete(s)
     db.flush()
     still_linked = set(db.scalars(
@@ -216,7 +254,7 @@ def on_account_deleted(db: Session, user_id: str) -> None:
     """Everything the customer shared or was asked for. Does not commit."""
     share_ids = select(PartnerShare.id).where(PartnerShare.user_id == user_id)
     db.execute(delete(PartnerAccessLog).where(PartnerAccessLog.share_id.in_(share_ids)))
-    db.execute(delete(PartnerShareFile).where(PartnerShareFile.share_id.in_(share_ids)))
+    stream_files.delete_share_files(db, share_ids)
     db.execute(delete(PartnerShare).where(PartnerShare.user_id == user_id))
     db.execute(delete(PartnerRequest).where(PartnerRequest.user_id == user_id))
 

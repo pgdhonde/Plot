@@ -18,6 +18,8 @@ from sqlalchemy.sql import Select
 
 from app.core.config import get_settings
 from app.models import (
+    PartnerShareFile,
+    PartnerShareFileChunk,
     RecordAttachment,
     StoredFileDeletion,
     UploadSession,
@@ -62,6 +64,20 @@ def queue_attachment_chunks(db: Session, attachment_ids: Iterable[str] | Select)
             RecordAttachment.storage_key.is_not(None),
         )
     ))
+
+
+def delete_share_files(db: Session, share_ids: Iterable[str] | Select) -> None:
+    """Delete the files of these partner shares, queueing the chunks of any
+    sent in chunks (ADR-023 Addendum A). Does not commit."""
+    file_ids = select(PartnerShareFile.id).where(PartnerShareFile.share_id.in_(share_ids))
+    _queue(db, db.scalars(
+        select(PartnerShareFile.storage_key).where(
+            PartnerShareFile.share_id.in_(share_ids),
+            PartnerShareFile.storage_key.is_not(None),
+        )
+    ))
+    db.execute(delete(PartnerShareFileChunk).where(PartnerShareFileChunk.file_id.in_(file_ids)))
+    db.execute(delete(PartnerShareFile).where(PartnerShareFile.share_id.in_(share_ids)))
 
 
 def drop_sessions(db: Session, session_ids: Iterable[str] | Select) -> None:
@@ -114,7 +130,9 @@ def run_upkeep(db: Session) -> dict[str, int]:
     stored = store.keys(db)
     known = set(db.scalars(
         select(RecordAttachment.storage_key).where(RecordAttachment.storage_key.is_not(None))
-    )) | set(db.scalars(select(UploadSession.storage_key)))
+    )) | set(db.scalars(select(UploadSession.storage_key))) | set(db.scalars(
+        select(PartnerShareFile.storage_key).where(PartnerShareFile.storage_key.is_not(None))
+    ))
     orphans = 0
     for key in stored - known:
         store.delete_all(db, key)

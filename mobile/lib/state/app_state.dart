@@ -5207,6 +5207,11 @@ SecretKey? _userRootKey;// ignore: unused_field
     final String partnerId;
     final Map<String, dynamic> keyPart;
     final Future<Map<String, dynamic>> Function(List<int>, String) seal;
+    // A file over 10 MB (ADR-023 Addendum A2): a fresh key for the chunks,
+    // wrapped to the same readers as [seal] wraps to.
+    final Future<({StreamSealer sealer, Map<String, dynamic> contentKey})>
+            Function(String)
+        startStream;
     if (firmKey != null) {
       if (await checkFirmKey(firmKey) != FirmKeyCheck.ready) {
         throw StateError("This partner's key isn't ready or has changed.");
@@ -5226,6 +5231,11 @@ SecretKey? _userRootKey;// ignore: unused_field
             senderKeyPair: keyPair,
           ))
               .toJson();
+      startStream = (context) async {
+        final s = await crypto.startStreamFile(
+            context: context, recipientPublicKey: firm, senderKeyPair: keyPair);
+        return (sealer: s.sealer, contentKey: {'wrapped_dek': s.wrappedDek});
+      };
     } else {
       final staff = staffKeys!;
       if (await checkStaffKeys(staff) != FirmKeyCheck.ready) {
@@ -5251,6 +5261,19 @@ SecretKey? _userRootKey;// ignore: unused_field
             senderKeyPair: keyPair,
           ))
               .toJson();
+      startStream = (context) async {
+        final s = await crypto.startStreamFileToMany(
+            context: context, recipients: readers, senderKeyPair: keyPair);
+        return (
+          sealer: s.sealer,
+          contentKey: <String, dynamic>{
+            'wraps': [
+              for (final e in s.wraps.entries)
+                {'key_id': e.key, 'wrapped_dek': e.value},
+            ],
+          },
+        );
+      };
     }
 
     final res = await api.post('/me/partner-shares', {
@@ -5280,19 +5303,101 @@ SecretKey? _userRootKey;// ignore: unused_field
     var info = PartnerShareInfo.fromJson(res);
     for (final f in files) {
       final fileId = _newId();
+      final name = await seal(
+          utf8.encode(f.name), SealContext.shareFile(shareId, fileId, 'name'));
+      if (f.isChunked) {
+        info = await _sendChunkedShareFile(
+          shareId: shareId,
+          fileId: fileId,
+          file: f,
+          name: name,
+          start: await startStream(
+              SealContext.shareFile(shareId, fileId, 'content')),
+        );
+        continue;
+      }
       final out = await api.post('/me/partner-shares/$shareId/files', {
         'id': fileId,
         'kind': f.kind,
         'mime_type': f.mimeType,
-        'size_bytes': f.bytes.length,
-        'name': await seal(utf8.encode(f.name),
-            SealContext.shareFile(shareId, fileId, 'name')),
+        'size_bytes': f.sizeBytes,
+        'name': name,
         'content': await seal(
-            f.bytes, SealContext.shareFile(shareId, fileId, 'content')),
+            f.bytes!, SealContext.shareFile(shareId, fileId, 'content')),
       }) as Map<String, dynamic>;
       info = PartnerShareInfo.fromJson(out);
     }
     return info;
+  }
+
+  /// Sends one share file over 10 MB in chunks (ADR-023 Addendum A2): each
+  /// 1 MiB piece of the customer's file is opened on this phone, sealed
+  /// again under the share's own context with the new key in [start], and
+  /// uploaded before the next is read, so the whole file is never in
+  /// memory. A dropped chunk is sent again. If anything fails the share
+  /// stays unfinished; the firm never sees it and the server drops it.
+  Future<PartnerShareInfo> _sendChunkedShareFile({
+    required String shareId,
+    required String fileId,
+    required PartnerShareFileInput file,
+    required Map<String, dynamic> name,
+    required ({StreamSealer sealer, Map<String, dynamic> contentKey}) start,
+  }) async {
+    final size = file.sizeBytes;
+    if (size > streamFileMaxBytes) {
+      throw StateError('Files must be 200 MB or smaller');
+    }
+    try {
+      await api.post('/me/partner-shares/$shareId/files/uploads', {
+        'id': fileId,
+        'kind': file.kind,
+        'mime_type': file.mimeType,
+        'size_bytes': size,
+        'name': name,
+        'content_key': start.contentKey,
+        'stream_header': base64Encode(start.sealer.header),
+        'chunk_size': streamChunkSize,
+      });
+    } on ApiException catch (e) {
+      // Chunked files are off on the server (404) or the firm doesn't read
+      // them (409).
+      if (e.statusCode == 404 || e.statusCode == 409) {
+        throw PartnerFileTooLarge(file.name);
+      }
+      rethrow;
+    }
+    final base = '/me/partner-shares/$shareId/files/$fileId';
+    final count = streamChunkCount(size);
+    var index = 0;
+    Future<void> send(Uint8List piece) async {
+      if (index >= count || piece.length != streamPlainChunkLength(size, index)) {
+        throw StateError('The file changed while reading');
+      }
+      final sealed =
+          await start.sealer.sealNext(piece, last: index == count - 1);
+      final n = index;
+      await _withRetries(() => api.putBytes('$base/chunks/$n', sealed));
+      index++;
+    }
+
+    // The pieces come as the vault file's own chunks; cut them again to
+    // exactly 1 MiB in case a source ever differs.
+    var pending = BytesBuilder(copy: false);
+    await file.read!((piece) async {
+      pending.add(piece);
+      while (pending.length >= streamChunkSize) {
+        final all = pending.takeBytes();
+        pending = BytesBuilder(copy: false)
+          ..add(Uint8List.sublistView(all, streamChunkSize));
+        await send(Uint8List.sublistView(all, 0, streamChunkSize));
+      }
+    });
+    if (pending.length > 0) await send(pending.takeBytes());
+    if (index != count || !start.sealer.finished) {
+      throw StateError('The file changed while reading');
+    }
+    final res = await _withRetries(() => api.post('$base/complete'));
+    return PartnerShareInfo.fromJson(res as Map<String, dynamic>);
   }
 
   /// Everything shared with firms, newest first, with each access log.

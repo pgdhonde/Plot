@@ -1,6 +1,8 @@
 /// Partners (ADR-017 slice 1): firms that ask to connect and send documents.
 library;
 
+import 'dart:typed_data';
+
 /// The notice on the "Connect with this partner?" screen. Its SHA-256 is
 /// recorded with the customer's answer (consent ledger, ADR-015); the server
 /// knows the same fingerprint (NOTICES["partner_connect"]). Changing a single
@@ -193,11 +195,18 @@ class FirmKey {
     required this.publicKey,
     required this.version,
     required this.status,
+    this.fileFormats = const ['whole-v1'],
   });
 
   final String partnerId;
   final String? publicKey;
   final int version;
+
+  /// What the firm's software reads (ADR-023 Addendum A1).
+  final List<String> fileFormats;
+
+  /// The firm reads files sent in chunks, so files over 10 MB can go.
+  bool get acceptsStream => fileFormats.contains('stream-v1');
 
   /// none, unconfirmed or confirmed. Only a confirmed key can be shared to.
   final String status;
@@ -212,8 +221,13 @@ class FirmKey {
         publicKey: j['public_key'] as String?,
         version: (j['key_version'] ?? 0) as int,
         status: (j['status'] ?? 'none') as String,
+        fileFormats: _formats(j['file_formats']),
       );
 }
+
+List<String> _formats(Object? raw) => raw is List
+    ? [for (final f in raw) f as String]
+    : const ['whole-v1'];
 
 /// Whether the firm's key matches what this phone pinned.
 enum FirmKeyCheck { ready, notReady, changed }
@@ -250,10 +264,19 @@ class StaffKey {
 /// ([toHead]).
 class StaffKeys {
   const StaffKeys(
-      {required this.partnerId, required this.keys, this.toHead = false});
+      {required this.partnerId,
+      required this.keys,
+      this.toHead = false,
+      this.fileFormats = const ['whole-v1']});
 
   final String partnerId;
   final List<StaffKey> keys;
+
+  /// What the firm's software reads (ADR-023 Addendum A1).
+  final List<String> fileFormats;
+
+  /// The firm reads files sent in chunks, so files over 10 MB can go.
+  bool get acceptsStream => fileFormats.contains('stream-v1');
 
   /// No staff is assigned to this customer yet: [keys] is the firm head's.
   final bool toHead;
@@ -280,6 +303,7 @@ class StaffKeys {
   factory StaffKeys.fromJson(Map<String, dynamic> j) => StaffKeys(
         partnerId: j['partner_id'] as String,
         toHead: j['to_head'] == true,
+        fileFormats: _formats(j['file_formats']),
         keys: [
           for (final k in (j['keys'] as List? ?? const []))
             StaffKey.fromJson(k as Map<String, dynamic>),
@@ -296,6 +320,9 @@ class ShareKeys {
 
   final FirmKey? firm;
   final StaffKeys? staff;
+
+  /// Files over 10 MB can be shared (ADR-023 Addendum A2).
+  bool get acceptsStream => firm?.acceptsStream ?? staff!.acceptsStream;
 }
 
 /// How the assigned staff changed since this phone last shared with the
@@ -460,17 +487,49 @@ class PartnerRequestInfo {
       };
 }
 
-/// A file to share with a firm, already opened on this phone.
+/// A ticked file is over 10 MB: firms can't receive files that large yet
+/// (ADR-023). Nothing was sent.
+class PartnerFileTooLarge implements Exception {
+  const PartnerFileTooLarge(this.name);
+  final String name;
+
+  String get message => '"$name" is over 10 MB. Files that large can\'t be '
+      'shared with a firm yet. Untick it and try again.';
+}
+
+/// A file to share with a firm: already opened on this phone, or, for a
+/// file over 10 MB (ADR-023 Addendum A2), opened piece by piece while it is
+/// sent, so the whole file is never in memory.
 class PartnerShareFileInput {
   const PartnerShareFileInput({
     required this.name,
     required this.mimeType,
-    required this.bytes,
+    required List<int> this.bytes,
     this.kind = 'document',
-  });
+  })  : read = null,
+        size = null;
+
+  /// A file sent in chunks: [read] opens the customer's file on this phone
+  /// and hands the plain pieces to its sink, in order; it must throw if any
+  /// piece fails to open (and then nothing sent so far counts).
+  const PartnerShareFileInput.chunked({
+    required this.name,
+    required this.mimeType,
+    required int sizeBytes,
+    required Future<void> Function(Future<void> Function(Uint8List piece) sink)
+        this.read,
+    this.kind = 'document',
+  })  : bytes = null,
+        size = sizeBytes;
 
   final String name;
   final String mimeType;
-  final List<int> bytes;
+  final List<int>? bytes;
+  final Future<void> Function(Future<void> Function(Uint8List piece) sink)?
+      read;
+  final int? size;
   final String kind;
+
+  bool get isChunked => read != null;
+  int get sizeBytes => size ?? bytes!.length;
 }

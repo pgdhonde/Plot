@@ -17,8 +17,9 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.attachments import ALLOWED_MIME_TYPES
@@ -30,8 +31,14 @@ from app.api.deliveries import (
     _portal_name,
     _reachable_handle,
     get_partner,
+    get_partner_for_chunks,
     require_slice1,
 )
+from app.api.stream_files import CHUNK_SIZE as STREAM_CHUNK_SIZE
+from app.api.stream_files import _chunk_body as read_chunk_body
+from app.api.stream_files import chunk_count as stream_chunk_count
+from app.api.stream_files import cipher_length as stream_cipher_length
+from app.api.stream_files import parse_header
 from app.api.deps import get_current_user
 from app.core.db import get_db
 from app.core.config import get_settings
@@ -43,12 +50,17 @@ from app.models import (
     PartnerRequest,
     PartnerShare,
     PartnerShareFile,
+    PartnerShareFileChunk,
     TijoriHandle,
     User,
 )
 from app.schemas import (
     ATTACHMENT_KINDS,
     AccessLogOut,
+    PartnerCapabilitiesIn,
+    PartnerCapabilitiesOut,
+    ShareStreamFileIn,
+    ShareStreamFileOut,
     CustomerRequestItemOut,
     CustomerRequestOut,
     CustomerShareOut,
@@ -71,10 +83,11 @@ from app.schemas import (
     ShareFileIn,
     ShareRevokeIn,
 )
-from app.services import category_codes, consent_ledger, partner_firms
+from app.services import category_codes, consent_ledger, partner_firms, stream_files
 from app.services import partner_shares as shares
 from app.services import partner_staff_keys as staff_keys
 from app.services.audit import record_event
+from app.services.file_store import get_store, new_storage_key
 from app.services.keys import trusted_key
 from app.services.partner_inbox import aware, now
 from app.services.partners import format_tijori_id
@@ -113,6 +126,12 @@ def _check_sealed(value: dict, what: str, staff_ids: frozenset[str] | None = Non
     [staff_ids] (wraps, one per key, each an envelope v2 wrap)."""
     for part in ("ciphertext", "nonce"):
         _decode(value[part], what)
+    _check_key(value, what, staff_ids)
+
+
+def _check_key(value: dict, what: str, staff_ids: frozenset[str] | None) -> None:
+    """The wrapped key part of a sealed value (also a chunked file's key,
+    ADR-023 Addendum A2): wrapped_dek alone, or one wrap per staff key."""
     wraps = value.get("wraps") or []
     if staff_ids is None:
         if wraps or not value.get("wrapped_dek"):
@@ -154,6 +173,20 @@ def _recipient_keys(db: Session, firm: Partner, user_id: str) -> tuple[list, boo
 
 def _recipient_staff_keys(db: Session, firm: Partner, user_id: str) -> dict[str, bytes]:
     return {k.key_id: k.public_key for k in _recipient_keys(db, firm, user_id)[0]}
+
+
+def _share_staff_ids(db: Session, s: PartnerShare) -> frozenset[str] | None:
+    """The staff keys a share's files must be sealed to, or None for a share
+    sealed to the firm key. Refuses if the assigned staff (or the firm head)
+    or their keys are no longer the ones the share was sealed to."""
+    staff_ids = frozenset(k["key_id"] for k in s.staff_keys or []) or None
+    if staff_ids is not None:
+        partner = db.get(Partner, s.partner_id)
+        recorded = {k["key_id"]: _decode(k["public_key"], "staff_keys")
+                    for k in s.staff_keys}
+        if partner is None or _recipient_staff_keys(db, partner, s.user_id) != recorded:
+            raise HTTPException(status_code=409, detail="the partner's staff keys changed")
+    return staff_ids
 
 
 # =============================================================================
@@ -542,7 +575,8 @@ def get_partner_share(
     if key is None:
         raise HTTPException(status_code=410, detail="share revoked")
     files = db.scalars(
-        select(PartnerShareFile).where(PartnerShareFile.share_id == s.id)
+        select(PartnerShareFile).where(PartnerShareFile.share_id == s.id,
+                                       PartnerShareFile.complete.is_(True))
         .order_by(PartnerShareFile.created_at)
     ).all()
     out = PartnerShareOut(
@@ -557,6 +591,7 @@ def get_partner_share(
                 id=f.id, kind=f.kind, mime_type=f.mime_type, size_bytes=f.size_bytes,
                 name=_sealed_out(f.name_ciphertext, f.name_nonce, f.name_wrapped_dek,
                                  f.name_wraps),
+                **_stream_fields(f),
             )
             for f in files
         ],
@@ -574,8 +609,11 @@ def download_partner_share_file(
 ) -> PartnerShareFileContentOut:
     s = _readable_share(db, partner, share_id)
     f = db.get(PartnerShareFile, file_id)
-    if f is None or f.share_id != s.id:
+    if f is None or f.share_id != s.id or not f.complete:
         raise HTTPException(status_code=404, detail="not found")
+    if f.content_format == shares.STREAM_V1:
+        # The content is in chunks; fetching chunk 0 is what gets logged.
+        return PartnerShareFileContentOut(id=f.id, content=None, **_stream_fields(f))
     out = PartnerShareFileContentOut(
         id=f.id,
         content=_sealed_out(f.content_ciphertext, f.content_nonce, f.content_wrapped_dek,
@@ -583,6 +621,76 @@ def download_partner_share_file(
     )
     _log(db, s, "file_downloaded", f.id)
     return out
+
+
+def _stream_fields(f: PartnerShareFile) -> dict:
+    """How to read a chunked file (ADR-023 Addendum A2); nothing extra for
+    a whole one."""
+    if f.content_format != shares.STREAM_V1:
+        return {}
+    key = ({"wraps": f.content_wraps} if f.content_wraps is not None
+           else {"wrapped_dek": _b64(f.content_wrapped_dek)})
+    return dict(
+        content_format=shares.STREAM_V1,
+        chunk_size=f.chunk_size,
+        chunk_count=f.chunk_count,
+        stream_header=_b64(f.stream_header or b""),
+        content_key=key,
+    )
+
+
+@router.get("/partner/shares/{share_id}/files/{file_id}/chunks/{index}",
+            response_class=Response)
+def download_partner_share_chunk(
+    share_id: str, file_id: str, index: int,
+    partner: Partner = Depends(get_partner_for_chunks), db: Session = Depends(get_db),
+) -> Response:
+    """One sealed chunk of a chunked share file, as raw bytes. Works even
+    with the stream switch off, so files already shared stay readable.
+    Fetching chunk 0 is logged as the file being downloaded."""
+    s = _readable_share(db, partner, share_id)
+    f = db.get(PartnerShareFile, file_id)
+    if (f is None or f.share_id != s.id or not f.complete
+            or f.content_format != shares.STREAM_V1 or not 0 <= index < f.chunk_count):
+        raise HTTPException(status_code=404, detail="not found")
+    data = get_store().get(db, f.storage_key or "", index)
+    if data is None:
+        raise HTTPException(status_code=404, detail="not found")
+    if index == 0:
+        _log(db, s, "file_downloaded", f.id)
+    return Response(content=data, media_type="application/octet-stream",
+                    headers={"Cache-Control": "no-store"})
+
+
+# =============================================================================
+# Partner: what it can read (ADR-023 Addendum A1)
+# =============================================================================
+
+
+@router.get("/partner/capabilities", response_model=PartnerCapabilitiesOut)
+def get_capabilities(
+    partner: Partner = Depends(get_partner), db: Session = Depends(get_db)
+) -> PartnerCapabilitiesOut:
+    return PartnerCapabilitiesOut(file_formats=shares.file_formats(db, partner))
+
+
+@router.put("/partner/capabilities", response_model=PartnerCapabilitiesOut)
+def set_capabilities(
+    body: PartnerCapabilitiesIn,
+    partner: Partner = Depends(get_partner),
+    db: Session = Depends(get_db),
+) -> PartnerCapabilitiesOut:
+    """Declare the file formats the firm's software reads. Whole files must
+    stay on the list: files of 10 MB or less are always sent whole."""
+    formats = list(dict.fromkeys(body.file_formats))
+    if shares.WHOLE_V1 not in formats:
+        raise HTTPException(status_code=422, detail="whole-v1 must stay on the list")
+    before = shares.file_formats(db, partner)
+    partner.file_formats = formats
+    db.commit()
+    record_event(db, None, "partner.capabilities_updated",
+                 {"partner_id": partner.id, "before": before, "after": formats})
+    return PartnerCapabilitiesOut(file_formats=formats)
 
 
 # =============================================================================
@@ -608,7 +716,8 @@ def get_partner_key_for_customer(
     """The firm's key, for the phone to pin. Sharing needs status
     "confirmed"."""
     partner = _connected_partner(db, user, partner_id)
-    return FirmKeyOut(partner_id=partner.id, **_key_out(partner).model_dump())
+    return FirmKeyOut(partner_id=partner.id, file_formats=shares.file_formats(db, partner),
+                      **_key_out(partner).model_dump())
 
 
 @router.get("/partners/{partner_id}/staff-keys", response_model=StaffKeysOut)
@@ -623,7 +732,9 @@ def get_staff_keys_for_customer(
     if partner.parent_id is None:
         raise HTTPException(status_code=404, detail="not found")
     keys, to_head = _recipient_keys(db, partner, user.id)
-    return _staff_keys_out(partner, keys, to_head=to_head)
+    out = _staff_keys_out(partner, keys, to_head=to_head)
+    out.file_formats = shares.file_formats(db, partner)
+    return out
 
 
 # =============================================================================
@@ -789,6 +900,25 @@ def _own_share(db: Session, user: User, share_id: str) -> PartnerShare:
     return s
 
 
+def _check_room_for_file(
+    db: Session, s: PartnerShare, kind: str, mime_type: str, size_bytes: int
+) -> None:
+    """A new file may join this share: still uploading, a file still
+    expected (counting ones still arriving in chunks), an allowed type, and
+    the share's files together within TIJORI_SHARE_MAX_MB (ADR-023 A2)."""
+    if s.status != "uploading":
+        raise HTTPException(status_code=409, detail=f"share is {s.status}")
+    if shares.files_started(db, s.id) >= (s.files_expected or 0):
+        raise HTTPException(status_code=409, detail="all files already received")
+    if kind not in ATTACHMENT_KINDS:
+        raise HTTPException(status_code=422, detail="unknown attachment kind")
+    if mime_type not in ALLOWED_MIME_TYPES:
+        raise HTTPException(status_code=415, detail="file type not allowed")
+    if shares.bytes_in_share(db, s.id) + size_bytes > shares.max_share_bytes():
+        raise HTTPException(
+            status_code=413, detail=f"a share can hold at most {settings.share_max_mb} MB")
+
+
 @router.post("/me/partner-shares/{share_id}/files", response_model=CustomerShareOut,
              status_code=201)
 def add_share_file(
@@ -803,14 +933,7 @@ def add_share_file(
         if same.share_id != s.id:
             raise HTTPException(status_code=409, detail="a file with this id already exists")
         return _customer_share_out(db, s)  # a retry
-    if s.status != "uploading":
-        raise HTTPException(status_code=409, detail=f"share is {s.status}")
-    if shares.files_received(db, s.id) >= (s.files_expected or 0):
-        raise HTTPException(status_code=409, detail="all files already received")
-    if body.kind not in ATTACHMENT_KINDS:
-        raise HTTPException(status_code=422, detail="unknown attachment kind")
-    if body.mime_type not in ALLOWED_MIME_TYPES:
-        raise HTTPException(status_code=415, detail="file type not allowed")
+    _check_room_for_file(db, s, body.kind, body.mime_type, body.size_bytes)
     content = _decode(body.content.ciphertext, "content")
     if len(content) > settings.attachment_max_bytes + _GCM_TAG:
         raise HTTPException(status_code=413, detail="file too large")
@@ -819,15 +942,7 @@ def add_share_file(
     name = _decode(body.name.ciphertext, "name")
     if len(name) > 1024:
         raise HTTPException(status_code=422, detail="file name too long")
-    staff_ids = frozenset(k["key_id"] for k in s.staff_keys or []) or None
-    if staff_ids is not None:
-        # The assigned staff (or the firm head) and their keys must still
-        # be the ones the share was sealed to.
-        partner = db.get(Partner, s.partner_id)
-        recorded = {k["key_id"]: _decode(k["public_key"], "staff_keys")
-                    for k in s.staff_keys}
-        if partner is None or _recipient_staff_keys(db, partner, s.user_id) != recorded:
-            raise HTTPException(status_code=409, detail="the partner's staff keys changed")
+    staff_ids = _share_staff_ids(db, s)
     _check_sealed(body.name.model_dump(), "name", staff_ids)
     _check_sealed(body.content.model_dump(), "content", staff_ids)
     multi = staff_ids is not None
@@ -855,6 +970,183 @@ def add_share_file(
     record_event(db, user.id, "partner.share_file_added",
                  {"share_id": s.id, "file_id": body.id, "size_bytes": body.size_bytes,
                   "complete": complete})
+    return _customer_share_out(db, s)
+
+
+# --- Files over 10 MB, in chunks (ADR-023 Addendum A2) -----------------------
+#
+#   POST /me/partner-shares/{share}/files/uploads           start (or resume)
+#   PUT  /me/partner-shares/{share}/files/{file}/chunks/{n}  raw bytes
+#   POST /me/partner-shares/{share}/files/{file}/complete    the file counts
+#
+# The phone re-seals each chunk of the customer's file under
+# shr:<share>|file:<file>|content with a new key; the server stores only the
+# sealed chunks. Stopping the share (revoke) cancels; a share whose files
+# never all arrive is dropped after 24 hours, chunks included.
+
+
+def _require_stream_files() -> None:
+    if not stream_files.enabled():
+        raise HTTPException(status_code=404, detail="not found")
+
+
+def _share_received(db: Session, f: PartnerShareFile) -> list[int]:
+    return sorted(db.scalars(
+        select(PartnerShareFileChunk.chunk_index).where(PartnerShareFileChunk.file_id == f.id)
+    ))
+
+
+def _stream_file_out(db: Session, f: PartnerShareFile) -> ShareStreamFileOut:
+    return ShareStreamFileOut(
+        file_id=f.id,
+        chunk_size=f.chunk_size,
+        chunk_count=f.chunk_count,
+        received=list(range(f.chunk_count)) if f.complete else _share_received(db, f),
+        complete=bool(f.complete),
+    )
+
+
+def _own_stream_file(db: Session, user: User, share_id: str, file_id: str) -> tuple[
+    PartnerShare, PartnerShareFile
+]:
+    s = _own_share(db, user, share_id)
+    f = db.get(PartnerShareFile, file_id)
+    if f is None or f.share_id != s.id or f.content_format != shares.STREAM_V1:
+        raise HTTPException(status_code=404, detail="not found")
+    return s, f
+
+
+@router.post("/me/partner-shares/{share_id}/files/uploads",
+             response_model=ShareStreamFileOut, status_code=201,
+             dependencies=[Depends(_require_stream_files)])
+def start_share_stream_file(
+    share_id: str,
+    body: ShareStreamFileIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ShareStreamFileOut:
+    s = _own_share(db, user, share_id)
+    header = parse_header(body.stream_header)
+    same = db.get(PartnerShareFile, body.id)
+    if same is not None:
+        # Starting again after a lost answer: the same file in the same share.
+        if (same.share_id != s.id or same.content_format != shares.STREAM_V1
+                or same.size_bytes != body.size_bytes or same.stream_header != header):
+            raise HTTPException(status_code=409, detail="a file with this id already exists")
+        if s.status not in ("uploading", "active"):
+            raise HTTPException(status_code=409, detail=f"share is {s.status}")
+        return _stream_file_out(db, same)
+    partner = db.get(Partner, s.partner_id)
+    if partner is None or shares.STREAM_V1 not in shares.file_formats(db, partner):
+        raise HTTPException(
+            status_code=409, detail="this partner can't receive files over 10 MB yet")
+    if body.chunk_size != STREAM_CHUNK_SIZE:
+        raise HTTPException(status_code=422, detail="unsupported chunk size")
+    if body.size_bytes <= settings.attachment_max_bytes:
+        # Small files stay whole, so a firm's existing code keeps working.
+        raise HTTPException(status_code=422, detail="send files of 10 MB or less whole")
+    if body.size_bytes > stream_files.max_file_bytes():
+        raise HTTPException(status_code=413, detail="file too large")
+    _check_room_for_file(db, s, body.kind, body.mime_type, body.size_bytes)
+    name = _decode(body.name.ciphertext, "name")
+    if len(name) > 1024:
+        raise HTTPException(status_code=422, detail="file name too long")
+    staff_ids = _share_staff_ids(db, s)
+    _check_sealed(body.name.model_dump(), "name", staff_ids)
+    _check_key(body.content_key.model_dump(), "content_key", staff_ids)
+    multi = staff_ids is not None
+    f = PartnerShareFile(
+        id=body.id,
+        share_id=s.id,
+        kind=body.kind,
+        mime_type=body.mime_type,
+        size_bytes=body.size_bytes,
+        name_ciphertext=name,
+        name_nonce=_decode(body.name.nonce, "nonce"),
+        name_wrapped_dek=b"" if multi else _decode(body.name.wrapped_dek, "wrapped_dek"),
+        content_ciphertext=b"",
+        content_nonce=b"",
+        content_wrapped_dek=(b"" if multi
+                             else _decode(body.content_key.wrapped_dek, "wrapped_dek")),
+        name_wraps=[w.model_dump() for w in body.name.wraps] if multi else None,
+        content_wraps=[w.model_dump() for w in body.content_key.wraps] if multi else None,
+        content_format=shares.STREAM_V1,
+        chunk_size=STREAM_CHUNK_SIZE,
+        chunk_count=stream_chunk_count(body.size_bytes),
+        stream_header=header,
+        storage_key=new_storage_key(),
+        complete=False,
+    )
+    db.add(f)
+    try:
+        db.commit()
+    except IntegrityError:
+        # The same start arrived twice at once.
+        db.rollback()
+        raise HTTPException(status_code=409, detail="a file with this id already exists") from None
+    record_event(db, user.id, "partner.share_file_started",
+                 {"share_id": s.id, "file_id": f.id, "size_bytes": f.size_bytes,
+                  "chunks": f.chunk_count})
+    return _stream_file_out(db, f)
+
+
+@router.put("/me/partner-shares/{share_id}/files/{file_id}/chunks/{index}",
+            status_code=204, response_class=Response,
+            dependencies=[Depends(_require_stream_files)])
+def put_share_chunk(
+    share_id: str,
+    file_id: str,
+    index: int,
+    data: bytes = Depends(read_chunk_body),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    limiter.hit(f"stream-chunk:{user.id}", settings.stream_chunks_per_minute)
+    s, f = _own_stream_file(db, user, share_id, file_id)
+    if s.status != "uploading" or f.complete:
+        raise HTTPException(status_code=409, detail="this file is not being sent")
+    if not 0 <= index < f.chunk_count:
+        raise HTTPException(status_code=422, detail="no such chunk")
+    if len(data) != stream_cipher_length(f.size_bytes, index):
+        raise HTTPException(status_code=422, detail="wrong chunk length")
+    get_store().put(db, f.storage_key or "", index, data)
+    if db.get(PartnerShareFileChunk, (f.id, index)) is None:
+        db.add(PartnerShareFileChunk(file_id=f.id, chunk_index=index))
+    try:
+        db.commit()
+    except IntegrityError:
+        # The same chunk arrived twice at once: one of them is enough.
+        db.rollback()
+    return Response(status_code=204)
+
+
+@router.post("/me/partner-shares/{share_id}/files/{file_id}/complete",
+             response_model=CustomerShareOut,
+             dependencies=[Depends(_require_stream_files)])
+def complete_share_stream_file(
+    share_id: str,
+    file_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CustomerShareOut:
+    s, f = _own_stream_file(db, user, share_id, file_id)
+    if f.complete:
+        return _customer_share_out(db, s)  # a retry
+    if s.status != "uploading":
+        raise HTTPException(status_code=409, detail=f"share is {s.status}")
+    missing = sorted(set(range(f.chunk_count)) - set(_share_received(db, f)))
+    if missing:
+        raise HTTPException(status_code=409, detail=f"missing chunks: {missing[:20]}")
+    f.complete = True
+    db.query(PartnerShareFileChunk).filter(PartnerShareFileChunk.file_id == f.id).delete()
+    db.flush()
+    done = shares.files_received(db, s.id) >= (s.files_expected or 0)
+    if done:
+        shares.activate(db, s)
+    db.commit()
+    record_event(db, user.id, "partner.share_file_added",
+                 {"share_id": s.id, "file_id": f.id, "size_bytes": f.size_bytes,
+                  "format": shares.STREAM_V1, "chunks": f.chunk_count, "complete": done})
     return _customer_share_out(db, s)
 
 

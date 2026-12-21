@@ -364,6 +364,162 @@ context        req:00112233445566778899aabbccddeeff|item:1|name
 | 410 | The share ended (`share expired` or `share revoked`); its contents are deleted |
 | 422 | `public_key must be 32 bytes (X25519)`, `too many items`, `item ids must be different`, `due_date must be within the next 90 days`, unknown codes |
 
+### 4. Large files (stream-v1)
+
+Files of 10 MB or less are shared exactly as described above ("whole-v1").
+Nothing changes for them, and your current code keeps working.
+
+A customer can also share files **up to 200 MB** (and up to 1,000 MB in
+total per share) with a firm whose software reads **stream-v1**. Such a
+file is encrypted on the customer's phone in pieces of 1 MiB ("chunks"). You
+download and open it one chunk at a time.
+
+#### Turning it on
+
+`PUT /partner/capabilities`
+
+```json
+{"file_formats": ["whole-v1", "stream-v1"]}
+```
+
+- `GET /partner/capabilities` shows your current list. The default is
+  `["whole-v1"]`.
+- `whole-v1` must stay on the list.
+- Until you add `stream-v1`, customers can't share files over 10 MB with
+  you. Their app tells them why.
+- Turn it on only once your software passes the test values below.
+
+#### Reading a share with large files
+
+In `GET /partner/shares/{id}`, each file has `content_format`. For
+`"stream-v1"` it also has:
+
+```json
+{
+  "id": "<file id>",
+  "content_format": "stream-v1",
+  "size_bytes": 52428800,
+  "chunk_size": 1048576,
+  "chunk_count": 50,
+  "stream_header": "<base64, 45 bytes>",
+  "content_key": {"wrapped_dek": "<base64>"},
+  "name": {"ciphertext": "...", "nonce": "...", "wrapped_dek": "..."}
+}
+```
+
+- `GET /partner/shares/{id}/files/{file id}` returns the same fields, with
+  `"content": null`.
+- Download each chunk with
+  `GET /partner/shares/{id}/files/{file id}/chunks/{n}`, for `n` from `0` to
+  `chunk_count − 1`.
+  - The answer is raw bytes (`application/octet-stream`), not JSON.
+  - Each chunk is 1 MiB + 16 bytes, except the last, which is shorter.
+- Downloading chunk `0` is logged as `file_downloaded`, and the customer
+  sees it.
+
+#### Opening a large file
+
+1. **Unwrap the file key (DEK)** from `content_key.wrapped_dek`. This is
+   exactly the same as a whole file today: envelope v2, from the customer's
+   account key to your firm key, with context
+   `shr:<share id>|file:<file id>|content`. Check the sender key against
+   `customer_public_key` as usual.
+2. **Read the header** (`stream_header`, 45 bytes):
+
+   ```
+   "TJS1" | 0x01 (version) | 0x14 (chunk size 2^20) | salt (32 bytes) | prefix (7 bytes)
+   ```
+
+   Refuse anything else.
+3. **Derive the file key:**
+
+   ```
+   file key = HKDF-SHA256(key = DEK, salt = salt,
+                          info = "tijori-stream-v1|" + context, length = 32)
+   ```
+
+4. **Open chunk n** with AES-256-GCM:
+
+   ```
+   nonce = prefix (7) | n as 4 bytes big-endian | 0x01 if last chunk else 0x00
+   aad   = the 45-byte header
+   ```
+
+   The last 16 bytes of each chunk are the GCM tag.
+
+**Rule (also in your partner agreement):** do not use, show, scan or save
+any part of the file until **every** chunk has opened, in order, **and the
+last one opened as the last** (flag `0x01`). If any chunk fails, throw away
+everything from this file and download it again. A file that stops early
+or has chunks swapped will fail. It never opens as a shorter or different
+file.
+
+Our Python reference for steps 2–4 is `tools/stream_v1.py`.
+`python tools/partner_send.py fetch-share <server> <share id> <key file> --out <folder>`
+downloads a share and opens everything in it with your firm private key,
+large files included. It is working sample code, not something to run in
+production as is.
+
+#### Firms behind a portal
+
+`content_key` holds `wraps` instead of `wrapped_dek`: one entry per assigned
+staff key, as for other values. Each staff member unwraps their own entry.
+Everything else is the same.
+
+#### Limits and retries
+
+- Chunk downloads have their own allowance: **600 per minute** per firm.
+  Other calls stay at 60 per minute.
+- On `429`, wait as `Retry-After` says, then carry on from the chunk that
+  failed. You don't need to start the file again.
+- On a dropped connection, fetch the same chunk again. Chunks don't change.
+
+```
+contexts (sealed to your firm key):
+  file content (whole or large)   shr:<share id>|file:<file id>|content
+```
+
+#### Test values for large files
+
+The same keys as the sharing test values above. Plain byte `i` of the file
+is `(i * 7 + 3) & 0xFF`. All values are in
+`tests/fixtures/stream_v1_share_vectors.json`. Run
+`python tools/partner_send.py test-chunks <folder>` to write the sealed
+chunks as files (`case<size>/<n>.bin`) to test your own code against. The
+app and the server check the same file in CI.
+
+```
+share id       fedcba9876543210fedcba9876543210
+file id        0123456789abcdef0123456789abcdef
+context        shr:fedcba9876543210fedcba9876543210|file:0123456789abcdef0123456789abcdef|content
+content_key    {"wrapped_dek": "AntOkJu+f/5ExGWiIAN9YI7jWJfTHvly8H90iSyw9z8TCgoKCgoKCgoKCgoK1JCfHEHyb7g5dfNhlJ8IuvNS/m6uQ1aw4ABIzRvmNYuN6PfXEp13WieA7FtxsmFj"}
+→ dek          08 × 32 bytes
+stream_header  VEpTMQEUDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNDQ0NDQ0N
+               (salt 0c × 32 bytes, prefix 0d × 7 bytes)
+
+A 13-byte file (one chunk, the last):
+chunk 0        fQh6B8euchCB14zI4DAYjbfC3RMN1J2gwy33q84=
+→ plain        SHA-256 da92597518961b4c9909e090fcb1e11200e76b57a936ad0c54b2c431f9058ec3
+
+A 2,097,252-byte file (3 chunks: 1048592, 1048592, 116 bytes):
+chunk SHA-256  1051e94feaf6c1b2469ef3bfc166846102829148dece7adb771b561882b06cd4
+               6a46a7328e3d25868d52f315def3567eb305b95b556547ec678d164208a575df
+               ee5a2f99946d0e25e05def639cc976deff0732ef8e3325293e1573910285b1d7
+→ plain        SHA-256 86444a76243f4b755f7c834e2d4b4f22857ab0ae9bc931c18203b45279973d5e
+
+Must fail (show nothing): chunks 0 and 1 swapped; the last chunk left out;
+the context with another file id; the last chunk opened without the last flag.
+```
+
+#### Errors for large files
+
+| Code | Meaning |
+|---|---|
+| 404 | Unknown share, file or chunk number, or not a stream-v1 file |
+| 410 | The share ended; its chunks are deleted |
+| 422 | `whole-v1 must stay on the list`, or an unknown format |
+| 429 | Too many chunk calls; honour `Retry-After` |
+
 ## Errors
 
 | Code | Meaning |

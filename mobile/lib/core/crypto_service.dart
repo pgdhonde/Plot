@@ -543,6 +543,41 @@ class CryptoService {
     return (sealer: sealer, wrappedDek: wrapped);
   }
 
+  /// Like [startStreamFile], for several readers (a firm behind a portal,
+  /// ADR-023 Addendum A2): one fresh DEK, wrapped (v2) separately to each of
+  /// [recipients] (key id → public key), exactly as [encryptBytesToMany]
+  /// wraps it.
+  Future<({StreamSealer sealer, Map<String, String> wraps})>
+      startStreamFileToMany({
+    required String context,
+    required Map<String, SimplePublicKey> recipients,
+    required SimpleKeyPair senderKeyPair,
+  }) async {
+    if (recipients.isEmpty) {
+      throw ArgumentError('At least one reader is needed.');
+    }
+    final dek = await _aead.newSecretKey();
+    final sealer = await StreamSealer.create(
+      dek: dek,
+      context: context,
+      salt: randomBytes(32),
+      prefix: randomBytes(7),
+    );
+    final ids = recipients.keys.toList()..sort();
+    return (
+      sealer: sealer,
+      wraps: {
+        for (final id in ids)
+          id: await _wrapDek(
+            dek: dek,
+            context: context,
+            recipientPublicKey: recipients[id]!,
+            senderKeyPair: senderKeyPair,
+          ),
+      },
+    );
+  }
+
   /// Opens a stream file's key. Only v2 wraps are accepted for stream files.
   Future<StreamOpener> openStreamFile({
     required String wrappedDek,

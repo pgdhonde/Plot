@@ -158,6 +158,11 @@ class Settings(BaseSettings):
     stream_upload_hours: int = 24
     # Chunks uploaded per account per minute.
     stream_chunks_per_minute: int = 600
+    # ADR-023 Addendum A: most a share to a firm may hold, all files
+    # together, in MB; and chunks a firm may fetch per minute (its other
+    # calls keep their own limit).
+    share_max_mb: int = 1000
+    partner_chunks_per_minute: int = 600
     # Where the chunks are kept: "db" (a table; tests and local use) or "s3"
     # (TIJORI_FILE_BUCKET, in this server's AWS region, ADR-019).
     file_store: str = "db"
