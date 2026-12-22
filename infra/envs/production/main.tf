@@ -106,7 +106,10 @@ module "production" {
   db_multi_az       = true
   # ap-south-1a/1b lacked db.t4g.small Multi-AZ capacity (2026-12-22): a
   # third database subnet lets RDS use ap-south-1c.
-  db_subnet_count     = 3
+  db_subnet_count = 3
+  # Raised to 2 on 2026-12-22: the first (failed) apply saved a different
+  # password in the secret than the database got on the second apply.
+  db_password_version = 2
   deletion_protection = true
   # GitHub's immutable form: owner@owner-id/name@repo-id (see deploy_role.tf).
   github_repo = "pgdhonde@137496222/Plot@1411638635"

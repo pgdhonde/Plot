@@ -256,6 +256,17 @@ so decide at step 4.
 - Keep Render's database suspended for 14 days, then delete it and the
   Render service.
 
+### Production settings changes
+
+Change `app_settings` (or a secret), `terraform apply`, then make the server
+use the new revision: Terraform registers it but leaves the running one to
+the release workflow (`ignore_changes = [task_definition]`). Either re-run
+the latest production Release, or:
+```
+aws ecs update-service --cluster tijori-production --service tijori-production --task-definition tijori-production --force-new-deployment --profile tijori-prod --region ap-south-1
+```
+(The family name without a number means its newest revision.)
+
 ## Shell (like Render's)
 
 ```
