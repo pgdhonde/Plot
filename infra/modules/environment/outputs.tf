@@ -42,10 +42,32 @@ output "migration_secret_name" {
 output "run_migration_command" {
   description = "Runs the one-off copy (only while enable_migration_task is true)."
   value = var.enable_migration_task ? join(" ", [
-    "aws ecs run-task --profile tijori --region ${local.region}",
+    "aws ecs run-task --profile ${var.aws_profile} --region ${local.region}",
     "--cluster ${aws_ecs_cluster.this.name}",
     "--task-definition ${aws_ecs_task_definition.migrate[0].family}",
     "--launch-type FARGATE",
     "--network-configuration \"awsvpcConfiguration={subnets=[${join(",", aws_subnet.public[*].id)}],securityGroups=[${aws_security_group.migrate[0].id}],assignPublicIp=ENABLED}\"",
   ]) : null
+}
+
+output "run_migration_wipe_command" {
+  description = "Empties RDS, then copies again (rehearsal only; needs migration_allows_wipe). Run it next to wipe-overrides.json (output wipe_overrides_json)."
+  value = var.enable_migration_task && var.migration_allows_wipe ? join(" ", [
+    "aws ecs run-task --profile ${var.aws_profile} --region ${local.region}",
+    "--cluster ${aws_ecs_cluster.this.name}",
+    "--task-definition ${aws_ecs_task_definition.migrate[0].family}",
+    "--launch-type FARGATE",
+    "--network-configuration \"awsvpcConfiguration={subnets=[${join(",", aws_subnet.public[*].id)}],securityGroups=[${aws_security_group.migrate[0].id}],assignPublicIp=ENABLED}\"",
+    "--overrides file://wipe-overrides.json",
+  ]) : null
+}
+
+output "wipe_overrides_json" {
+  description = "Save as wipe-overrides.json next to where you run run_migration_wipe_command."
+  value = var.migration_allows_wipe ? jsonencode({
+    containerOverrides = [{
+      name        = "migrate"
+      environment = [{ name = "WIPE_RDS_FIRST", value = "wipe-${local.name}" }]
+    }]
+  }) : null
 }

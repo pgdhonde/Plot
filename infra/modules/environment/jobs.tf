@@ -55,7 +55,7 @@ resource "aws_iam_role_policy" "scheduler" {
 }
 
 resource "aws_scheduler_schedule" "job" {
-  for_each = var.start_app ? var.daily_jobs : {}
+  for_each = var.start_app && var.run_daily_jobs ? var.daily_jobs : {}
 
   name                         = "${local.name}-${each.key}"
   schedule_expression          = each.value.cron

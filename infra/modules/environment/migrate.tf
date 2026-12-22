@@ -56,6 +56,16 @@ locals {
   migrate_script = <<-SH
     set -eu
     TARGET="host=$DB_HOST port=5432 dbname=tijori user=tijori_app sslmode=require"
+    # Emptying RDS first (production rehearsal only) needs both the Terraform
+    # switch (WIPE_ALLOWED) and the exact environment name in the run.
+    if [ "$${WIPE_RDS_FIRST:-}" != "" ]; then
+      if [ "$WIPE_ALLOWED" != "true" ] || [ "$WIPE_RDS_FIRST" != "wipe-$ENV_NAME" ]; then
+        echo "STOP: emptying RDS is not allowed here; nothing changed."
+        exit 5
+      fi
+      echo "Emptying the RDS database (rehearsal copy)..."
+      psql "$TARGET" -v ON_ERROR_STOP=1 -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
+    fi
     tables=$(psql "$TARGET" -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")
     if [ "$tables" != "0" ]; then
       echo "STOP: the RDS database already has $tables tables; nothing copied."
@@ -96,6 +106,8 @@ resource "aws_ecs_task_definition" "migrate" {
     environment = [
       { name = "DB_HOST", value = aws_db_instance.this.address },
       { name = "COUNT_SQL", value = local.count_sql },
+      { name = "ENV_NAME", value = local.name },
+      { name = "WIPE_ALLOWED", value = tostring(var.migration_allows_wipe) },
     ]
     secrets = [
       { name = "PGPASSWORD", valueFrom = aws_secretsmanager_secret.db_password.arn },

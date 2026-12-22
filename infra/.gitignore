@@ -6,4 +6,5 @@ crash.log
 # Per-person values and the state bucket name.
 terraform.tfvars
 backend.hcl
+backend-production.hcl
 *.tfplan

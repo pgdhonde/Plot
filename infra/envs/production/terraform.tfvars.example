@@ -1,0 +1,48 @@
+# Copy to terraform.tfvars (not in git) and fill in. No secrets here: those
+# go into the tijori/production/app secret in the AWS console.
+
+# The company account (12 digits). Terraform refuses to run in any other.
+account_id  = "000000000000"
+alert_email = "you@example.com"
+
+# Commit SHA of the production image already pushed to the company ECR.
+image_tag = "0000000000000000000000000000000000000000"
+
+# false until the secrets are filled and the final copy is done (switch-over night).
+start_app = false
+
+# false: app.tijori.in still points at Render (render_ips). Set true on the
+# switch-over night to send users to AWS; false again goes back to Render.
+serve_from_aws = false
+# Render's address for app.tijori.in (Render -> tijori-backend -> Settings ->
+# Custom Domains). Check Render still serves the site through it before
+# handing app.tijori.in to Route 53.
+render_ips = ["0.0.0.0"]
+
+# false during the rehearsal: the daily jobs (reminders, emails, plan and
+# file upkeep) must not run on a copy of real data. true on the switch-over
+# night, at the same time Render's jobs stop.
+run_daily_jobs = false
+
+# true only for the rehearsal and the final copy (then false again).
+enable_migration_task = false
+# true from the rehearsal until the final copy is checked: lets the copy task
+# empty RDS first (run_migration_wipe_command). false again after the move.
+migration_allows_wipe = false
+
+# Copy EVERY name and value from the Render production service's Environment
+# page exactly, then check the lines below. TIJORI_ENVIRONMENT,
+# TIJORI_DATABASE_URL and TIJORI_TRUSTED_PROXY_HOPS are set by Terraform.
+# Remove any line Render doesn't have.
+app_settings = {
+  TIJORI_CORS_ORIGINS                = "https://app.tijori.in"
+  TIJORI_PLAY_NOTIFICATIONS_AUDIENCE = "https://app.tijori.in/api/v1/plan/play/notifications"
+  TIJORI_PLAY_NOTIFICATIONS_EMAIL    = "<same as Render>"
+  TIJORI_SMTP_FROM                   = "<same as Render>"
+  TIJORI_PLANS_ENFORCED              = "true"
+  TIJORI_PLANS_LAUNCHED_ON           = "<same as Render, YYYY-MM-DD>"
+  TIJORI_PLAY_CANCEL_ON_DELETE       = "on"
+  TIJORI_PHONE_IDLE_MINUTES          = "0"
+  # Stay off in production for now: TIJORI_PARTNER_API, TIJORI_STREAM_FILES,
+  # TIJORI_PLAN_DELETION (until the plan-grace fix).
+}

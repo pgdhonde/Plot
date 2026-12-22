@@ -23,16 +23,31 @@ resource "aws_route53_record" "cert_validation" {
   allow_overwrite = true
 }
 
-# The address itself, pointing at the load balancer.
+# The address itself: the load balancer, or, for production before its
+# switch-over night (serve_from_aws = false), still Render. Route 53 holds the
+# name either way, so the certificate is checked and issued days ahead; the
+# switch (and going back) is one apply, seen within about a minute.
 resource "aws_route53_record" "app" {
   count   = var.manage_dns ? 1 : 0
   zone_id = aws_route53_zone.app[0].zone_id
   name    = var.domain
   type    = "A"
+  ttl     = var.serve_from_aws ? null : 60
+  records = var.serve_from_aws ? null : var.render_ips
 
-  alias {
-    name                   = aws_lb.app.dns_name
-    zone_id                = aws_lb.app.zone_id
-    evaluate_target_health = false
+  dynamic "alias" {
+    for_each = var.serve_from_aws ? [1] : []
+    content {
+      name                   = aws_lb.app.dns_name
+      zone_id                = aws_lb.app.zone_id
+      evaluate_target_health = false
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = var.serve_from_aws || length(var.render_ips) > 0
+      error_message = "Give render_ips while serve_from_aws is false."
+    }
   }
 }

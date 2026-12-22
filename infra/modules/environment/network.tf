@@ -7,7 +7,10 @@ data "aws_availability_zones" "this" {
 }
 
 locals {
-  azs = slice(data.aws_availability_zones.this.names, 0, 2)
+  # Public subnets use the first two zones; the database's private subnets
+  # may use more (db_subnet_count), so RDS can place a Multi-AZ standby
+  # wherever AWS has capacity.
+  azs = slice(data.aws_availability_zones.this.names, 0, max(2, var.db_subnet_count))
 }
 
 resource "aws_vpc" "this" {
@@ -36,7 +39,7 @@ resource "aws_subnet" "public" {
 }
 
 resource "aws_subnet" "private" {
-  count             = 2
+  count             = var.db_subnet_count
   vpc_id            = aws_vpc.this.id
   availability_zone = local.azs[count.index]
   cidr_block        = cidrsubnet(var.vpc_cidr, 8, 10 + count.index)
@@ -65,7 +68,7 @@ resource "aws_route_table" "private" {
 }
 
 resource "aws_route_table_association" "private" {
-  count          = 2
+  count          = var.db_subnet_count
   subnet_id      = aws_subnet.private[count.index].id
   route_table_id = aws_route_table.private.id
 }

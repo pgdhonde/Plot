@@ -18,9 +18,31 @@ variable "manage_dns" {
   default     = false
 }
 
+variable "serve_from_aws" {
+  description = "With manage_dns: true points the address at the load balancer. false keeps it on render_ips (production before its switch-over night)."
+  type        = bool
+  default     = true
+}
+
+variable "render_ips" {
+  description = "Where the address points while serve_from_aws is false (Render's IP for the domain)."
+  type        = list(string)
+  default     = []
+}
+
 variable "vpc_cidr" {
   description = "Private address range for this environment's network."
   type        = string
+}
+
+variable "db_subnet_count" {
+  description = "Private (database-only) subnets, one per Availability Zone. 3 lets RDS use any Mumbai zone when one lacks capacity."
+  type        = number
+  default     = 2
+  validation {
+    condition     = var.db_subnet_count >= 2 && var.db_subnet_count <= 3
+    error_message = "db_subnet_count must be 2 or 3."
+  }
 }
 
 variable "db_instance_class" {
@@ -125,6 +147,12 @@ variable "smtp_port" {
   default     = 587
 }
 
+variable "run_daily_jobs" {
+  description = "With start_app: run the daily jobs. Production keeps this false during its rehearsal, so a copy of real data never emails or reminds real users."
+  type        = bool
+  default     = true
+}
+
 variable "daily_jobs" {
   description = "app.cli commands run once a day; cron in India time (Asia/Kolkata)."
   type = map(object({
@@ -140,6 +168,18 @@ variable "daily_jobs" {
     # ADR-023: unfinished chunked uploads, and chunks of deleted files.
     file-upkeep = { command = "file-upkeep", cron = "cron(45 6 * * ? *)" }
   }
+}
+
+variable "migration_allows_wipe" {
+  description = "Lets the copy task empty RDS first (production rehearsal, then the final copy). Never on staging. false again after the move."
+  type        = bool
+  default     = false
+}
+
+variable "aws_profile" {
+  description = "The sign-in profile printed in helper commands (tijori, or tijori-prod for production)."
+  type        = string
+  default     = "tijori"
 }
 
 variable "enable_migration_task" {

@@ -120,6 +120,142 @@ Every key must be present; use `""` for one that staging doesn't use.
 3. Check: `https://staging.tijori.in/health` and `/.well-known/tijori-release.json`.
 4. Run one daily job by hand (see "Shell") to check the jobs work.
 
+## Production (company account, app.tijori.in)
+
+Production lives in the **company AWS account**, separate from staging, so
+nothing the staging account or its deploy role can do reaches production.
+Every production folder signs in with the `tijori-prod` profile, and
+`envs/production` refuses to run in any account but `account_id`.
+Production infrastructure is HIGH RISK: an independent reviewer reads each
+`terraform plan` before its `apply`, and the switch-over night follows the
+checklist below. Render keeps serving users until step P8.
+
+### P1. Sign-in (once)
+
+```
+aws configure sso --profile tijori-prod
+```
+Pick the **company** account and `AdministratorAccess`; region `ap-south-1`.
+Each working day: `aws sso login --profile tijori-prod`.
+
+### P2. State bucket and foundation (once)
+
+```
+cd infra/production/bootstrap
+terraform init
+terraform plan
+terraform apply
+```
+Copy the `backend_hcl` output line into a new file `infra/backend-production.hcl`
+(not in git). Then:
+```
+cd ../foundation
+terraform init "-backend-config=../../backend-production.hcl"
+terraform plan
+terraform apply
+```
+
+### P3. The first production image
+
+Until the Release run deploys production to AWS (after P8), copy the image
+production runs today (its commit SHA is in Render's deploy history) into the
+company registry once, then put that SHA in `image_tag`:
+```
+aws ecr get-login-password --profile tijori-prod --region ap-south-1 | docker login --username AWS --password-stdin <ecr_repository_url host>
+docker pull ghcr.io/pgdhonde/tijori-backend:<sha>
+docker tag ghcr.io/pgdhonde/tijori-backend:<sha> <ecr_repository_url>:<sha>
+docker push <ecr_repository_url>:<sha>
+```
+
+### P4. Build it, with users still on Render
+
+1. `cd infra/envs/production`, copy `terraform.tfvars.example` to
+   `terraform.tfvars` and fill it in: `serve_from_aws = false`,
+   `start_app = false`, `run_daily_jobs = false`, and `render_ips` = Render's
+   IP for app.tijori.in (Render → tijori-backend → Settings → Custom Domains).
+   First check Render answers through that IP:
+   `curl --resolve app.tijori.in:443:<render ip> https://app.tijori.in/health`
+2. Create the zone **and** its record pointing at Render, before BigRock
+   hands the name over (otherwise app.tijori.in would have no address in
+   between):
+   ```
+   terraform init "-backend-config=../../backend-production.hcl"
+   terraform apply "-target=module.production.aws_route53_record.app" "-target=module.production.aws_internet_gateway.this" "-target=module.production.aws_route_table.public" "-target=module.production.aws_route_table_association.public"
+   terraform output production
+   ```
+   (This also builds the network, its internet gateway (the load balancer
+   needs it) and the load balancer the record refers to;
+   nothing is started.) Check Route 53 answers with Render's IP, asking one
+   of the `name_servers` directly:
+   `nslookup app.tijori.in <one of the name_servers>`
+3. At BigRock, at a quiet hour, in one sitting: delete the record for host
+   `app` (today it points at Render) and add 4 **NS Records**, host `app`,
+   one per entry in `name_servers`. Users stay on Render. Check from another
+   network: `nslookup app.tijori.in` shows the Render IP, and the app works.
+4. Full `terraform plan` and `terraform apply`. The certificate is checked
+   and issued through Route 53 while users are still on Render.
+5. Confirm the "AWS Notification - Subscription Confirmation" email.
+6. Secrets Manager (Mumbai, company account) → `tijori/production/app`:
+   every key from Render production, typed in the console. Compare each one
+   with Render's by fingerprint only, never by pasting values anywhere else.
+   `TIJORI_JWT_SECRET` must be identical, or every user is signed out.
+
+### P5. Rehearsal (users still on Render)
+
+1. `enable_migration_task = true` and `migration_allows_wipe = true`, then
+   `terraform apply`.
+2. Secrets Manager → `tijori/production/migration` → Plaintext:
+   `{"SOURCE_DATABASE_URL": "<Render production database External URL>?sslmode=require"}`.
+   Render → tijori-db → Access control: allow outside connections for the copy.
+3. Run the `run_migration_command` output. CloudWatch → `/tijori/production/app`
+   → streams `migrate/…` must end with `COPY OK: every table has the same number of rows.`
+   It only reads from Render.
+4. `start_app = true` (with `run_daily_jobs = false`: no reminders or emails
+   to real users from a copy), `terraform apply`.
+5. Test from your own computer only. Find the load balancer's IP with
+   `nslookup <load balancer DNS name>`, then add the line
+   `<that IP> app.tijori.in` to `C:\Windows\System32\drivers\etc\hosts`.
+   Using your own test account, check sign-in, records and files, the plan
+   screen, and the Partners inbox. Remove the line from the hosts file afterwards.
+6. `start_app = false`, `terraform apply`.
+
+### P6. A day before the switch-over
+
+- Tell users about the maintenance window.
+- In `terraform.tfvars`, keep `serve_from_aws = false`. The record already
+  lives 60 seconds, so the switch shows within about a minute.
+
+### P7. Switch-over night (ADR-019: weeknight, 11 pm–1 am IST)
+
+1. Render → tijori-backend → **Suspend** (no more writes on Render). Render's
+   own daily jobs stop with it; check none is left running.
+2. Save `output wipe_overrides_json` as `wipe-overrides.json`, then run the
+   `run_migration_wipe_command` output (empties RDS, copies again). It must
+   end with `COPY OK`.
+3. `start_app = true`, `terraform apply`. Check the health page through the
+   hosts-file line as in P5, and sign in once.
+4. **Go / no-go.** If anything is wrong, stop here: resume Render; nothing
+   is lost, because no user wrote to AWS.
+5. `serve_from_aws = true`, `run_daily_jobs = true`, `terraform apply`.
+   app.tijori.in points at AWS within about a minute.
+6. Watch for 1–2 hours: alarms, CloudWatch logs, a sign-in from the app and
+   from the web, a Play notification arriving.
+
+**Going back after step 5:** `serve_from_aws = false` and resume Render. Anything
+users saved on AWS since step 5 would then have to be copied back by hand,
+so decide at step 4.
+
+### P8. Afterwards
+
+- `enable_migration_task = false`, `migration_allows_wipe = false`,
+  `terraform apply` (removes the copy task, its secret and its network rule).
+  Render → tijori-db → Access control: remove the outside-access rule.
+- Release workflow: "push to production" deploys to the company account's ECS
+  (repository variable `AWS_PRODUCTION_ROLE_ARN` = the `deploy_role_arn`
+  output) instead of Render. A separate, reviewed change.
+- Keep Render's database suspended for 14 days, then delete it and the
+  Render service.
+
 ## Shell (like Render's)
 
 ```
@@ -136,9 +272,8 @@ from the next release's task revision.
 
 ## Known limits (staging step)
 
-- Daily jobs use the newest task revision of the family. Before production, the
-  production family must be protected from revisions registered by the staging
-  deploy role (separate production account, or the deploy workflow pinning the
-  schedules). Recorded in ADR-019.
+- Daily jobs use the newest task revision of the family. Production is
+  protected from the staging deploy role by living in the separate company
+  account (see "Production"). Recorded in ADR-019.
 - A task that never starts (e.g. image pull failure) has no exit code and isn't
   covered by the job-failed email; the health alarm covers the web service.

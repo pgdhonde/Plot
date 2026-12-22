@@ -12,6 +12,8 @@ name: Release
 #
 # Where each branch goes (nothing else is built or deployed):
 #   feat/tijori-full-app → image tag "latest"  → live    (RENDER_DEPLOY_HOOK)
+#                          and, once AWS_PRODUCTION_ROLE_ARN is set, the
+#                          production account's ECR (ADR-019 move)
 #   develop              → image tag "staging" → staging (RENDER_STAGING_DEPLOY_HOOK)
 
 on:
@@ -74,6 +76,12 @@ jobs:
       # AWS_STAGING_ROLE_ARN is set; until then it goes to Render as before.
       # Live stays on Render.
       TO_AWS: ${{ github.ref == 'refs/heads/develop' && vars.AWS_STAGING_ROLE_ARN != '' }}
+      # ADR-019, production move: once AWS_PRODUCTION_ROLE_ARN is set, the
+      # live image ALSO goes to the production account's ECR (company AWS
+      # Organization, account tijori-production). Render keeps serving users
+      # until the switch-over night; this step deploys nothing while the AWS
+      # server isn't started (start_app = false).
+      PROD_TO_AWS: ${{ github.ref == 'refs/heads/feat/tijori-full-app' && vars.AWS_PRODUCTION_ROLE_ARN != '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -231,3 +239,78 @@ jobs:
             exit 1
           fi
           echo "Staging runs $SHA"
+
+      # ---- AWS (ADR-019): production, alongside Render until the switch ----
+
+      - name: Sign in to AWS (production deploy role)
+        if: env.PROD_TO_AWS == 'true'
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_PRODUCTION_ROLE_ARN }}
+          aws-region: ap-south-1
+
+      - name: Push to ECR and update ECS (production)
+        if: env.PROD_TO_AWS == 'true'
+        env:
+          SHA: ${{ github.sha }}
+          NAME: tijori-production
+          # The production account (Terraform refuses any other); a wrong role
+          # or account stops here before anything is pushed.
+          EXPECTED_ACCOUNT: "359207804375"
+        run: |
+          set -euo pipefail
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          if [ "$ACCOUNT" != "$EXPECTED_ACCOUNT" ]; then
+            echo "Signed in to account $ACCOUNT, not the production account."; exit 1
+          fi
+          REGISTRY="$ACCOUNT.dkr.ecr.ap-south-1.amazonaws.com"
+          TARGET_IMAGE="$REGISTRY/tijori-backend:$SHA"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+          if aws ecr describe-images --repository-name tijori-backend \
+               --image-ids imageTag="$SHA" >/dev/null 2>&1; then
+            echo "Image for $SHA is already in ECR."
+          else
+            docker tag "$IMAGE:$SHA" "$TARGET_IMAGE"
+            docker push "$TARGET_IMAGE"
+          fi
+
+          STATUS=$(aws ecs describe-services --cluster "$NAME" --services "$NAME" \
+            --query 'services[0].status' --output text 2>/dev/null || echo NONE)
+          if [ "$STATUS" != "ACTIVE" ]; then
+            echo "No ECS service yet: image pushed, not deployed."
+            exit 0
+          fi
+
+          aws ecs describe-task-definition --task-definition "$NAME" \
+            --query taskDefinition --output json > current.json
+          jq --arg img "$TARGET_IMAGE" '
+            .containerDefinitions |= map(if .name == "app" then .image = $img else . end)
+            | {family, taskRoleArn, executionRoleArn, networkMode, containerDefinitions,
+               volumes, placementConstraints, requiresCompatibilities, cpu, memory,
+               runtimePlatform}
+            | with_entries(select(.value != null))' current.json > next.json
+          ARN=$(aws ecs register-task-definition --cli-input-json file://next.json \
+            --query taskDefinition.taskDefinitionArn --output text)
+          rm -f current.json next.json
+          aws ecs update-service --cluster "$NAME" --service "$NAME" \
+            --task-definition "$ARN" >/dev/null
+          echo "Registered $ARN"
+
+          DESIRED=$(aws ecs describe-services --cluster "$NAME" --services "$NAME" \
+            --query 'services[0].desiredCount' --output text)
+          if [ "$DESIRED" = "0" ]; then
+            echo "Production on AWS isn't started yet (start_app = false): revision registered only."
+            exit 0
+          fi
+          for _ in $(seq 1 48); do
+            read -r RUNNING STATE <<<"$(aws ecs describe-services --cluster "$NAME" --services "$NAME" \
+              --query 'services[0].deployments[?status==`PRIMARY`] | [0].[taskDefinition,rolloutState]' \
+              --output text)"
+            [ "$STATE" != "IN_PROGRESS" ] && break
+            sleep 15
+          done
+          if [ "$RUNNING" != "$ARN" ] || [ "$STATE" != "COMPLETED" ]; then
+            echo "Production deployment of $SHA failed: ECS kept $RUNNING ($STATE)."
+            exit 1
+          fi
+          echo "Production on AWS runs $SHA"
