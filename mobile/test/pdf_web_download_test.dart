@@ -10,6 +10,7 @@ import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:tijori/core/api_client.dart';
 import 'package:tijori/core/crypto_service.dart';
+import 'package:tijori/core/file_previews.dart';
 import 'package:tijori/core/platform.dart';
 import 'package:tijori/core/secure_store.dart';
 import 'package:tijori/models/attachment_models.dart';
@@ -67,7 +68,10 @@ Record _record() => Record(
     );
 
 void main() {
-  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  setUp(() {
+    FlutterSecureStorage.setMockInitialValues({});
+    FilePreviews.clear();
+  });
   tearDown(() => AppPlatform.debugIsWeb = null);
 
   Future<_OwnerState> pumpOwner(WidgetTester tester) async {
@@ -113,10 +117,12 @@ void main() {
   testWidgets('phone: an owner\'s PDF opens with no warning', (tester) async {
     AppPlatform.debugIsWeb = false;
     final state = await pumpOwner(tester);
+    // The grid has already fetched it once to draw its preview.
+    final before = state.downloads;
     await tester.tap(find.text('itr.pdf'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('pdf-download-warning')), findsNothing);
-    expect(state.downloads, 1);
+    expect(state.downloads, before + 1);
   });
 
   testWidgets('web: a shared PDF gets no download warning', (tester) async {

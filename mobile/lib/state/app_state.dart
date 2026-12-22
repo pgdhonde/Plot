@@ -29,6 +29,7 @@ import '../core/platform.dart';
 import '../core/confirm_pictures.dart';
 
 import '../core/crypto_service.dart';
+import '../core/file_previews.dart';
 import '../core/stream_cipher.dart';
 
 import '../core/secure_store.dart';
@@ -1453,6 +1454,7 @@ SecretKey? _userRootKey;// ignore: unused_field
       await push.unregister(api);
     }
 
+    FilePreviews.clear();
     api.setToken(null);
 
 
@@ -1545,6 +1547,7 @@ SecretKey? _userRootKey;// ignore: unused_field
 
   Future<void> wipeThisDevice() async {
 
+    FilePreviews.clear();
     api.setToken(null);
 
 
@@ -3298,6 +3301,8 @@ SecretKey? _userRootKey;// ignore: unused_field
     }
     locked = true;
     revealAllowed = false;
+    // Previews of files are decrypted content: drop them with the keys.
+    FilePreviews.clear();
     _fieldCache.clear();
     _wentAway = null;
     _userRootKey = null;
