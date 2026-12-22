@@ -150,8 +150,10 @@ jobs:
       # Repository secrets: RENDER_DEPLOY_HOOK (live service) and
       # RENDER_STAGING_DEPLOY_HOOK (staging service). Without the matching
       # one the image is only published.
+      # Production moved to AWS on 2026-12-22 (Render suspended): once
+      # AWS_PRODUCTION_ROLE_ARN is set, live no longer deploys to Render.
       - name: Deploy to Render (${{ env.TARGET }})
-        if: env.TO_AWS != 'true'
+        if: env.TO_AWS != 'true' && env.PROD_TO_AWS != 'true'
         env:
           HOOK: ${{ env.TARGET == 'live' && secrets.RENDER_DEPLOY_HOOK || env.TARGET == 'staging' && secrets.RENDER_STAGING_DEPLOY_HOOK || '' }}
         run: |
