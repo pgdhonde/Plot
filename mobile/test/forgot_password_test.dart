@@ -85,7 +85,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('sign-in-switch')));
     await tester.pump();
     await tester.enterText(
-        find.widgetWithText(TextFormField, 'Email'), 'asha@example.com');
+        find.widgetWithText(TextFormField, 'you@example.com'), 'asha@example.com');
     await tester.tap(find.text('Forgot password?'));
     await tester.pumpAndSettle();
     expect(find.byType(ForgotPasswordScreen), findsOneWidget);
@@ -166,7 +166,7 @@ void main() {
 
   testWidgets('the eye button shows and hides the password', (tester) async {
     await _pump(tester, _state([]), const LoginScreen());
-    final field = find.widgetWithText(TextFormField, 'Create a password');
+    final field = find.widgetWithText(TextFormField, 'Create a strong password');
     await tester.enterText(field, 'secret-pass-1');
     bool hidden() => tester
         .widget<EditableText>(

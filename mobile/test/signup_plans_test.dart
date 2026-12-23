@@ -18,6 +18,7 @@ import 'package:tijori/core/features.dart';
 import 'package:tijori/core/platform.dart';
 import 'package:tijori/core/secure_store.dart';
 import 'package:tijori/models/models.dart';
+import 'package:tijori/models/plan_models.dart';
 import 'package:tijori/screens/home_shell.dart';
 import 'package:tijori/screens/plans_screen.dart';
 import 'package:tijori/state/app_state.dart';
@@ -178,6 +179,13 @@ Future<void> _toTrial(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+/// The trial notice (ADR-018 amendment, 2026-12-23): "I understand".
+Future<void> _understand(WidgetTester tester) async {
+  expect(find.text(trialNoticeTitle), findsOneWidget);
+  await tester.tap(find.byKey(const Key('trial-notice-understand')));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
@@ -202,6 +210,7 @@ void main() {
     await tester.ensureVisible(find.text('Continue with free trial'));
     await tester.tap(find.text('Continue with free trial'));
     await tester.pumpAndSettle();
+    await _understand(tester);
     expect(find.byType(PlansScreen), findsNothing);
     expect(events, ['closed']);
     expect(play.bought, isEmpty);
@@ -218,6 +227,7 @@ void main() {
     await tester.ensureVisible(cta);
     await tester.tap(cta);
     await tester.pumpAndSettle();
+    await _understand(tester);
     expect(events, ['closed']);
   });
 
@@ -279,6 +289,7 @@ void main() {
     await _toTrial(tester);
     await tester.tap(find.text('Continue with free trial'));
     await tester.pumpAndSettle();
+    await _understand(tester);
     expect(state.pendingSignupPlan, isFalse);
     expect(find.byType(PlansScreen), findsNothing);
     // The Emergency Kit comes next (here it asks for the password, as no

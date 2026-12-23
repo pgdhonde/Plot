@@ -50,7 +50,7 @@ from app.schemas import (
     SignupVerifyOut,
     TokenOut,
 )
-from app.services import consent_ledger, plans, play_cancel
+from app.services import consent_ledger, play_cancel
 from app.services.account_deletion import delete_account
 from app.services.audit import record_event
 from app.services.keys import trusted_key
@@ -653,13 +653,10 @@ def _record_signup_consents(db: Session, user: User, consents, request: Request)
                 status_code=422,
                 detail="The Privacy Notice and the 18+ confirmation are needed to sign up.",
             )
-    if plans.enforced():
-        for purpose in consent_ledger.REQUIRED_WITH_PLANS:
-            if purpose not in choices or choices[purpose][1] != "granted":
-                raise HTTPException(
-                    status_code=422,
-                    detail="Please confirm you've read how the free trial works.",
-                )
+    # ADR-018 amendment (2026-12-23): the trial notice is no longer needed
+    # here. The app shows it when the person continues with the free trial
+    # on the plan screen and records it then (POST /consent). Older apps
+    # that still send it at signup are recorded as before.
     channel, app_version = consent_ledger.client_info(request)
     for purpose, (c, action) in choices.items():
         consent_ledger.append(

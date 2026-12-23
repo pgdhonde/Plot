@@ -333,6 +333,73 @@ def test_the_policy_with_partners_becomes_current_when_partners_go_on(client, mo
         assert v["id"] in ledger.outdated_accounts(db)
 
 
+TRIAL = ("trial-notice-1.0", ledger.NOTICES["trial_notice"]["trial-notice-1.0"])
+
+
+def test_signup_no_longer_needs_the_trial_notice_with_plans_on(
+    client, outbox, monkeypatch  # noqa: F811
+):
+    """ADR-018 amendment (2026-12-23): the notice moved to the plan screen."""
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "plans_enforced", True)
+    sid = _verified_signup(client, outbox, "ledger.trial1@example.com")
+    r = client.post(
+        "/api/v1/auth/signup/complete",
+        json={"signup_id": sid, "consents": _consents()},
+        headers=HEADERS,
+    )
+    assert r.status_code == 201, r.text
+    assert "trial_notice" not in {x.purpose for x in _rows()}
+
+
+def test_older_apps_can_still_send_the_trial_notice_at_signup(
+    client, outbox, monkeypatch  # noqa: F811
+):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "plans_enforced", True)
+    sid = _verified_signup(client, outbox, "ledger.trial2@example.com")
+    consents = _consents() + [{
+        "purpose": "trial_notice", "action": "granted", "notice_version": TRIAL[0],
+        "notice_hash": TRIAL[1], "affirmative_action": "ticked_checkbox",
+    }]
+    r = client.post(
+        "/api/v1/auth/signup/complete",
+        json={"signup_id": sid, "consents": consents},
+        headers=HEADERS,
+    )
+    assert r.status_code == 201, r.text
+    assert ("trial_notice", "granted") in [(x.purpose, x.action) for x in _rows()]
+
+
+def test_trial_notice_is_recorded_when_the_free_trial_is_chosen(client, monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "plans_enforced", True)
+    u = make_user(client, "ledger.trial3@example.com")
+
+    def trial_status():
+        rows = client.get("/api/v1/consent/status", headers=u["headers"]).json()
+        return [r for r in rows if r["purpose_id"] == "trial_notice"]
+
+    # Not yet acknowledged: nothing to show, and nobody is chased for it.
+    assert trial_status() == []
+    r = client.post("/api/v1/consent", headers=u["headers"], json={
+        "purpose": "trial_notice", "notice_version": TRIAL[0], "notice_hash": TRIAL[1],
+        "action": "granted", "affirmative_action": "tapped_button"})
+    assert r.status_code == 201, r.text
+    row = _rows(u["id"])[-1]
+    assert (row.purpose, row.action, row.notice_hash) == ("trial_notice", "granted", TRIAL[1])
+    assert row.affirmative_action == "tapped_button"
+    assert trial_status() and trial_status()[0]["notice_version"] == TRIAL[0]
+    # A wrong hash (different text shown) is refused.
+    r = client.post("/api/v1/consent", headers=u["headers"], json={
+        "purpose": "trial_notice", "notice_version": TRIAL[0], "notice_hash": "0" * 64,
+        "action": "granted"})
+    assert r.status_code == 422, r.text
+
+
 def test_upgrade_chains_old_rows_and_drops_the_account_link(old_database):  # noqa: F811
     from sqlalchemy import inspect
     from sqlalchemy.orm import Session

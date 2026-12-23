@@ -1,27 +1,18 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 
 import '../core/features.dart';
 import '../models/consent_models.dart';
 import '../models/plan_models.dart';
 import '../screens/privacy_policy_screen.dart';
-import '../state/app_state.dart';
 import '../theme.dart';
 
 /// "Your Privacy Matters": shown before a new account's email code is sent.
 /// Returns the choices, or null if the person cancels (nothing is sent).
 ///
-/// The free-trial notice is included when this build has pricing, or when
-/// the server says plans are switched on (it then requires the notice).
+/// The free-trial notice isn't here any more: since the ADR-018 amendment
+/// (2026-12-23) it's shown when they continue with the free trial on the
+/// plan screen (showTrialNotice).
 Future<SignupConsent?> showSignupConsent(BuildContext context) async {
-  var trial = pricingEnabled;
-  if (!trial) {
-    final state = context.read<AppState>();
-    trial = await state
-        .loadPlansLive()
-        .timeout(const Duration(seconds: 8), onTimeout: () => state.plansLive);
-    if (!context.mounted) return null;
-  }
   return showModalBottomSheet<SignupConsent>(
     context: context,
     isScrollControlled: true,
@@ -30,14 +21,15 @@ Future<SignupConsent?> showSignupConsent(BuildContext context) async {
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
     ),
-    builder: (_) => SignupConsentSheet(trialNotice: trial),
+    builder: (_) => const SignupConsentSheet(),
   );
 }
 
 class SignupConsentSheet extends StatefulWidget {
-  const SignupConsentSheet({super.key, this.trialNotice = pricingEnabled});
+  const SignupConsentSheet({super.key, this.trialNotice = false});
 
-  /// Show the free-trial notice (ADR-018 decision 9), which must be ticked.
+  /// Show the free-trial notice here, ticked to continue. Off since the
+  /// ADR-018 amendment (2026-12-23); kept for tests of the old sheet.
   final bool trialNotice;
 
   @override
@@ -365,19 +357,66 @@ class _ConsentBox extends StatelessWidget {
   }
 }
 
+/// The trial notice on the plan screen (ADR-018 amendment, 2026-12-23):
+/// shown when they continue with the free trial. True once they tap
+/// "I understand"; the caller records it before moving on.
+Future<bool> showTrialNotice(BuildContext context, {required DateTime endsOn}) async {
+  final ok = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+    ),
+    builder: (ctx) => SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(18, 18, 18, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TrialNoticeCard(endsOn: endsOn),
+            const SizedBox(height: 6),
+            FilledButton(
+              key: const Key('trial-notice-understand'),
+              onPressed: () => Navigator.pop(ctx, true),
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 15),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
+              ),
+              child: const Text(trialNoticeCheckbox,
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Back to plans'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  return ok == true;
+}
+
 /// The trial notice (ADR-018), word for word as approved: the server knows
 /// its fingerprint (trialNoticeCanonical).
 class TrialNoticeCard extends StatelessWidget {
   const TrialNoticeCard({
     super.key,
     required this.endsOn,
-    required this.value,
-    required this.onChanged,
+    this.value = false,
+    this.onChanged,
   });
 
   final DateTime endsOn;
   final bool value;
-  final ValueChanged<bool> onChanged;
+
+  /// Null: no tick box (the plan screen's sheet has an "I understand"
+  /// button instead).
+  final ValueChanged<bool>? onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -440,9 +479,11 @@ class TrialNoticeCard extends StatelessWidget {
                   ],
                 ),
               ),
+              if (onChanged == null) const SizedBox(height: 10),
+              if (onChanged != null)
               CheckboxListTile(
                 value: value,
-                onChanged: (v) => onChanged(v ?? false),
+                onChanged: (v) => onChanged!(v ?? false),
                 contentPadding: EdgeInsets.zero,
                 controlAffinity: ListTileControlAffinity.leading,
                 title: const Text.rich(TextSpan(children: [

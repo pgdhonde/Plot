@@ -222,32 +222,59 @@ class _LoginScreenState extends State<LoginScreen> {
 
   // ------------------------------------------------------------ the phone
 
+  /// The logo pinned top left; the title, the Login / Create Account tabs
+  /// and the form centred below it.
   Widget _phone(AppState state,
       {required bool busy, required bool verifying, required String? error}) {
     final register = _register;
-    return SignInPage(
-      child: Form(
-        key: _formKey,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const SignInBrand(),
-            const SizedBox(height: 22),
-            SignInHero(
-              title: register
-                  ? 'Create your\nTijori account'
-                  : 'Your family,\nbetter prepared.',
-              line: register
-                  ? "Bring your family's important records, plans "
-                      'and legacy to one secure place.'
-                  : 'Encrypted on your device.',
+    return Scaffold(
+      backgroundColor: const Color(0xFFF6F8FE),
+      body: Stack(
+        children: [
+          const Positioned.fill(child: CustomPaint(painter: SignInBackdrop())),
+          SafeArea(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 14, 20, 0),
+                  child: SignInTopBrand(),
+                ),
+                Expanded(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 480),
+                        child: Form(
+                          key: _formKey,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              register
+                                  ? const SignInTitle(
+                                      title: 'Create your ',
+                                      highlight: 'Tijori',
+                                      line: 'Start organising what matters '
+                                          'to your family.')
+                                  : const SignInTitle(
+                                      title: 'Welcome back',
+                                      line: "Sign in to access your family's "
+                                          'Tijori.'),
+                              const SizedBox(height: 22),
+                              _card(state,
+                                  busy: busy, verifying: verifying, error: error),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 22),
-            const SignInPromises(),
-            const SizedBox(height: 18),
-            _card(state, busy: busy, verifying: verifying, error: error),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -257,94 +284,96 @@ class _LoginScreenState extends State<LoginScreen> {
     final register = _register;
     return SignInCard(
       children: [
-          ..._notices(state),
-          if (register) ...[
-            SignInField(
-              controller: _name,
-              hint: 'Your full name',
-              icon: Icons.person_outline,
-              capitalization: TextCapitalization.words,
-              autofill: const [AutofillHints.name],
-              validator: _nameProblem,
-            ),
-            const SizedBox(height: 14),
-          ],
+        SignInTabs(
+          register: register,
+          onChanged: busy ? null : (_) => _switchMode(),
+        ),
+        const SizedBox(height: 20),
+        ..._notices(state),
+        if (register) ...[
           SignInField(
-            controller: _email,
-            hint: register ? 'Email address' : 'Email',
-            icon: Icons.mail_outline,
-            keyboard: TextInputType.emailAddress,
-            autofill: const [AutofillHints.email],
-            validator: _emailProblem,
+            controller: _name,
+            label: 'Your name',
+            hint: 'Your full name',
+            icon: Icons.person_outline,
+            capitalization: TextCapitalization.words,
+            autofill: const [AutofillHints.name],
+            validator: _nameProblem,
           ),
-          if (verifying && state.smsEnabled) ...[
-            const SizedBox(height: 14),
-            SignInField(
-              controller: _mobile,
-              hint: 'Mobile number',
-              icon: Icons.phone_iphone,
-              prefix: '+91 ',
-              keyboard: TextInputType.phone,
-              autofill: const [AutofillHints.telephoneNumberNational],
-              formatters: [
-                FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(10),
-              ],
-              helper: 'We will send a code by SMS',
-              validator: _mobileProblem,
-            ),
-          ],
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
+        ],
+        SignInField(
+          controller: _email,
+          label: 'Email address',
+          hint: 'you@example.com',
+          icon: Icons.mail_outline,
+          keyboard: TextInputType.emailAddress,
+          autofill: const [AutofillHints.email],
+          validator: _emailProblem,
+        ),
+        if (verifying && state.smsEnabled) ...[
+          const SizedBox(height: 16),
           SignInField(
-            controller: _password,
-            hint: register ? 'Create a password' : 'Password',
-            icon: Icons.lock_outline,
-            obscure: !_showPassword,
-            autofill: [
-              register ? AutofillHints.newPassword : AutofillHints.password,
+            controller: _mobile,
+            label: 'Mobile number',
+            hint: '10-digit mobile number',
+            icon: Icons.phone_iphone,
+            prefix: '+91 ',
+            keyboard: TextInputType.phone,
+            autofill: const [AutofillHints.telephoneNumberNational],
+            formatters: [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(10),
             ],
-            suffix: _eye(),
-            helper: register
-                ? 'At least 8 characters, with letters and numbers'
-                : null,
-            validator: _passwordProblem,
-          ),
-          if (!register)
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(
-                onPressed: busy ? null : _forgot,
-                child: const Text('Forgot password?',
-                    style: TextStyle(
-                        color: signInBlue,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 15)),
-              ),
-            ),
-          SizedBox(height: register ? 22 : 10),
-          if (error != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Text(error,
-                  style: const TextStyle(color: Color(0xFFC62828))),
-            ),
-          SignInButton(
-            key: const ValueKey('sign-in-submit'),
-            label: register ? 'Create My Tijori Account' : 'Sign in',
-            arrow: register,
-            busy: busy,
-            onPressed: busy ? null : _submit,
-          ),
-          const SizedBox(height: 18),
-          const SignInOr(),
-          const SizedBox(height: 18),
-          SignInSwitchButton(
-            key: const ValueKey('sign-in-switch'),
-            lead: register ? 'I already have an account' : 'New here?',
-            action: register ? 'Login' : 'Create account',
-            onPressed: busy ? null : _switchMode,
+            helper: 'We will send a code by SMS',
+            validator: _mobileProblem,
           ),
         ],
+        const SizedBox(height: 16),
+        SignInField(
+          controller: _password,
+          label: register ? 'Create password' : 'Password',
+          hint: register ? 'Create a strong password' : 'Enter your password',
+          icon: Icons.lock_outline,
+          obscure: !_showPassword,
+          autofill: [
+            register ? AutofillHints.newPassword : AutofillHints.password,
+          ],
+          suffix: _eye(),
+          validator: _passwordProblem,
+        ),
+        if (register) ...[
+          const SizedBox(height: 12),
+          const SignInTip('Use at least 8 characters, with letters and numbers.'),
+          const SizedBox(height: 20),
+        ] else ...[
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: busy ? null : _forgot,
+              child: const Text('Forgot password?',
+                  style: TextStyle(
+                      color: signInBlue,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15)),
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (error != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(error,
+                style: const TextStyle(color: Color(0xFFC62828))),
+          ),
+        SignInButton(
+          key: const ValueKey('sign-in-submit'),
+          label: register ? 'Create my Tijori' : 'Login securely',
+          arrow: true,
+          busy: busy,
+          onPressed: busy ? null : _submit,
+        ),
+      ],
     );
   }
 

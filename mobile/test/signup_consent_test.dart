@@ -60,11 +60,11 @@ Future<(AppState, List<http.Request>)> _pump(WidgetTester tester,
   await tester.enterText(
       find.widgetWithText(TextFormField, 'Your full name'), 'Asha');
   await tester.enterText(
-      find.widgetWithText(TextFormField, 'Email address'), 'Asha@Example.com');
+      find.widgetWithText(TextFormField, 'you@example.com'), 'Asha@Example.com');
   await tester.enterText(
-      find.widgetWithText(TextFormField, 'Create a password'), 'a-long-password-1');
-  await tester.ensureVisible(find.text('Create My Tijori Account'));
-  await tester.tap(find.text('Create My Tijori Account'));
+      find.widgetWithText(TextFormField, 'Create a strong password'), 'a-long-password-1');
+  await tester.ensureVisible(find.text('Create my Tijori'));
+  await tester.tap(find.text('Create my Tijori'));
   await tester.pumpAndSettle();
   return (state, requests);
 }
@@ -202,21 +202,18 @@ void main() {
       if (termsConsentEnabled) 'terms': 'granted',
       'age_18_plus': 'granted',
       'marketing_email': 'refused',
-      if (pricingEnabled) 'trial_notice': 'granted',
     });
   });
 
-  testWidgets('the server switching plans on adds the trial notice',
+  testWidgets('with plans on, sign-up no longer asks for the trial notice',
       (tester) async {
-    // The web and builds without pricing ask the server (ADR-018), as the
-    // server then requires the notice at sign-up.
+    // ADR-018 amendment (2026-12-23): it's shown at "Continue with free
+    // trial" on the plan screen instead.
     final (state, requests) = await _pump(tester, plansOn: true);
-    expect(_trialShown(tester), isTrue);
-    expect(state.showPlans, isTrue);
+    expect(_trialShown(tester), isFalse);
+    expect(find.byType(TrialNoticeCard), findsNothing);
     await _tick(tester, 'I have read the Privacy Notice');
     await _tick(tester, 'I confirm that I am 18 years');
-    expect(await _agreeEnabled(tester), isFalse);
-    await _tickTrialIfShown(tester);
     expect(await _agreeEnabled(tester), isTrue);
     await tester.ensureVisible(find.text('Agree & send code'));
     await tester.tap(find.text('Agree & send code'));
@@ -224,14 +221,13 @@ void main() {
     expect(requests.single.url.path, '/api/v1/auth/signup/start');
     final saved = jsonDecode((await state.store.readPendingConsents())!) as Map;
     expect([for (final e in saved['events'] as List) (e as Map)['purpose']],
-        contains('trial_notice'));
+        isNot(contains('trial_notice')));
   });
 
-  testWidgets('plans off on the server: no trial notice without pricing',
+  testWidgets('plans off on the server: no trial notice either',
       (tester) async {
-    final (state, _) = await _pump(tester);
-    expect(_trialShown(tester), pricingEnabled);
-    expect(state.plansLive, isFalse);
+    await _pump(tester);
+    expect(_trialShown(tester), isFalse);
   });
 
   test('consent events name each purpose, the notice and the action',

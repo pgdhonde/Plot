@@ -261,7 +261,12 @@ class SignInField extends StatelessWidget {
     this.helper,
     this.maxLength,
     this.onSubmitted,
+    this.label,
   });
+
+  /// Shown above the box (the sign-in and create-account look); [hint] is
+  /// then the grey text inside it. Without it, [hint] is a floating label.
+  final String? label;
 
   final TextEditingController controller;
   final String hint;
@@ -280,11 +285,12 @@ class SignInField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final boxed = label != null;
     OutlineInputBorder edge(Color c, [double w = 1]) => OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(boxed ? 12 : 16),
           borderSide: BorderSide(color: c, width: w),
         );
-    return TextFormField(
+    final field = TextFormField(
       controller: controller,
       keyboardType: keyboard,
       autofillHints: autofill,
@@ -297,24 +303,38 @@ class SignInField extends StatelessWidget {
       enableSuggestions: !obscure,
       style: const TextStyle(fontSize: 16, color: signInInk),
       decoration: InputDecoration(
-        labelText: hint,
+        labelText: boxed ? null : hint,
+        hintText: boxed ? hint : null,
+        hintStyle: const TextStyle(color: Color(0xFF8A93A6), fontSize: 15),
         floatingLabelBehavior: FloatingLabelBehavior.auto,
         labelStyle: const TextStyle(color: signInSoft),
         filled: true,
         fillColor: Colors.white,
         prefixIcon: Padding(
           padding: const EdgeInsets.only(left: 14, right: 8),
-          child: Icon(icon, color: const Color(0xFF6B7488)),
+          child: boxed && prefix != null
+              // Always shown beside the icon, so the hint doesn't jump.
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, color: const Color(0xFF6B7488)),
+                    const SizedBox(width: 8),
+                    Text(prefix!.trim(),
+                        style:
+                            const TextStyle(fontSize: 16, color: signInInk)),
+                  ],
+                )
+              : Icon(icon, color: const Color(0xFF6B7488)),
         ),
         prefixIconConstraints: const BoxConstraints(minWidth: 52),
-        prefixText: prefix,
+        prefixText: boxed ? null : prefix,
         suffixIcon: suffix,
         helperText: helper,
         helperStyle: const TextStyle(color: signInSoft, fontSize: 13),
         helperMaxLines: 2,
         counterText: '',
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+        contentPadding: EdgeInsets.symmetric(
+            horizontal: 16, vertical: boxed ? 15 : 18),
         border: edge(signInLine),
         enabledBorder: edge(signInLine),
         focusedBorder: edge(signInBlue, 1.6),
@@ -322,6 +342,21 @@ class SignInField extends StatelessWidget {
         focusedErrorBorder: edge(const Color(0xFFC62828), 1.6),
       ),
       validator: validator,
+    );
+    if (!boxed) return field;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 7),
+          child: Text(label!,
+              style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14.5,
+                  color: signInInk)),
+        ),
+        field,
+      ],
     );
   }
 }
@@ -463,6 +498,191 @@ class SignInSwitchButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The small logo and "tijori.ai", pinned to the top left of the sign-in
+/// and create-account screens.
+class SignInTopBrand extends StatelessWidget {
+  const SignInTopBrand({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        // Stand-in until the flower logo file arrives.
+        Container(
+          key: const ValueKey('brand-logo'),
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(11),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF3B8BFF), Color(0xFF1456E8)],
+            ),
+          ),
+          child: const Icon(Icons.filter_vintage, color: Colors.white, size: 24),
+        ),
+        const SizedBox(width: 10),
+        const Text.rich(
+          TextSpan(children: [
+            TextSpan(text: 'tijori'),
+            TextSpan(text: '.ai', style: TextStyle(color: signInBlue)),
+          ]),
+          style: TextStyle(
+              fontSize: 24, fontWeight: FontWeight.w800, color: signInInk),
+        ),
+      ],
+    );
+  }
+}
+
+/// The page title and its line, centred: "Welcome back" or
+/// "Create your Tijori" (the last word in blue).
+class SignInTitle extends StatelessWidget {
+  const SignInTitle({
+    super.key,
+    required this.title,
+    this.highlight,
+    required this.line,
+  });
+
+  final String title;
+
+  /// Added after [title] in blue.
+  final String? highlight;
+  final String line;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text.rich(
+          TextSpan(children: [
+            TextSpan(text: title),
+            if (highlight != null)
+              TextSpan(
+                  text: highlight, style: const TextStyle(color: signInBlue)),
+          ]),
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+              fontSize: 32,
+              fontWeight: FontWeight.w800,
+              color: signInInk,
+              height: 1.1),
+        ),
+        const SizedBox(height: 8),
+        Text(line,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 15.5, color: signInSoft)),
+      ],
+    );
+  }
+}
+
+/// The Login / Create Account switch at the top of the card.
+class SignInTabs extends StatelessWidget {
+  const SignInTabs({
+    super.key,
+    required this.register,
+    required this.onChanged,
+  });
+
+  final bool register;
+
+  /// Called with true for Create Account; null while busy.
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    // The tab that isn't selected switches mode ('sign-in-switch').
+    Widget tab(String text, IconData icon, bool value) {
+      final on = value == register;
+      final key = ValueKey(on ? 'sign-in-tab-current' : 'sign-in-switch');
+      return Expanded(
+        child: Semantics(
+          button: true,
+          selected: on,
+          child: InkWell(
+            key: key,
+            borderRadius: BorderRadius.circular(25),
+            onTap: on || onChanged == null ? null : () => onChanged!(value),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              height: 50,
+              decoration: on
+                  ? BoxDecoration(
+                      borderRadius: BorderRadius.circular(25),
+                      gradient: const LinearGradient(
+                          colors: [signInBlue, signInBlueDeep]),
+                      boxShadow: const [
+                        BoxShadow(
+                            color: Color(0x331F5EF0),
+                            blurRadius: 12,
+                            offset: Offset(0, 5)),
+                      ],
+                    )
+                  : BoxDecoration(borderRadius: BorderRadius.circular(25)),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon, size: 20, color: on ? Colors.white : signInInk),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(text,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15.5,
+                            color: on ? Colors.white : signInInk)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+          color: const Color(0xFFE8EEFC),
+          borderRadius: BorderRadius.circular(28)),
+      child: Row(
+        children: [
+          tab('Login', Icons.login, false),
+          tab('Create Account', Icons.person_add_alt_1_outlined, true),
+        ],
+      ),
+    );
+  }
+}
+
+/// The blue tip under the new password.
+class SignInTip extends StatelessWidget {
+  const SignInTip(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+            color: const Color(0xFFEAF1FE),
+            borderRadius: BorderRadius.circular(12)),
+        child: Row(
+          children: [
+            const Icon(Icons.verified_user_outlined, color: signInBlue),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(text,
+                  style: const TextStyle(fontSize: 13.5, color: signInInk)),
+            ),
+          ],
+        ),
+      );
 }
 
 /// Soft light-blue waves behind the screen.

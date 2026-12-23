@@ -1341,6 +1341,33 @@ SecretKey? _userRootKey;// ignore: unused_field
     });
   }
 
+  /// "I understand" on the trial notice (ADR-018 amendment, 2026-12-23).
+  /// Throws if it couldn't be saved: the plan screen then stays (save first).
+  Future<void> acknowledgeTrialNotice() async {
+    await api.post('/consent', {
+      'purpose': 'trial_notice',
+      'action': 'granted',
+      'notice_version': trialNoticeVersion,
+      'notice_hash': await trialNoticeHash(),
+      'affirmative_action': 'tapped_button',
+    });
+  }
+
+  /// On the free trial with plans on, and the trial notice not yet
+  /// acknowledged: the plan screen opens again until it is, or until a paid
+  /// plan is chosen. False when unsure (offline, an older server).
+  Future<bool> trialNoticeOutstanding() async {
+    if (!pricingEnabled || AppPlatform.isWeb) return false;
+    try {
+      final plan = await loadAccountPlan();
+      if (plan == null || !plan.enforced || !plan.isTrial) return false;
+      final status = await loadConsentStatus();
+      return !status.any((s) => s.purpose == 'trial_notice');
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// The consent events remembered for [email] (ADR-015), or null.
   Future<List<Map<String, dynamic>>?> _pendingConsentEvents(
       String email) async {

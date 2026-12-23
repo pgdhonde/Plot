@@ -61,7 +61,8 @@ NOTICES: dict[str, dict[str, str]] = {
         "partner-share-1.0": "7350de16d9648ed0c7557c38637a88d6ef49eb5cec4516a5360c956245c813d2",
     },
     "terms": {},  # no Terms document yet
-    # The trial notice at signup (ADR-018), with "[date]" where the app shows
+    # The trial notice (ADR-018; shown at "Continue with free trial" since
+    # the 2026-12-23 amendment), with "[date]" where the app shows
     # the trial's end (trialNoticeCanonical in mobile/lib/models/plan_models.dart).
     "trial_notice": {
         "trial-notice-1.0": "e1757e6acc4cc63d25e96f44afa8c84ccd90bc5e26c3db6a2c2cc131656818b0",
@@ -142,8 +143,6 @@ CLIENT_PURPOSES = {"privacy_notice", "terms", "age_18_plus", "marketing_email", 
 # Shown per share or per partner, not as one line in "Your consents".
 _PER_RELATIONSHIP = {"sharing_grant", "partner_connection", "partner_share"}
 REQUIRED_AT_SIGNUP = {"privacy_notice", "age_18_plus"}
-# Also required while plans are enforced (ADR-018).
-REQUIRED_WITH_PLANS = {"trial_notice"}
 
 ACTIONS = {"granted", "refused", "withdrawn", "superseded"}
 AFFIRMATIVE = {

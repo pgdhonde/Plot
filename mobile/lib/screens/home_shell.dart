@@ -86,6 +86,11 @@ class _HomeShellState extends State<HomeShell> {
       }
 
       WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(offer()));
+    } else {
+      // ADR-018 amendment (2026-12-23): still on the trial without having
+      // seen its notice (the app closed on the plan screen): choose again.
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => unawaited(_planIfTrialNoticeOutstanding()));
     }
     _app = state..tourRequests.addListener(_onTourRequest);
     // Push arrived while the app is open: show it like a normal notification.
@@ -123,6 +128,23 @@ class _HomeShellState extends State<HomeShell> {
         setState(() => _index = _todo);
       }
     }));
+  }
+
+  bool _planOpen = false;
+  Future<void> _planIfTrialNoticeOutstanding() async {
+    final state = context.read<AppState>();
+    if (_planOpen || !await state.trialNoticeOutstanding() || !mounted) return;
+    // Wait for the vault doors and anything already on top.
+    while (mounted &&
+        (state.doors.busy || ModalRoute.of(context)?.isCurrent == false)) {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
+    if (!mounted || _planOpen) return;
+    _planOpen = true;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => const PlansScreen(atSignup: true),
+    ));
+    _planOpen = false;
   }
 
   @override

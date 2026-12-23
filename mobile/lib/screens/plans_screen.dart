@@ -8,6 +8,7 @@ import '../models/plan_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/grace_widgets.dart';
+import '../widgets/signup_consent.dart' show showTrialNotice;
 
 const _indigo = Color(0xFF4338CA);
 const _indigoSoft = Color(0xFFEEF0FF);
@@ -69,7 +70,7 @@ class _PlansScreenState extends State<PlansScreen> {
   void _choose(PlanSpec plan) {
     if (plan.isFree) {
       if (widget.atSignup) {
-        _leave();
+        unawaited(_continueWithTrial());
       } else if (_onPaidPlan(context.read<AppState>().accountPlan)) {
         _showManageSubscription(context);
       }
@@ -101,6 +102,32 @@ class _PlansScreenState extends State<PlansScreen> {
       return;
     }
     unawaited(_buyAfterWarning(state, plan));
+  }
+
+  /// "Continue with free trial" (ADR-018 amendment, 2026-12-23): the trial
+  /// notice, then the acknowledgement saved in the consent ledger, then on.
+  /// Not saved (offline): they stay here and can try again.
+  bool _acknowledging = false;
+  Future<void> _continueWithTrial() async {
+    if (_acknowledging) return;
+    final state = context.read<AppState>();
+    final plan = state.accountPlan;
+    final endsOn = plan != null && plan.isTrial && plan.endsAt != null
+        ? plan.endsAt!
+        : trialEndFrom(DateTime.now());
+    if (!await showTrialNotice(context, endsOn: endsOn) || !mounted) return;
+    _acknowledging = true;
+    try {
+      await state.acknowledgeTrialNotice();
+      if (mounted) _leave();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text("Couldn't save that. Check your connection and "
+              'try again.')));
+    } finally {
+      _acknowledging = false;
+    }
   }
 
   /// Moving down (the trial counts as Premium), or anything already waiting
