@@ -19,6 +19,7 @@ import '../widgets/attachment_view.dart';
 import '../widgets/document_scan_card.dart';
 import '../widgets/guided_form.dart';
 import '../widgets/record_form.dart';
+import '../widgets/share_widgets.dart' show offerShareAfterAdd;
 import '../widgets/typed_record_form.dart';
 import '../widgets/voice_note.dart';
 
@@ -400,6 +401,8 @@ class _AddRecordScreenState extends State<AddRecordScreen> {
               : {for (final e in _fields.entries) e.key: e.value.text},
         );
       }
+      // New records are private until shared (ADR-011): offer the family.
+      if (mounted) await offerShareAfterAdd(context, record);
       if (mounted) Navigator.of(context).pop(record);
     } catch (e) {
       if (mounted) {

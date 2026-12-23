@@ -158,6 +158,11 @@ def create_share(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ShareOut:
+    # ADR-015: refuse an unknown share notice before changing anything.
+    if body.notice_version is not None and (
+        body.notice_version not in consent_ledger.NOTICES["share_review"]
+    ):
+        raise HTTPException(status_code=422, detail="unknown share notice version")
     rec = _writable_record(db, user, body.record_id)
     if body.recipient_email:
         recipient = db.scalars(
@@ -292,6 +297,7 @@ def create_share(
         action="granted",
         affirmative_action="tapped_share",
         request=request,
+        notice_version=body.notice_version,
     )
     db.commit()
     record_event(

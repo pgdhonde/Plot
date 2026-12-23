@@ -23,13 +23,13 @@ import 'package:tijori/theme.dart';
 const _serverPrivacyHash =
     '30048fec2f43d5901ad170c217443908d9a9b14a6cf81e3058550e85afc513e0';
 const _serverShareHash =
-    '73031d6592f3ea612a01393bc0b134d0454085ca4c0e0f26323799e8f043158a';
+    '3875e26562cd4c15c1ed8d7c0941739fa688e15539121ce4ad82d4565df6eed3';
 
 void main() {
   test('notice fingerprints match the server for these versions', () async {
     expect(consentNoticeVersion, 'privacy-1.3');
     expect(await privacyNoticeHash(), _serverPrivacyHash);
-    expect(shareReviewNoticeVersion, 'share-review-1.0');
+    expect(shareReviewNoticeVersion, 'share-review-1.1');
     expect(await noticeHash(shareReviewNotice), _serverShareHash);
   });
 

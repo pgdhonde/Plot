@@ -4703,6 +4703,13 @@ SecretKey? _userRootKey;// ignore: unused_field
   // Sharing (envelope re-wrap; no email is ever sent)
   // ---------------------------------------------------------------------------
 
+  /// Whether to offer sharing with the family right after a record is
+  /// added ("Don't ask me again" turns it off; Account turns it back on).
+  Future<bool> askShareAfterAdd() => store.readAskShareAfterAdd();
+
+  Future<void> setAskShareAfterAdd(bool ask) =>
+      store.saveAskShareAfterAdd(ask);
+
   /// Who [recordId] is shared with. Empty when this user can't manage it.
   Future<List<ShareGrantItem>> loadRecordShares(String recordId) async {
     try {
@@ -4766,6 +4773,8 @@ SecretKey? _userRootKey;// ignore: unused_field
       'recipient_wrapped_deks': wrapped,
       if (expiresAt != null) 'expires_at': _isoDate(expiresAt),
       if (purpose.isNotEmpty) 'purpose': purpose,
+      // The share notice shown before sharing (ADR-015).
+      'notice_version': shareReviewNoticeVersion,
       if (files != null) ...{
         'attachment_scope': [for (final f in files) f.id],
         'recipient_attachment_wraps': fileWraps,

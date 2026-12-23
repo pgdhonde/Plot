@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -163,14 +165,43 @@ class _SharedWithBarState extends State<SharedWithBar> {
   }
 }
 
+/// Offers to share a record the user has just added with their family
+/// members (family only; trusted contacts stay on the record's Share
+/// button). Nobody is ticked to start with. Skipped when the record has no
+/// details yet or the user chose "Don't ask me again".
+Future<void> offerShareAfterAdd(BuildContext context, Record record) async {
+  if (record.fields.isEmpty) return;
+  final state = context.read<AppState>();
+  if (!await state.askShareAfterAdd() || !context.mounted) return;
+  await showModalBottomSheet<Object>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (ctx) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+      child: _ShareSheet(
+        record: record,
+        existing: const [],
+        onAccessChanged: () async {},
+        afterAdd: true,
+      ),
+    ),
+  );
+}
+
 class _ShareSheet extends StatefulWidget {
   const _ShareSheet({
     required this.record,
     required this.existing,
     required this.onAccessChanged,
+    this.afterAdd = false,
   });
 
   final Record record;
+
+  /// Opened straight after the record was added: family only, a "Not now"
+  /// button and "Don't ask me again".
+  final bool afterAdd;
 
   /// People who already have access to this record.
   final List<ShareGrantItem> existing;
@@ -265,10 +296,24 @@ class _ShareSheetState extends State<_ShareSheet> {
   /// The record's attached files, all shared (ADR-013). null while loading.
   List<AttachmentItem>? _files;
 
+  /// "Don't ask me again" ticked (just-added mode); saved when the sheet
+  /// closes, however it closes.
+  bool _dontAsk = false;
+  late final AppState _state;
+
   @override
   void initState() {
     super.initState();
+    _state = context.read<AppState>();
     _loadFiles();
+  }
+
+  @override
+  void dispose() {
+    if (widget.afterAdd && _dontAsk) {
+      unawaited(_state.setAskShareAfterAdd(false).catchError((_) {}));
+    }
+    super.dispose();
   }
 
   Future<void> _loadFiles() async {
@@ -417,26 +462,57 @@ class _ShareSheetState extends State<_ShareSheet> {
   /// can be ticked, and someone new can be added without leaving.
   List<Widget> _peopleChoices(BuildContext context) {
     final state = context.watch<AppState>();
-    final people = state.contacts;
+    final afterAdd = widget.afterAdd;
+    // Just added: family members only (trusted contacts stay on the
+    // record's Share button).
+    final people = afterAdd
+        ? state.contacts.where((c) => c.isFamily).toList()
+        : state.contacts;
     // Only the family's owner adds people (ADR-011).
     final canAdd = state.activeFamily?.isOwner ?? true;
-    final add = !canAdd
-        ? const SizedBox.shrink()
-        : Align(
-      alignment: Alignment.centerLeft,
-      child: TextButton.icon(
-        onPressed: _addPerson,
-        icon: const Icon(Icons.person_add_alt_1_outlined),
-        label: const Text('Add a person'),
-      ),
-    );
+    // Members see the owner on their people list as "Family owner".
+    final owner = state.contacts
+            .where((c) => c.isMemberEntry && c.relationship == 'Family owner')
+            .firstOrNull
+            ?.displayName ??
+        '';
+    final Widget add;
+    if (canAdd) {
+      add = Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          key: const ValueKey('share-add-person'),
+          onPressed: _addPerson,
+          icon: const Icon(Icons.person_add_alt_1_outlined),
+          label: Text(!afterAdd
+              ? 'Add a person'
+              : people.isEmpty
+                  ? 'Add a family member'
+                  : 'Add more members'),
+        ),
+      );
+    } else if (afterAdd) {
+      add = Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Text(
+          'Ask ${owner.isEmpty ? "the family's owner" : owner} to add more '
+          'people.',
+          style: const TextStyle(color: TijoriTheme.muted, fontSize: 12.5),
+        ),
+      );
+    } else {
+      add = const SizedBox.shrink();
+    }
     if (people.isEmpty) {
       return [
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 8),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
           child: Text(
-            'You can only share with people you have added. Add a family '
-            'member or trusted contact to share with them.',
+            afterAdd
+                ? "You haven't added any family members yet. Add one to "
+                    'share this with them.'
+                : 'You can only share with people you have added. Add a '
+                    'family member or trusted contact to share with them.',
           ),
         ),
         add,
@@ -512,11 +588,19 @@ class _ShareSheetState extends State<_ShareSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
-              'Share this record',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            Text(
+              widget.afterAdd
+                  ? 'Share ${widget.record.title.trim().isEmpty ? 'this' : '"${widget.record.title.trim()}"'} '
+                      'with your family?'
+                  : 'Share this record',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 4),
+            if (widget.afterAdd)
+              const Text(
+                'Only you can see it until you share it.',
+                style: TextStyle(fontSize: 13),
+              ),
             const Text(
               'Nothing is emailed — it appears in their app under '
               'Inbox → Shared with you.',
@@ -531,56 +615,60 @@ class _ShareSheetState extends State<_ShareSheet> {
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(_error!, style: const TextStyle(color: Colors.red)),
               ),
-            const SizedBox(height: 14),
-            DropdownButtonFormField<String>(
-              initialValue: _purpose,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: 'Why are you sharing it?',
-                isDense: true,
-              ),
-              items: [
-                for (final (code, label) in sharePurposes)
-                  DropdownMenuItem(value: code, child: Text(label)),
-              ],
-              onChanged: (v) => setState(() => _purpose = v ?? ''),
-            ),
-            const SizedBox(height: 14),
-            const Text('Details they can see',
-                style: TextStyle(fontWeight: FontWeight.w600)),
-            if (_fields.isEmpty)
-              Container(
-                margin: const EdgeInsets.symmetric(vertical: 8),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFF8E7),
-                  borderRadius: BorderRadius.circular(10),
+            // Just added: kept short (purpose "Not stated"; every detail is
+            // shared, as on the Share button).
+            if (!widget.afterAdd) ...[
+              const SizedBox(height: 14),
+              DropdownButtonFormField<String>(
+                initialValue: _purpose,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Why are you sharing it?',
+                  isDense: true,
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Add details to this record first — only details '
-                      'can be shared, not the title alone.',
-                    ),
-                    const SizedBox(height: 6),
-                    OutlinedButton.icon(
-                      onPressed: () => Navigator.pop(context, _addDetails),
-                      icon: const Icon(Icons.edit_outlined, size: 18),
-                      label: const Text('Add details'),
-                    ),
-                  ],
+                items: [
+                  for (final (code, label) in sharePurposes)
+                    DropdownMenuItem(value: code, child: Text(label)),
+                ],
+                onChanged: (v) => setState(() => _purpose = v ?? ''),
+              ),
+              const SizedBox(height: 14),
+              const Text('Details they can see',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+              if (_fields.isEmpty)
+                Container(
+                  margin: const EdgeInsets.symmetric(vertical: 8),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF8E7),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Add details to this record first — only details '
+                        'can be shared, not the title alone.',
+                      ),
+                      const SizedBox(height: 6),
+                      OutlinedButton.icon(
+                        onPressed: () => Navigator.pop(context, _addDetails),
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        label: const Text('Add details'),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            // Every detail is shared: listed, not chosen.
-            for (final f in _fields)
-              ListTile(
-                key: ValueKey('share-detail-$f'),
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.check, size: 18),
-                title: Text(f),
-              ),
+              // Every detail is shared: listed, not chosen.
+              for (final f in _fields)
+                ListTile(
+                  key: ValueKey('share-detail-$f'),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.check, size: 18),
+                  title: Text(f),
+                ),
+            ],
             if (_files == null || _files!.isNotEmpty) ...[
               const SizedBox(height: 10),
               const Text('Files they can see',
@@ -661,15 +749,41 @@ class _ShareSheetState extends State<_ShareSheet> {
               style: TextStyle(color: TijoriTheme.muted, fontSize: 12),
             ),
             const SizedBox(height: 14),
-            FilledButton(
-              onPressed: _saving || _fields.isEmpty || _blocked != null
-                  ? null
-                  : _submit,
-              child: Text(_saving
-                  ? 'Sharing…'
-                  : _personIds.length > 1
-                      ? 'Share with ${_personIds.length} people'
-                      : 'Share'),
+            if (widget.afterAdd)
+              CheckboxListTile(
+                key: const ValueKey('share-dont-ask'),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _dontAsk,
+                onChanged: (v) => setState(() => _dontAsk = v ?? false),
+                title: const Text("Don't ask me after adding a record"),
+                subtitle: const Text('You can turn this back on in Account.'),
+              ),
+            Row(
+              children: [
+                if (widget.afterAdd) ...[
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: _saving ? null : () => Navigator.pop(context),
+                      child: const Text('Not now'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: FilledButton(
+                    onPressed: _saving || _fields.isEmpty || _blocked != null
+                        ? null
+                        : _submit,
+                    child: Text(_saving
+                        ? 'Sharing…'
+                        : _personIds.length > 1
+                            ? 'Share with ${_personIds.length} people'
+                            : 'Share'),
+                  ),
+                ),
+              ],
             ),
             if (!_saving && _blocked != null)
               Padding(

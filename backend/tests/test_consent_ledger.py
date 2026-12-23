@@ -165,6 +165,25 @@ def test_share_and_revoke_are_recorded_with_the_share(client):
     assert history[0]["recipient"] == "asha.kulkarni@example.com"
 
 
+def test_share_records_the_notice_the_app_showed(client):
+    owner, friend, rec = _setup(client)
+    r = _share(client, owner, rec, "asha.kulkarni@example.com", ["Insurer"],
+               notice_version="share-review-1.1")
+    assert r.status_code == 201, r.text
+    row = [x for x in _rows(owner["id"]) if x.purpose == "sharing_grant"][0]
+    assert row.notice_version == "share-review-1.1"
+    assert row.notice_hash == ledger.NOTICES["share_review"]["share-review-1.1"]
+
+
+def test_share_with_an_unknown_notice_is_refused_and_nothing_changes(client):
+    owner, friend, rec = _setup(client)
+    r = _share(client, owner, rec, "asha.kulkarni@example.com", ["Insurer"],
+               notice_version="share-review-9.9")
+    assert r.status_code == 422
+    assert client.get(f"/api/v1/records/{rec}/shares", headers=owner["headers"]).json() == []
+    assert not [x for x in _rows(owner["id"]) if x.purpose == "sharing_grant"]
+
+
 def test_tampering_is_detected(client):
     u = make_user(client, "ledger.six@example.com")
     version, h = PRIVACY

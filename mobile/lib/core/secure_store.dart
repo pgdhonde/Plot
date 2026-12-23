@@ -365,6 +365,14 @@ class SecureStore {
 
   Future<String?> readKitLocation() => _storage.read(key: _scoped('kit.where'));
 
+  /// Whether to offer sharing with the family straight after adding a
+  /// record (per account, on this device). True until the user says no.
+  Future<void> saveAskShareAfterAdd(bool ask) => _storage.write(
+      key: _scoped('settings.askShareAfterAdd'), value: ask ? '1' : '0');
+
+  Future<bool> readAskShareAfterAdd() async =>
+      await _storage.read(key: _scoped('settings.askShareAfterAdd')) != '0';
+
   /// Which account an email signed in as on this device (not secret): lets
   /// sign-in find this device's ID before it knows the account (ADR-007).
   /// Whether the vault doors play sounds on this device (not per account:

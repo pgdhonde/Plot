@@ -45,6 +45,9 @@ NOTICES: dict[str, dict[str, str]] = {
     },
     "share_review": {
         "share-review-1.0": "73031d6592f3ea612a01393bc0b134d0454085ca4c0e0f26323799e8f043158a",
+        # Shorter text, also shown in the offer to share right after adding
+        # a record; apps that show it say so with each share.
+        "share-review-1.1": "3875e26562cd4c15c1ed8d7c0941739fa688e15539121ce4ad82d4565df6eed3",
     },
     # ADR-017: the text on the "Connect with this partner?" screen
     # (partnerConnectNotice in mobile/lib/models/partner_models.dart).
@@ -305,11 +308,18 @@ def share_event(
     action: str,
     affirmative_action: str,
     request: Request | None = None,
+    notice_version: str | None = None,
 ) -> ConsentLedger:
     """A share (granted) or its end (withdrawn), written in the same
-    transaction as the share change itself."""
+    transaction as the share change itself.
+
+    notice_version: the share notice the app showed, when it says (a known
+    version only: 422 otherwise). Apps that don't say showed share-review-1.0.
+    """
     channel, app_version = client_info(request)
-    version = CURRENT_NOTICE["share_review"]
+    version = notice_version or CURRENT_NOTICE["share_review"]
+    if version not in NOTICES["share_review"]:
+        raise HTTPException(status_code=422, detail="unknown share notice version")
     return append(
         db,
         account_id=sharer_id,

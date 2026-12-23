@@ -607,6 +607,10 @@ class ShareIn(BaseModel):
     # Why it is shared, from a fixed list (ADR-001).
     purpose: SharePurpose = ""
 
+    # The share notice the app showed (ADR-015), e.g. "share-review-1.1";
+    # recorded with the consent. Older apps send none (share-review-1.0).
+    notice_version: str | None = Field(default=None, max_length=40)
+
     # Attached files to share (ADR-013), with their name and content DEKs
     # re-wrapped to the recipient on the sharer's device. Files left out
     # stop being shared. None keeps an existing share's files as they are

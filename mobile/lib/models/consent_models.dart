@@ -11,13 +11,14 @@ import 'plan_models.dart';
 const consentNoticeVersion = 'privacy-1.3';
 
 /// The notice shown in the share sheet before sharing (ADR-015,
-/// `sharing_grant`). The server records each share against this version.
-const shareReviewNoticeVersion = 'share-review-1.0';
+/// `sharing_grant`), on the Share button and in the offer after adding a
+/// record. Each share sends this version; the server records it with its
+/// fingerprint. (1.0 was a longer text; older builds still show it.)
+const shareReviewNoticeVersion = 'share-review-1.1';
 const shareReviewNotice =
-    'Details and files are re-encrypted for them on this phone. '
-    'When you edit a shared detail they see the new value; new '
-    'details stay private unless you share them. Stopping a share '
-    "ends their access, but can't undo what they've already seen.";
+    "They'll see all its details and files. If you change a detail, they "
+    "see the change. You can stop sharing at any time, but that can't "
+    "undo what they've already seen.";
 
 /// The exact Privacy Notice text, in a fixed form, for its fingerprint.
 String privacyNoticeCanonical() => jsonEncode([

@@ -288,6 +288,8 @@ class MoreScreen extends StatelessWidget {
                       ),
                     ),
                     const Divider(),
+                    const AskShareAfterAddSwitch(),
+                    const Divider(),
                     ListTile(
                       leading: const Icon(Icons.logout),
                       title: const Text('Sign out'),
@@ -428,4 +430,42 @@ Future<void> showQuickAdd(BuildContext context) async {
       );
     },
   );
+}
+
+/// Turns the "Share with your family?" offer after adding a record on or
+/// off (it can also be turned off from the offer itself).
+class AskShareAfterAddSwitch extends StatefulWidget {
+  const AskShareAfterAddSwitch({super.key});
+
+  @override
+  State<AskShareAfterAddSwitch> createState() => _AskShareAfterAddSwitchState();
+}
+
+class _AskShareAfterAddSwitchState extends State<AskShareAfterAddSwitch> {
+  bool? _ask;
+
+  @override
+  void initState() {
+    super.initState();
+    context.read<AppState>().askShareAfterAdd().then((ask) {
+      if (mounted) setState(() => _ask = ask);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      key: const ValueKey('ask-share-after-add'),
+      secondary: const Icon(Icons.group_add_outlined),
+      title: const Text('Offer to share new records'),
+      subtitle: const Text('Ask to share with family after adding a record'),
+      value: _ask ?? true,
+      onChanged: _ask == null
+          ? null
+          : (on) async {
+              setState(() => _ask = on);
+              await context.read<AppState>().setAskShareAfterAdd(on);
+            },
+    );
+  }
 }
