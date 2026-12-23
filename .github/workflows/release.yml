@@ -59,9 +59,9 @@ jobs:
       # ADR-017: More → Partners on both websites (production go-live
       # 2026-12-22, without large files).
       partners: true
-      # ADR-023: chunked files on the staging website only, until the
-      # crypto review clears them for production.
-      stream_files: ${{ github.ref == 'refs/heads/develop' }}
+      # ADR-023: chunked files on both websites (production 2026-12-23,
+      # before the crypto review: accepted risk).
+      stream_files: true
 
   image:
     needs: [backend, mobile]
