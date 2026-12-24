@@ -200,6 +200,17 @@ class Settings(BaseSettings):
     otp_sends_per_hour_per_contact: int = 5
     signup_starts_per_hour_per_ip: int = 10
 
+    # App Store review accounts (ADR-024). Exact emails (comma separated)
+    # that sign up with one fixed code instead of codes we send, so Apple's
+    # reviewer can create an account. Off unless all three are set, and the
+    # code is accepted only up to and including review_accounts_until
+    # (YYYY-MM-DD). The code's SHA-256 (hex) is a secret setting
+    # (TIJORI_REVIEW_CODE_SHA256): a six-digit code's hash is as good as the
+    # code itself.
+    review_emails: str = ""
+    review_code_sha256: str = ""
+    review_accounts_until: str = ""
+
     # Proxies in front of the backend that add to X-Forwarded-For (Render: 1).
     # The visitor's address is the entry that many places from the right; the
     # entries further left are whatever the visitor sent and can't be

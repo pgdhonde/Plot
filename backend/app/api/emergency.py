@@ -12,6 +12,7 @@ from app.models import EmergencyRequest, EmergencyRule, Record, User
 from app.schemas import EmergencyRequestIn, EmergencyRuleIn
 from app.services.audit import record_event
 from app.services.authz import can_write_record
+from app.services.review_accounts import refuse_unless_review_pair
 
 router = APIRouter()
 
@@ -20,6 +21,9 @@ router = APIRouter()
 def create_rule(
     body: EmergencyRuleIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> dict:
+    refuse_unless_review_pair(  # ADR-024
+        user, getattr(db.get(User, body.recipient_user_id), "email", None)
+    )
     rec = db.get(Record, body.record_id)
     if rec is None or not can_write_record(db, user, rec):
         raise HTTPException(status_code=404, detail="not found")

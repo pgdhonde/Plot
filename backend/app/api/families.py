@@ -40,6 +40,7 @@ from app.services.audit import record_event
 from app.services.authz import is_family_owner, require_membership, require_owner
 from app.services.keys import trusted_key
 from app.services.push import notify_user
+from app.services.review_accounts import refuse_unless_review_pair
 
 router = APIRouter()
 
@@ -101,6 +102,7 @@ def add_member(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
+    refuse_unless_review_pair(user, str(body.user_email))  # ADR-024
     member = require_membership(db, user, family_id)
     if member.role != "owner":
         raise HTTPException(status_code=403, detail="only owner may add members")
@@ -282,6 +284,7 @@ def request_confirmation(
         account = db.scalars(select(User).where(User.email == contact.email)).first()
     if account is None or account.status != "active":
         raise HTTPException(status_code=409, detail="They aren't on Tijori yet.")
+    refuse_unless_review_pair(user, account.email)  # ADR-024
     notify_user(db, account.id, "confirm_request")
     record_event(db, user.id, "contact.confirm_requested",
                  {"family_id": family_id, "contact_id": contact_id})

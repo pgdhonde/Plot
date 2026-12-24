@@ -92,6 +92,7 @@ from app.services.keys import trusted_key
 from app.services.partner_inbox import aware, now
 from app.services.partners import format_tijori_id
 from app.services.push import notify_user
+from app.services.review_accounts import refuse_if_review_account
 
 router = APIRouter(dependencies=[Depends(require_slice1)])
 settings = get_settings()
@@ -774,6 +775,7 @@ def create_share(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> CustomerShareOut:
+    refuse_if_review_account(user)  # ADR-024
     existing = db.get(PartnerShare, body.id)
     if existing is not None:
         if existing.user_id != user.id:
