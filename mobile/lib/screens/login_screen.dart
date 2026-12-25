@@ -222,7 +222,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   // ------------------------------------------------------------ the phone
 
-  /// The logo pinned top left; the title, the Login / Create Account tabs
+  /// The logo pinned top left; the title, the Login / Sign up tabs
   /// and the form centred below it.
   Widget _phone(AppState state,
       {required bool busy, required bool verifying, required String? error}) {

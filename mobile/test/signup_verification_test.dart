@@ -217,7 +217,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // The design: the tabs, the title and the tip under the password.
-    expect(find.text('Create Account'), findsOneWidget);
+    expect(find.text('Sign up'), findsOneWidget);
     expect(find.text('Start organising what matters to your family.'),
         findsOneWidget);
     expect(find.text('Use at least 8 characters, with letters and numbers.'),
