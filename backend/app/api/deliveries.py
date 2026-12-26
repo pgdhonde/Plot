@@ -27,10 +27,16 @@ import binascii
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.attachments import PARTNER_MIME_TYPES
+from app.api.stream_files import CHUNK_SIZE as STREAM_CHUNK_SIZE
+from app.api.stream_files import _chunk_body as read_chunk_body
+from app.api.stream_files import chunk_count as stream_chunk_count
+from app.api.stream_files import cipher_length as stream_cipher_length
+from app.api.stream_files import parse_header
 from app.api.deps import get_current_user
 from app.api.records import _owner_key, _serialize, insert_encrypted_fields
 from app.core.config import get_settings
@@ -38,6 +44,7 @@ from app.core.db import get_db
 from app.core.ratelimit import limiter
 from app.models import (
     DeliveryAttachment,
+    DeliveryFileChunk,
     Partner,
     PartnerConnection,
     PartnerDelivery,
@@ -52,6 +59,8 @@ from app.schemas import (
     DeliveryFileContentOut,
     DeliveryFileIn,
     DeliveryFileOut,
+    DeliveryStreamFileIn,
+    DeliveryStreamFileOut,
     DeliveryIn,
     DeliveryReceipt,
     InboxAcceptIn,
@@ -70,9 +79,12 @@ from app.schemas import (
     TijoriIdOut,
     TijoriIdPauseIn,
 )
-from app.services import category_codes, consent_ledger, partner_firms, support
+from app.services import category_codes, consent_ledger, delivery_files, partner_firms, support
+from app.services import partner_shares as shares
+from app.services import stream_files
 from app.services.audit import record_event
 from app.services.authz import require_membership
+from app.services.file_store import get_store, new_storage_key
 from app.services.keys import trusted_key
 from app.services.partner_inbox import WAITING, aware, erase, expire_due
 from app.services.partner_inbox import now as _now
@@ -312,10 +324,8 @@ def _check_base64(field: SealedField) -> None:
 
 
 def _files_received(db: Session, delivery_id: str) -> int:
-    return db.scalar(
-        select(func.count()).select_from(DeliveryAttachment)
-        .where(DeliveryAttachment.delivery_id == delivery_id)
-    ) or 0
+    """Files fully arrived; a chunked one counts once every chunk has."""
+    return delivery_files.files_received(db, delivery_id)
 
 
 def _receipt(db: Session, d: PartnerDelivery) -> DeliveryReceipt:
@@ -457,19 +467,11 @@ def partner_deliver_file(
     if body.id is not None:
         same = db.get(DeliveryAttachment, body.id)
         if same is not None:
-            if same.delivery_id != d.id:
+            if same.delivery_id != d.id or same.content_format != delivery_files.WHOLE_V1:
                 raise HTTPException(status_code=409, detail="a file with this id already exists")
             return _receipt(db, d)  # a retry of a file that already arrived
-    if d.status != "uploading":
-        raise HTTPException(status_code=409, detail=f"delivery is {d.status}")
-    if aware(d.expires_at) < _now():
-        raise HTTPException(status_code=410, detail="delivery expired")
-    if _files_received(db, d.id) >= (d.files_expected or 0):
-        raise HTTPException(status_code=409, detail="all files already received")
-    if body.kind not in ATTACHMENT_KINDS:
-        raise HTTPException(status_code=422, detail="unknown attachment kind")
-    if body.mime_type not in PARTNER_MIME_TYPES:
-        raise HTTPException(status_code=415, detail="only images, PDFs and voice notes")
+    delivery_files.drop_stale(db, delivery_id=d.id)
+    _check_open_for_file(db, d, body.kind, body.mime_type)
 
     content = _decode(body.content.ciphertext, "content")
     if len(content) > settings.attachment_max_bytes + _GCM_TAG:
@@ -479,6 +481,9 @@ def partner_deliver_file(
     name = _decode(body.name.ciphertext, "name")
     if len(name) > 1024:
         raise HTTPException(status_code=422, detail="file name too long")
+    # ADR-023 Addendum B4: whole files count too.
+    delivery_files.check_inbox(db, d.recipient_user_id, body.size_bytes)
+    delivery_files.take_daily(db, partner.id, body.size_bytes)
 
     item = DeliveryAttachment(
         delivery_id=d.id,
@@ -508,6 +513,260 @@ def partner_deliver_file(
     if complete:
         notify_user(db, d.recipient_user_id, "delivery")
     return _receipt(db, d)
+
+
+def _check_open_for_file(db: Session, d: PartnerDelivery, kind: str, mime_type: str) -> None:
+    """A new file may join this delivery: still uploading, not expired, a
+    file still expected (counting ones still arriving in chunks) and an
+    allowed type."""
+    if d.status != "uploading":
+        raise HTTPException(status_code=409, detail=f"delivery is {d.status}")
+    if aware(d.expires_at) < _now():
+        raise HTTPException(status_code=410, detail="delivery expired")
+    if delivery_files.files_started(db, d.id) >= (d.files_expected or 0):
+        raise HTTPException(status_code=409, detail="all files already received")
+    if kind not in ATTACHMENT_KINDS:
+        raise HTTPException(status_code=422, detail="unknown attachment kind")
+    if mime_type not in PARTNER_MIME_TYPES:
+        raise HTTPException(status_code=415, detail="only images, PDFs and voice notes")
+
+
+# --- Files in chunks (ADR-023 Addendum B) ------------------------------------
+#
+#   POST   /partner/deliveries/{d}/files/uploads                  start (or resume)
+#   GET    /partner/deliveries/{d}/files/uploads/{file}           chunks received
+#   PUT    /partner/deliveries/{d}/files/uploads/{file}/chunks/{n} raw bytes
+#   POST   /partner/deliveries/{d}/files/uploads/{file}/complete  the file counts
+#   DELETE /partner/deliveries/{d}/files/uploads/{file}           cancel
+#
+# The firm seals each 1 MiB chunk with Tijori stream v1 under
+# dlv:<delivery>|file:<file>|content and wraps the file key to the customer;
+# the server stores only the sealed chunks. The delivery reaches the inbox
+# only when every file is complete. Unfinished uploads are dropped after
+# stream_upload_hours (24).
+
+
+def _require_stream_deliveries() -> None:
+    if not delivery_files.enabled():
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+def _upload_expires_at(a: DeliveryAttachment):
+    return aware(a.created_at) + timedelta(hours=settings.stream_upload_hours)
+
+
+def _chunks_received(db: Session, a: DeliveryAttachment) -> list[int]:
+    return sorted(db.scalars(
+        select(DeliveryFileChunk.chunk_index).where(DeliveryFileChunk.file_id == a.id)
+    ))
+
+
+def _stream_out(db: Session, a: DeliveryAttachment) -> DeliveryStreamFileOut:
+    return DeliveryStreamFileOut(
+        file_id=a.id,
+        chunk_size=a.chunk_size,
+        chunk_count=a.chunk_count,
+        received=list(range(a.chunk_count)) if a.complete else _chunks_received(db, a),
+        complete=bool(a.complete),
+        expires_at=_upload_expires_at(a).isoformat(),
+    )
+
+
+def _partner_stream_file(
+    db: Session, partner: Partner, delivery_id: str, file_id: str
+) -> tuple[PartnerDelivery, DeliveryAttachment]:
+    """This firm's chunked file in this delivery; anything else looks
+    missing. An unfinished one past its 24 hours answers 410."""
+    d = _partner_delivery(db, partner, delivery_id)
+    a = db.get(DeliveryAttachment, file_id)
+    if a is None or a.delivery_id != d.id or a.content_format != delivery_files.STREAM_V1:
+        raise HTTPException(status_code=404, detail="not found")
+    if not a.complete and _upload_expires_at(a) <= _now():
+        raise HTTPException(status_code=410, detail="upload expired")
+    return d, a
+
+
+@router.post(
+    "/partner/deliveries/{delivery_id}/files/uploads",
+    response_model=DeliveryStreamFileOut, status_code=201,
+    dependencies=[Depends(require_slice1), Depends(_require_stream_deliveries)],
+)
+def partner_start_stream_file(
+    delivery_id: str,
+    body: DeliveryStreamFileIn,
+    partner: Partner = Depends(get_partner),
+    db: Session = Depends(get_db),
+) -> DeliveryStreamFileOut:
+    """Start sending one file in chunks. Starting again with the same file
+    id, size and header returns the same upload, so a lost answer is safe."""
+    d = _partner_delivery(db, partner, delivery_id)
+    header = parse_header(body.stream_header)
+    same = db.get(DeliveryAttachment, body.id)
+    if same is not None:
+        if (same.delivery_id != d.id or same.content_format != delivery_files.STREAM_V1
+                or same.size_bytes != body.size_bytes or same.stream_header != header):
+            raise HTTPException(status_code=409, detail="a file with this id already exists")
+        return _stream_out(db, _partner_stream_file(db, partner, d.id, same.id)[1])
+    if delivery_files.STREAM_V1 not in shares.file_formats(db, partner):
+        raise HTTPException(
+            status_code=409, detail="declare stream-v1 in /partner/capabilities first")
+    if body.chunk_size != STREAM_CHUNK_SIZE:
+        raise HTTPException(status_code=422, detail="unsupported chunk size")
+    if body.size_bytes > stream_files.max_file_bytes():
+        raise HTTPException(status_code=413, detail="file too large")
+    delivery_files.drop_stale(db, delivery_id=d.id)
+    _check_open_for_file(db, d, body.kind, body.mime_type)
+    name = _decode(body.name.ciphertext, "name")
+    if len(name) > 1024:
+        raise HTTPException(status_code=422, detail="file name too long")
+    wrapped = _decode(body.content_wrapped_dek, "content_wrapped_dek")
+    delivery_files.check_inbox(db, d.recipient_user_id, body.size_bytes)
+    delivery_files.take_daily(db, partner.id, body.size_bytes)
+    a = DeliveryAttachment(
+        id=body.id,
+        delivery_id=d.id,
+        kind=body.kind,
+        mime_type=body.mime_type,
+        size_bytes=body.size_bytes,
+        name_ciphertext=name,
+        name_nonce=_decode(body.name.nonce, "nonce"),
+        name_wrapped_dek=_decode(body.name.wrapped_dek, "wrapped_dek"),
+        content_ciphertext=b"",
+        content_nonce=b"",
+        content_wrapped_dek=wrapped,
+        content_format=delivery_files.STREAM_V1,
+        chunk_size=STREAM_CHUNK_SIZE,
+        chunk_count=stream_chunk_count(body.size_bytes),
+        stream_header=header,
+        storage_key=new_storage_key(),
+        complete=False,
+    )
+    db.add(a)
+    try:
+        db.commit()
+    except IntegrityError:
+        # The same start arrived twice at once.
+        db.rollback()
+        raise HTTPException(status_code=409, detail="a file with this id already exists") from None
+    record_event(
+        db, None, "delivery.file_upload_started",
+        {"partner_id": partner.id, "delivery_id": d.id, "file_id": a.id,
+         "size_bytes": a.size_bytes, "chunks": a.chunk_count},
+    )
+    return _stream_out(db, a)
+
+
+@router.get(
+    "/partner/deliveries/{delivery_id}/files/uploads/{file_id}",
+    response_model=DeliveryStreamFileOut,
+    dependencies=[Depends(require_slice1), Depends(_require_stream_deliveries)],
+)
+def partner_stream_file_status(
+    delivery_id: str,
+    file_id: str,
+    partner: Partner = Depends(get_partner),
+    db: Session = Depends(get_db),
+) -> DeliveryStreamFileOut:
+    """Which chunks have arrived, to resume after a break."""
+    return _stream_out(db, _partner_stream_file(db, partner, delivery_id, file_id)[1])
+
+
+@router.put(
+    "/partner/deliveries/{delivery_id}/files/uploads/{file_id}/chunks/{index}",
+    status_code=204, response_class=Response,
+    dependencies=[Depends(require_slice1), Depends(_require_stream_deliveries)],
+)
+def partner_put_delivery_chunk(
+    delivery_id: str,
+    file_id: str,
+    index: int,
+    data: bytes = Depends(read_chunk_body),
+    partner: Partner = Depends(get_partner_for_chunks),
+    db: Session = Depends(get_db),
+) -> Response:
+    """One sealed chunk as raw bytes, exactly the right length. Sending the
+    same chunk again is safe."""
+    d, a = _partner_stream_file(db, partner, delivery_id, file_id)
+    if d.status != "uploading" or a.complete:
+        raise HTTPException(status_code=409, detail="this file is not being sent")
+    if not 0 <= index < a.chunk_count:
+        raise HTTPException(status_code=422, detail="no such chunk")
+    if len(data) != stream_cipher_length(a.size_bytes, index):
+        raise HTTPException(status_code=422, detail="wrong chunk length")
+    get_store().put(db, a.storage_key or "", index, data)
+    if db.get(DeliveryFileChunk, (a.id, index)) is None:
+        db.add(DeliveryFileChunk(file_id=a.id, chunk_index=index))
+    try:
+        db.commit()
+    except IntegrityError:
+        # The same chunk arrived twice at once: one of them is enough.
+        db.rollback()
+    return Response(status_code=204)
+
+
+@router.post(
+    "/partner/deliveries/{delivery_id}/files/uploads/{file_id}/complete",
+    response_model=DeliveryReceipt,
+    dependencies=[Depends(require_slice1), Depends(_require_stream_deliveries)],
+)
+def partner_complete_stream_file(
+    delivery_id: str,
+    file_id: str,
+    partner: Partner = Depends(get_partner),
+    db: Session = Depends(get_db),
+) -> DeliveryReceipt:
+    """Every chunk is there: the file counts. When it is the last expected
+    file the delivery appears in the customer's inbox."""
+    d, a = _partner_stream_file(db, partner, delivery_id, file_id)
+    if a.complete:
+        return _receipt(db, d)  # a retry
+    if d.status != "uploading":
+        raise HTTPException(status_code=409, detail=f"delivery is {d.status}")
+    missing = sorted(set(range(a.chunk_count)) - set(_chunks_received(db, a)))
+    if missing:
+        raise HTTPException(status_code=409, detail=f"missing chunks: {missing[:20]}")
+    a.complete = True
+    db.query(DeliveryFileChunk).filter(DeliveryFileChunk.file_id == a.id).delete()
+    db.flush()
+    done = _files_received(db, d.id) >= (d.files_expected or 0)
+    if done:
+        d.status = "pending"
+    db.commit()
+    record_event(
+        db, None, "delivery.file_upload_completed",
+        {"partner_id": partner.id, "delivery_id": d.id, "file_id": a.id,
+         "size_bytes": a.size_bytes, "chunks": a.chunk_count, "complete": done},
+    )
+    if done:
+        notify_user(db, d.recipient_user_id, "delivery")
+    return _receipt(db, d)
+
+
+@router.delete(
+    "/partner/deliveries/{delivery_id}/files/uploads/{file_id}",
+    status_code=204, response_class=Response,
+    dependencies=[Depends(require_slice1), Depends(_require_stream_deliveries)],
+)
+def partner_cancel_stream_file(
+    delivery_id: str,
+    file_id: str,
+    partner: Partner = Depends(get_partner),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Cancel an unfinished upload: its chunks are removed and its bytes
+    go back to today's allowance. A finished file can't be taken back."""
+    d = _partner_delivery(db, partner, delivery_id)
+    a = db.get(DeliveryAttachment, file_id)
+    if a is None or a.delivery_id != d.id or a.content_format != delivery_files.STREAM_V1:
+        raise HTTPException(status_code=404, detail="not found")
+    if a.complete:
+        raise HTTPException(status_code=409, detail="this file has already arrived")
+    delivery_files.drop_file(db, a, partner.id)
+    db.commit()
+    record_event(db, None, "delivery.file_upload_cancelled",
+                 {"partner_id": partner.id, "delivery_id": d.id, "file_id": file_id})
+    stream_files.remove_queued(db, limit=20)
+    return Response(status_code=204)
 
 
 @router.get("/partner/deliveries/{delivery_id}", response_model=DeliveryReceipt)
@@ -809,6 +1068,20 @@ def report_partner(
 # =============================================================================
 
 
+def _delivery_stream_fields(a: DeliveryAttachment) -> dict:
+    """How to read a chunked delivery file (ADR-023 Addendum B); nothing
+    extra for a whole one."""
+    if a.content_format != delivery_files.STREAM_V1:
+        return {}
+    return dict(
+        content_format=delivery_files.STREAM_V1,
+        chunk_size=a.chunk_size,
+        chunk_count=a.chunk_count,
+        stream_header=_b64(a.stream_header or b""),
+        content_wrapped_dek=_b64(a.content_wrapped_dek),
+    )
+
+
 def _file_out(a: DeliveryAttachment) -> DeliveryFileOut:
     return DeliveryFileOut(
         id=a.id,
@@ -820,6 +1093,7 @@ def _file_out(a: DeliveryAttachment) -> DeliveryFileOut:
             nonce=_b64(a.name_nonce),
             wrapped_dek=_b64(a.name_wrapped_dek),
         ),
+        **_delivery_stream_fields(a),
     )
 
 
@@ -828,7 +1102,8 @@ def _inbox_item(db: Session, d: PartnerDelivery) -> InboxItemOut:
     conn = _connection(db, d.partner_id, d.recipient_user_id)
     files = db.scalars(
         select(DeliveryAttachment)
-        .where(DeliveryAttachment.delivery_id == d.id)
+        .where(DeliveryAttachment.delivery_id == d.id,
+               DeliveryAttachment.complete.is_(True))
         .order_by(DeliveryAttachment.created_at)
     ).all()
     return InboxItemOut(
@@ -939,8 +1214,11 @@ def download_delivery_file(
 ) -> DeliveryFileContentOut:
     d = _pending_delivery(db, user, delivery_id)
     a = db.get(DeliveryAttachment, file_id)
-    if a is None or a.delivery_id != d.id:
+    if a is None or a.delivery_id != d.id or not a.complete:
         raise HTTPException(status_code=404, detail="not found")
+    if a.content_format == delivery_files.STREAM_V1:
+        # The content is in chunks; fetching chunk 0 is what gets logged.
+        return DeliveryFileContentOut(id=a.id, content=None, **_delivery_stream_fields(a))
     record_event(
         db, user.id, "inbox.file_opened", {"delivery_id": d.id, "file_id": a.id}
     )
@@ -952,6 +1230,33 @@ def download_delivery_file(
             wrapped_dek=_b64(a.content_wrapped_dek),
         ),
     )
+
+
+@router.get("/inbox/{delivery_id}/files/{file_id}/chunks/{index}", response_class=Response)
+def download_delivery_chunk(
+    delivery_id: str,
+    file_id: str,
+    index: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """One sealed chunk of a chunked delivery file, as raw bytes (ADR-023
+    Addendum B). Works even with the switch off, so files already delivered
+    still open. Fetching chunk 0 is logged as the file being opened."""
+    d = _pending_delivery(db, user, delivery_id)
+    a = db.get(DeliveryAttachment, file_id)
+    if (a is None or a.delivery_id != d.id or not a.complete
+            or a.content_format != delivery_files.STREAM_V1 or not 0 <= index < a.chunk_count):
+        raise HTTPException(status_code=404, detail="not found")
+    data = get_store().get(db, a.storage_key or "", index)
+    if data is None:
+        raise HTTPException(status_code=404, detail="not found")
+    if index == 0:
+        record_event(
+            db, user.id, "inbox.file_opened", {"delivery_id": d.id, "file_id": a.id}
+        )
+    return Response(content=data, media_type="application/octet-stream",
+                    headers={"Cache-Control": "no-store"})
 
 
 @router.post("/inbox/{delivery_id}/accept", response_model=RecordOut, status_code=201)

@@ -488,6 +488,29 @@ class CryptoService {
     throw const EnvelopeException('Unsupported delivery format');
   }
 
+  /// Opens the key of a file a partner delivered in chunks (ADR-023
+  /// Addendum B). As for [openUnverifiedDelivery], the partner's one-time
+  /// key is the sender and any sender is accepted (unverified), but it is
+  /// still bound into the wrap together with [context]. Only v2 wraps.
+  Future<StreamOpener> openUnverifiedDeliveryStream({
+    required String wrappedDek,
+    required List<int> header,
+    required String context,
+    required SimpleKeyPair recipientKeyPair,
+  }) async {
+    final raw = base64Decode(wrappedDek);
+    if (raw.length != _wrapV1Length + 1 || raw[0] != _wrapV2) {
+      throw const EnvelopeException('Stream files need envelope v2');
+    }
+    return openStreamFile(
+      wrappedDek: wrappedDek,
+      header: header,
+      context: context,
+      recipientKeyPair: recipientKeyPair,
+      senders: [SimplePublicKey(raw.sublist(1, 33), type: KeyPairType.x25519)],
+    );
+  }
+
   /// Sharing: unwrap a value's DEK with this account's key and wrap the same
   /// DEK to [recipientPublicKey], keeping the value's envelope version (its
   /// content is not re-encrypted). The DEK never leaves this device

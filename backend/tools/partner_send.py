@@ -10,7 +10,9 @@ deliver them (ADR-017 slice 1).
     # List the category and sub-type codes you may use (ADR-021)
     python tools/partner_send.py categories https://staging.tijori.in
 
-    # Send details and files (codes: Income tax → Income Tax Return)
+    # Send details and files (codes: Income tax → Income Tax Return).
+    # Files over 10 MB (up to 200 MB) are sent in chunks (stream-v1, ADR-023
+    # Addendum B); declare stream-v1 first with "capabilities --stream".
     python tools/partner_send.py send https://staging.tijori.in TJ-ABCDE-12345 0019 \
         0019-00001 "ITR FY 2025-26" \
         "Assessment year=2026-27" "Acknowledgement no.=123456789012345" \
@@ -27,8 +29,10 @@ deliver them (ADR-017 slice 1).
         FIRM_KEY_FILE --out ./received
 
     # Write the published large-file test values as chunk files, to test
-    # your own code against (see PARTNER_API.md, "Large files").
+    # your own code against (see PARTNER_API.md, "Large files"): files
+    # customers share with you, and files you deliver to customers.
     python tools/partner_send.py test-chunks ./stream-test
+    python tools/partner_send.py delivery-test-chunks ./delivery-stream-test
 
 Envelope v2 (must match the app's CryptoService exactly):
   per value (a field, a file name, a file content):
@@ -264,6 +268,73 @@ def _chunk(client, share_id: str, file_id: str, index: int) -> bytes:
     return r.content
 
 
+# ---------------------------------------------------------------------------
+# Sending large files into a customer's inbox (ADR-023 Addendum B)
+# ---------------------------------------------------------------------------
+
+WHOLE_FILE_LIMIT = 10 * 1024 * 1024
+
+
+def seal_file_stream(delivery_id: str, name: str, data: bytes, mime_type: str,
+                     recipient_public: bytes) -> tuple[dict, list[bytes]]:
+    """A file sealed in chunks to the customer: the start body and the
+    sealed chunks. A fresh file key, wrapped to the customer under the
+    file's content context, exactly like a whole file's."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    import stream_v1  # noqa: PLC0415
+
+    file_id = uuid.uuid4().hex
+    context = file_context(delivery_id, file_id, "content")
+    dek = AESGCM.generate_key(bit_length=256)
+    header, chunks = stream_v1.seal_stream(dek, context, data)
+    body = {
+        "id": file_id,
+        "kind": "document",
+        "mime_type": mime_type,
+        "size_bytes": len(data),
+        "name": seal_v2(name.encode(), file_context(delivery_id, file_id, "name"),
+                        recipient_public),
+        "content_wrapped_dek": seal_v2(b"", context, recipient_public, dek=dek)["wrapped_dek"],
+        "stream_header": _b64(header),
+        "chunk_size": stream_v1.CHUNK_SIZE,
+    }
+    return body, chunks
+
+
+def _retrying(call):
+    """Retry a call on 429 and 5xx, waiting as the server asks."""
+    import time  # noqa: PLC0415
+
+    for attempt in range(6):
+        r = call()
+        if r.status_code == 429 and r.json().get("detail") == "daily_limit":
+            return r  # today's allowance is used up: waiting minutes won't help
+        if r.status_code == 429 or r.status_code >= 500:
+            time.sleep(float(r.headers.get("Retry-After", 2 ** attempt)))
+            continue
+        return r
+    return r
+
+
+def send_file_stream(client, delivery_id: str, body: dict, chunks: list[bytes]):
+    """Start (or resume) the upload, send the chunks it doesn't have yet,
+    then complete it. Returns the delivery receipt response."""
+    base = f"/partner/deliveries/{delivery_id}/files/uploads"
+    start = _retrying(lambda: client.post(base, json=body))
+    start.raise_for_status()
+    have = set(start.json()["received"])
+    for i, chunk in enumerate(chunks):
+        if i in have:
+            continue
+        r = _retrying(lambda i=i, chunk=chunk: client.put(
+            f"{base}/{body['id']}/chunks/{i}", content=chunk,
+            headers={"Content-Type": "application/octet-stream"}))
+        r.raise_for_status()
+    done = _retrying(lambda: client.post(f"{base}/{body['id']}/complete"))
+    done.raise_for_status()
+    return done
+
+
 def capabilities(base: str, stream: bool) -> int:
     with _client(base) as client:
         if stream:
@@ -350,6 +421,82 @@ def share_test_values() -> dict:
     }
 
 
+TEST_DELIVERY_ID = "abcdef0123456789abcdef0123456789"
+# The firm's one-off sending key for the delivery test values (a firm makes
+# a fresh one for every value; fixed here so the values can be reproduced).
+TEST_SENDER_SEED = bytes([0x21]) * 32
+
+
+def delivery_test_values() -> dict:
+    """The large delivered file test values: a file a firm sends in chunks
+    to the customer test key (ADR-023 Addendum B)."""
+    import hashlib  # noqa: PLC0415
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    import stream_v1  # noqa: PLC0415
+
+    customer = X25519PrivateKey.from_private_bytes(TEST_CUSTOMER_PRIVATE)
+    context = file_context(TEST_DELIVERY_ID, TEST_FILE_ID, "content")
+    wrapped = seal_v2(b"", context, _public(customer), ephemeral_seed=TEST_SENDER_SEED,
+                      dek=TEST_DEK, nonce=bytes(12), wrap_nonce=TEST_WRAP_NONCE)["wrapped_dek"]
+    cases = []
+    for size in TEST_SIZES:
+        header, chunks = stream_v1.seal_stream(TEST_DEK, context, vector_plain(size),
+                                               salt=TEST_SALT, prefix=TEST_PREFIX)
+        case = {
+            "size": size,
+            "chunk_count": len(chunks),
+            "chunk_lengths": [len(c) for c in chunks],
+            "chunk_sha256": [hashlib.sha256(c).hexdigest() for c in chunks],
+            "plain_sha256": hashlib.sha256(vector_plain(size)).hexdigest(),
+        }
+        if size < 1024:
+            case["chunks_b64"] = [_b64(c) for c in chunks]
+        cases.append(case)
+    return {
+        "about": ("Large delivered file test values (ADR-023 Addendum B, PARTNER_API.md "
+                  "'Large deliveries'). Plain byte i = (i*7+3) & 0xFF. Made by "
+                  "tools/partner_send.py delivery_test_values(); checked by "
+                  "tests/test_delivery_stream_vectors.py and "
+                  "mobile/test/inbox_stream_files_test.dart."),
+        "customer_private_key_hex": TEST_CUSTOMER_PRIVATE.hex(),
+        "customer_public_key": _b64(_public(customer)),
+        "sender_public_key": _b64(_public(X25519PrivateKey.from_private_bytes(
+            TEST_SENDER_SEED))),
+        "delivery_id": TEST_DELIVERY_ID,
+        "file_id": TEST_FILE_ID,
+        "context": context,
+        "content_wrapped_dek": wrapped,
+        "dek_hex": TEST_DEK.hex(),
+        "stream_header": _b64(header),
+        "cases": cases,
+        "must_fail": [
+            "chunks 0 and 1 swapped",
+            "the last chunk left out",
+            "the context with another file id",
+            "the last chunk opened without the last flag",
+        ],
+    }
+
+
+def write_delivery_test_chunks(out: str) -> int:
+    """Write each delivery test case's sealed chunks as files."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    import stream_v1  # noqa: PLC0415
+
+    values = delivery_test_values()
+    for case in values["cases"]:
+        _, chunks = stream_v1.seal_stream(TEST_DEK, values["context"], vector_plain(case["size"]),
+                                          salt=TEST_SALT, prefix=TEST_PREFIX)
+        folder = Path(out) / f"case{case['size']}"
+        folder.mkdir(parents=True, exist_ok=True)
+        for i, c in enumerate(chunks):
+            (folder / f"{i}.bin").write_bytes(c)
+    (Path(out) / "values.json").write_text(json_dumps(values))
+    print(f"wrote {out}")
+    return 0
+
+
 def write_test_chunks(out: str) -> int:
     """Write each test case's sealed chunks as files (case<size>/<n>.bin)."""
     sys.path.insert(0, str(Path(__file__).parent))
@@ -427,7 +574,13 @@ def send(base: str, tijori_id: str, category_code: str, subtype_code: str, title
         for path in files:
             p = Path(path)
             mime = mimetypes.guess_type(p.name)[0] or "application/pdf"
-            body = seal_file(delivery_id, p.name, p.read_bytes(), mime, recipient_public)
+            data = p.read_bytes()
+            if len(data) > WHOLE_FILE_LIMIT:
+                body, chunks = seal_file_stream(delivery_id, p.name, data, mime,
+                                                recipient_public)
+                r = send_file_stream(client, delivery_id, body, chunks)
+                continue
+            body = seal_file(delivery_id, p.name, data, mime, recipient_public)
             f = client.post(f"/partner/deliveries/{delivery_id}/files", json=body)
             f.raise_for_status()
             r = f
@@ -451,6 +604,8 @@ def main(argv: list[str]) -> int:
                            opts.get("--key-id"))
     if len(argv) >= 2 and argv[0] == "test-chunks":
         return write_test_chunks(argv[1])
+    if len(argv) >= 2 and argv[0] == "delivery-test-chunks":
+        return write_delivery_test_chunks(argv[1])
     if len(argv) >= 6 and argv[0] == "send":
         rest = argv[1:]
         files = [rest[i + 1] for i, a in enumerate(rest) if a == "--file" and i + 1 < len(rest)]

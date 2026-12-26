@@ -169,6 +169,10 @@ class DeliveryFile {
     required this.mimeType,
     required this.sizeBytes,
     required this.name,
+    this.contentFormat = 'whole-v1',
+    this.chunkCount = 0,
+    this.streamHeader = '',
+    this.contentWrappedDek = '',
   });
 
   final String id;
@@ -176,6 +180,18 @@ class DeliveryFile {
   final String mimeType;
   final int sizeBytes;
   final SealedBytes name;
+
+  /// ADR-023 Addendum B: "whole-v1", or "stream-v1" for a file the partner
+  /// sent in 1 MiB chunks. For a chunked file [contentWrappedDek] opens the
+  /// file key and [streamHeader] (base64) is the file's header; the chunks
+  /// come from /inbox/{id}/files/{file id}/chunks/{n}. The server's
+  /// [chunkCount] is only a hint.
+  final String contentFormat;
+  final int chunkCount;
+  final String streamHeader;
+  final String contentWrappedDek;
+
+  bool get isStream => contentFormat == 'stream-v1';
 
   String get sizeLabel {
     if (sizeBytes >= 1024 * 1024) {
@@ -190,5 +206,18 @@ class DeliveryFile {
         mimeType: json['mime_type'] as String,
         sizeBytes: json['size_bytes'] as int,
         name: SealedBytes.fromJson(json['name'] as Map<String, dynamic>),
+        contentFormat: (json['content_format'] ?? 'whole-v1') as String,
+        chunkCount: (json['chunk_count'] ?? 0) as int,
+        streamHeader: (json['stream_header'] ?? '') as String,
+        contentWrappedDek: (json['content_wrapped_dek'] ?? '') as String,
       );
+}
+
+/// Approving a delivery was stopped before anything was copied: its files
+/// don't fit in the plan (ADR-023 Addendum B5). [message] says why.
+class DeliveryNoRoom implements Exception {
+  const DeliveryNoRoom(this.message);
+  final String message;
+  @override
+  String toString() => message;
 }

@@ -4975,12 +4975,18 @@ SecretKey? _userRootKey;// ignore: unused_field
   /// (envelope v2, ADR-005 F2, ADR-017); the server only closes the delivery
   /// and never copies the vendor's ciphertext. If a file can't be saved, the
   /// new record is removed again and the delivery stays waiting.
+  ///
+  /// A file the partner sent in chunks (ADR-023 Addendum B) is opened and
+  /// re-sealed one chunk at a time under the record with a new key, so the
+  /// whole file is never in memory. Throws [DeliveryNoRoom] before anything
+  /// is created when the files don't fit in the plan.
   Future<Record> acceptDelivery(InboxItem item,
       {String? categoryId, String? familyId}) async {
     final family = familyId ?? activeFamily?.id;
     if (family == null) {
       throw StateError('No active family');
     }
+    await _checkRoomForDelivery(item, family);
     final values = await openDeliveryFields(item.fields, deliveryId: item.id);
     final record = await createRecord(
       categoryId: categoryId ?? item.category,
@@ -4994,6 +5000,17 @@ SecretKey? _userRootKey;// ignore: unused_field
     );
     try {
       for (final file in item.files) {
+        if (file.isStream && file.sizeBytes > attachmentMaxBytes) {
+          await uploadStreamAttachment(
+            recordId: record.id,
+            size: file.sizeBytes,
+            open: () => _deliveryPieces(item, file),
+            fileName: await openDeliveryFileName(item, file),
+            mimeType: file.mimeType,
+            kind: file.kind,
+          );
+          continue;
+        }
         final bytes = await downloadDeliveryFile(item, file);
         await uploadAttachment(
           recordId: record.id,
@@ -5037,9 +5054,16 @@ SecretKey? _userRootKey;// ignore: unused_field
     }
   }
 
-  /// Downloads a delivered file and opens it on this device.
+  /// Downloads a delivered file and opens it on this device. A chunked one
+  /// is opened chunk by chunk and returned only once every chunk checked
+  /// out (use [downloadDeliveryStream] to avoid holding a large one).
   Future<Uint8List> downloadDeliveryFile(
       InboxItem item, DeliveryFile file) async {
+    if (file.isStream) {
+      final all = BytesBuilder(copy: false);
+      await downloadDeliveryStream(item, file, (piece) async => all.add(piece));
+      return all.takeBytes();
+    }
     final (keyPair, _) = _identity();
     final res = await api.get('/inbox/${item.id}/files/${file.id}/content')
         as Map<String, dynamic>;
@@ -5048,6 +5072,75 @@ SecretKey? _userRootKey;// ignore: unused_field
       recipientKeyPair: keyPair,
       context: SealContext.deliveryFile(item.id, file.id, 'content'),
     );
+  }
+
+  /// Downloads a file a partner sent in chunks (ADR-023 Addendum B), checking
+  /// each, and hands the opened pieces to [sink] in order. Throws
+  /// [StreamFileException] (or an envelope error) if any chunk fails or the
+  /// file doesn't end where it should: the caller must then throw away
+  /// everything [sink] received.
+  Future<void> downloadDeliveryStream(
+    InboxItem item,
+    DeliveryFile file,
+    Future<void> Function(Uint8List piece) sink, {
+    void Function(double done)? onProgress,
+  }) async {
+    await for (final piece in _deliveryPieces(item, file, onProgress: onProgress)) {
+      await sink(piece);
+    }
+  }
+
+  /// The opened pieces of a chunked delivered file, one chunk at a time.
+  /// The stream fails if any chunk doesn't open or the file doesn't end
+  /// with the last chunk (the server's chunk count is only a hint).
+  Stream<Uint8List> _deliveryPieces(InboxItem item, DeliveryFile file,
+      {void Function(double done)? onProgress}) async* {
+    if (!file.isStream) {
+      throw const StreamFileException('Not a stream file');
+    }
+    final (keyPair, _) = _identity();
+    final opener = await crypto.openUnverifiedDeliveryStream(
+      wrappedDek: file.contentWrappedDek,
+      header: base64Decode(file.streamHeader),
+      context: SealContext.deliveryFile(item.id, file.id, 'content'),
+      recipientKeyPair: keyPair,
+    );
+    final count = file.chunkCount;
+    if (count < 1 || count > streamChunkCount(streamFileMaxBytes)) {
+      throw const StreamFileException('Bad chunk count');
+    }
+    for (var i = 0; i < count; i++) {
+      final chunk = await _withRetries(() =>
+          api.getBytes('/inbox/${item.id}/files/${file.id}/chunks/$i'));
+      yield await opener.openNext(chunk, last: i == count - 1);
+      onProgress?.call((i + 1) / count);
+    }
+    opener.ensureFinished();
+  }
+
+  /// Stops approving [item] into [familyId] before anything is created when
+  /// its files can't fit in the plan (ADR-023 Addendum B5). Only checked
+  /// for the user's own families, whose plan is theirs; the server checks
+  /// every family again when each file starts uploading.
+  Future<void> _checkRoomForDelivery(InboxItem item, String familyId) async {
+    if (item.files.isEmpty) return;
+    final own = families.any((f) => f.id == familyId && f.isOwner);
+    if (!own) return;
+    final plan = await loadAccountPlan();
+    if (plan == null || !plan.enforced) return;
+    final spec = plan.spec;
+    final need = item.files.fold<int>(0, (sum, f) => sum + f.sizeBytes);
+    if (spec.storageMb == 0) {
+      throw DeliveryNoRoom(
+          "Your ${spec.name} plan doesn't include files, so this document "
+          "can't be saved. Upgrade to save it.");
+    }
+    if (plan.storageUsedBytes + need > spec.storageMb * 1024 * 1024) {
+      throw DeliveryNoRoom(
+          "There isn't room for this document's files in your plan's "
+          '${spec.storageLabel} of storage. Free up space or upgrade, then '
+          'approve it again.');
+    }
   }
 
   // ---------------------------------------------------------------------------

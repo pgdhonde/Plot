@@ -1231,6 +1231,37 @@ class DeliveryAttachment(Base):
     content_nonce: Mapped[bytes] = mapped_column(LargeBinary)
     content_wrapped_dek: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    # ADR-023 Addendum B: a file the firm sends in chunks ("stream-v1");
+    # content_ciphertext and content_nonce are then empty and the chunks are
+    # in the file store under storage_key. complete is false until every
+    # chunk has arrived; the delivery stays "uploading" until then.
+    content_format: Mapped[str] = mapped_column(String(16), default="whole-v1")
+    chunk_size: Mapped[int] = mapped_column(Integer, default=0)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    stream_header: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    storage_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    complete: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class DeliveryFileChunk(Base):
+    """A chunk of a delivery file that has arrived (ADR-023 Addendum B)."""
+
+    __tablename__ = "delivery_file_chunks"
+
+    file_id: Mapped[str] = mapped_column(ForeignKey("delivery_attachments.id"), primary_key=True)
+    chunk_index: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+
+class PartnerUploadDay(Base):
+    """Bytes a firm started uploading into customers' inboxes on one UTC day
+    (ADR-023 Addendum B4). Given back only when an unfinished upload is
+    cancelled or expires."""
+
+    __tablename__ = "partner_upload_days"
+
+    partner_id: Mapped[str] = mapped_column(ForeignKey("partners.id"), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)  # YYYY-MM-DD, UTC
+    bytes_started: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
 class PartnerRequest(Base):

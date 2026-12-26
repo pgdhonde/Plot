@@ -71,6 +71,8 @@ class _InboxScreenState extends State<InboxScreen> {
       _toast(accept
           ? 'Saved to ${state.categoryName(item.category)}'
           : 'Rejected');
+    } on DeliveryNoRoom catch (e) {
+      _toast(e.message);
     } catch (_) {
       _toast(accept ? 'Could not save this document' : 'Could not reject');
     } finally {

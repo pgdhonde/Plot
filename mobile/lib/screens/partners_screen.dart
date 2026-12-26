@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/platform.dart';
+import '../core/stream_cipher.dart';
 import '../models/attachment_models.dart';
 import '../models/inbox_models.dart';
 import '../models/partner_models.dart';
 import '../models/support_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/attachment_view.dart';
 import '../widgets/shared_files.dart';
 import '../widgets/tijori_id_panel.dart';
 import '../widgets/tijori_ui.dart';
@@ -279,6 +282,11 @@ class _PartnersScreenState extends State<PartnersScreen>
       setState(
           () => _received = _received.where((i) => i.id != item.id).toList());
       _toast('Saved to ${state.categoryName(categoryId)}');
+    } on DeliveryNoRoom catch (e) {
+      _toast(e.message);
+    } on StreamFilesUnavailable {
+      _toast("This document has a file over 10 MB, which can't be saved "
+          "here yet. It's still waiting here.");
     } catch (_) {
       _toast("Couldn't save it. It's still waiting here; try again.");
     } finally {
@@ -1255,6 +1263,30 @@ class _ReceivedCardState extends State<_ReceivedCard> {
     final file = item.files[index];
     final name = _fileNames?[index] ?? 'Document';
     try {
+      // A large file sent in chunks (ADR-023 Addendum B) goes to a private
+      // file on the phone chunk by chunk and opens only once every chunk
+      // checked out; nothing is kept if one fails.
+      if (file.isStream &&
+          file.sizeBytes > attachmentMaxBytes &&
+          !AppPlatform.isWeb &&
+          !file.mimeType.startsWith('audio/') &&
+          !file.mimeType.startsWith('image/')) {
+        setState(() => _opening = true);
+        try {
+          final opened = await openStreamOutsideTijori(
+            name: name,
+            mimeType: file.mimeType,
+            download: (sink) => state.downloadDeliveryStream(item, file, sink),
+          );
+          if (!opened) {
+            messenger.showSnackBar(
+                const SnackBar(content: Text('No app found to open this file')));
+          }
+        } finally {
+          if (mounted) setState(() => _opening = false);
+        }
+        return;
+      }
       final bytes = await state.downloadDeliveryFile(item, file);
       if (!mounted) return;
       if (file.mimeType.startsWith('audio/')) {

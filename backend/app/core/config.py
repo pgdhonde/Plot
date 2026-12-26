@@ -163,6 +163,17 @@ class Settings(BaseSettings):
     # calls keep their own limit).
     share_max_mb: int = 1000
     partner_chunks_per_minute: int = 600
+    # ADR-023 Addendum B: firms send files in chunks into a customer's inbox,
+    # "off" | "on" (TIJORI_STREAM_DELIVERIES). Off: the delivery upload
+    # endpoints answer 404; chunked files already delivered still open. Turn
+    # on only once the app version that opens them is the minimum version.
+    # Anything else counts as off.
+    stream_deliveries: str = "off"
+    # Undecided deliveries one customer may have waiting, all firms and all
+    # files together, in MB; and what one firm may upload a day (UTC), in MB.
+    # Both count whole and chunked files.
+    delivery_inbox_mb: int = 300
+    partner_daily_mb: int = 500
     # Where the chunks are kept: "db" (a table; tests and local use) or "s3"
     # (TIJORI_FILE_BUCKET, in this server's AWS region, ADR-019).
     file_store: str = "db"
