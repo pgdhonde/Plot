@@ -96,7 +96,7 @@ void main() {
 
   testWidgets('overview counts what is waiting', (tester) async {
     await pump(tester);
-    expect(find.text('Waiting for your approval'), findsOneWidget);
+    expect(find.text('Documents to approve'), findsOneWidget);
     expect(find.text('Asking to connect'), findsOneWidget);
     expect(find.text('TJ-ABCDE-12345'), findsOneWidget);
   });
@@ -107,7 +107,7 @@ void main() {
     expect(find.text('ITR acknowledgement'), findsOneWidget);
     expect(find.text('Deleted in 3 days if not approved'), findsOneWidget);
     expect(find.text('Not connected · sender not verified'), findsOneWidget);
-    expect(find.text('Approve'), findsOneWidget);
+    expect(find.text('Approve & save'), findsOneWidget);
     expect(find.text('Reject'), findsOneWidget);
   });
 

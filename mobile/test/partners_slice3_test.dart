@@ -384,7 +384,7 @@ void main() {
     requests = [requestJson(items: 2)];
     await pump(tester, s!, const PartnersScreen(initialTab: 2));
     expect(find.text('Form 16 / 16A'), findsOneWidget);
-    expect(find.text('Requests (1)'), findsOneWidget);
+    expect(find.byKey(const ValueKey('tab-count-Requests')), findsOneWidget);
     expect(find.widgetWithText(FilledButton, 'Share'), findsNothing);
     expect(find.text('Decline all'), findsOneWidget);
     expect(find.text('Review & respond'), findsNWidgets(2));

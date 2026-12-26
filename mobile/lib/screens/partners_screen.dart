@@ -328,15 +328,26 @@ class _PartnersScreenState extends State<PartnersScreen>
         bottom: TabBar(
           controller: _tabs,
           isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          labelColor: TijoriTheme.accentInk,
+          unselectedLabelColor: _Tone.subtle,
+          indicatorColor: TijoriTheme.accent,
+          indicatorWeight: 2.5,
+          indicatorSize: TabBarIndicatorSize.tab,
+          dividerColor: TijoriTheme.line,
+          labelStyle:
+              const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          unselectedLabelStyle:
+              const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
           tabs: [
-            const Tab(text: 'Overview'),
-            Tab(text: 'Received documents${_badge(_received.length)}'),
-            Tab(text: 'Requests${_badge(_openRequests.length)}'),
-            const Tab(text: 'Shared'),
-            Tab(text: 'Connections${_badge(_pending.length)}'),
-            const Tab(text: 'Privacy & Consent'),
-            const Tab(text: 'Your rights'),
-            Tab(text: 'Contacts & Grievance${_badge(_replies)}'),
+            _tab('Overview'),
+            _tab('Received', _received.length),
+            _tab('Requests', _openRequests.length),
+            _tab('Shared'),
+            _tab('Connections', _pending.length),
+            _tab('Privacy & Consent'),
+            _tab('Your rights'),
+            _tab('Contacts & Grievance', _replies),
           ],
         ),
       ),
@@ -361,6 +372,20 @@ class _PartnersScreenState extends State<PartnersScreen>
   }
 
   static String _badge(int n) => n == 0 ? '' : ' ($n)';
+
+  /// A tab label with the number waiting as a small round badge.
+  static Widget _tab(String label, [int count = 0]) => Tab(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label),
+            if (count > 0) ...[
+              const SizedBox(width: 6),
+              _CountBadge(count, key: ValueKey('tab-count-$label')),
+            ],
+          ],
+        ),
+      );
 
   /// Messages to Tijori with an answer the customer hasn't replied to.
   int get _replies => _threads.where((t) => t.hasReply).length;
@@ -422,73 +447,122 @@ class _PartnersScreenState extends State<PartnersScreen>
 
   List<Widget> _overview() {
     final tabs = _tabs;
+    final now = DateTime.now();
+    final waiting = _received.length + _openRequests.length + _pending.length;
+    final soonest = _received.isEmpty
+        ? null
+        : _received
+            .map((i) => i.daysLeft(now))
+            .reduce((a, b) => a < b ? a : b);
+    final nextRequest = _openRequests.isEmpty
+        ? null
+        : (_openRequests.toList()
+              ..sort((a, b) => a.dueDate.compareTo(b.dueDate)))
+            .first;
+    final openMessages = _threads.where((t) => t.isOpen).length;
+    final activity = _activity;
     return [
-      const Text(
-        'Your choice matters. Partners can send you documents, but nothing '
-        'goes into your vault until you approve it, and they never see what '
-        "is in your vault. Anything you don't decide on within 30 days is "
-        'deleted.',
-        style: TextStyle(color: TijoriTheme.muted, height: 1.4),
-      ),
-      const SizedBox(height: 16),
-      Wrap(
-        spacing: 12,
-        runSpacing: 12,
-        children: [
-          _CountCard(
-            label: 'Waiting for your approval',
-            count: _received.length,
-            action: 'Review documents',
-            onTap: () => tabs.animateTo(1),
-          ),
-          _CountCard(
-            label: 'Asking for documents',
-            count: _openRequests.length,
-            action: 'Answer requests',
-            onTap: () => tabs.animateTo(2),
-          ),
-          _CountCard(
-            label: 'Asking to connect',
-            count: _pending.length,
-            action: 'Review requests',
-            onTap: () => tabs.animateTo(4),
-          ),
-          _CountCard(
-            label: 'Connected partners',
-            count: _active.length,
-            action: 'Manage',
-            onTap: () => tabs.animateTo(4),
-          ),
-          if (_support)
-            _CountCard(
-              label: 'Open messages to Tijori',
-              count: _threads.where((t) => t.isOpen).length,
-              action: 'Contacts & Grievance',
-              onTap: () => tabs.animateTo(7),
-            ),
+      _SummaryCard(
+        total: waiting,
+        tiles: [
+          (_received.length, 'To approve', () => tabs.animateTo(1)),
+          (_openRequests.length,
+              _openRequests.length == 1 ? 'Request' : 'Requests',
+              () => tabs.animateTo(2)),
+          (_pending.length, 'To connect', () => tabs.animateTo(4)),
         ],
       ),
-      if (_activity.isNotEmpty) ...[
-        const SizedBox(height: 20),
-        const _SectionTitle('Recent activity'),
-        Surface(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-          child: Column(
-            children: [
-              for (final (at, what) in _activity)
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(what),
-                  trailing: Text(_day(at),
-                      style: const TextStyle(color: TijoriTheme.muted)),
-                ),
-            ],
-          ),
+      const SizedBox(height: 22),
+      const _GroupLabel('Waiting on you'),
+      _ListGroup(children: [
+        _NavRow(
+          leading: const _IconTile(Icons.description_outlined, _Tone.amber),
+          title: 'Documents to approve',
+          subtitle: soonest == null
+              ? 'Nothing waiting'
+              : soonest == 0
+                  ? 'One is deleted today if not approved'
+                  : '${_received.length == 1 ? 'It is' : 'Oldest is'} '
+                      'deleted in $soonest day${soonest == 1 ? '' : 's'}',
+          subtitleColor: soonest == null ? null : _Tone.amber.ink,
+          count: _received.length,
+          onTap: () => tabs.animateTo(1),
         ),
+        _NavRow(
+          leading: const _IconTile(Icons.assignment_outlined, _Tone.blue),
+          title: 'Asking for documents',
+          subtitle: nextRequest == null
+              ? 'No requests'
+              : '${nextRequest.partnerName} · due ${_day(nextRequest.dueDate)}',
+          count: _openRequests.length,
+          onTap: () => tabs.animateTo(2),
+        ),
+        _NavRow(
+          leading: const _IconTile(Icons.link_rounded, _Tone.green),
+          title: 'Asking to connect',
+          subtitle: _pending.isEmpty
+              ? 'No one is asking'
+              : _pending.length == 1
+                  ? '${_pending.first.partnerName} wants to connect'
+                  : '${_pending.length} firms want to connect',
+          count: _pending.length,
+          onTap: () => tabs.animateTo(4),
+        ),
+        if (_support)
+          _NavRow(
+            leading:
+                const _IconTile(Icons.support_agent_outlined, _Tone.grey),
+            title: 'Messages to Tijori',
+            subtitle: openMessages == 0
+                ? 'No open messages'
+                : '$openMessages open',
+            count: _replies,
+            onTap: () => tabs.animateTo(7),
+          ),
+      ]),
+      if (_active.isNotEmpty) ...[
+        const SizedBox(height: 22),
+        const _GroupLabel('Your partners'),
+        _ListGroup(children: [
+          for (final c in _active)
+            _NavRow(
+              leading: _Monogram(c.partnerName),
+              title: c.partnerName,
+              subtitleWidget: _ConnectedLine(
+                  shares: _shares
+                      .where((s) => s.partnerId == c.partnerId && s.isActive)
+                      .length),
+              onTap: () => tabs.animateTo(4),
+            ),
+        ]),
       ],
-      const SizedBox(height: 20),
+      if (activity.isNotEmpty) ...[
+        const SizedBox(height: 22),
+        const _GroupLabel('Recent activity'),
+        _ListGroup(children: [
+          for (final (at, what) in activity)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(what,
+                        style: const TextStyle(
+                            fontSize: 14, color: TijoriTheme.ink, height: 1.3)),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(_day(at),
+                      style: const TextStyle(
+                          fontSize: 12.5, color: _Tone.subtle)),
+                ],
+              ),
+            ),
+        ]),
+      ],
+      const SizedBox(height: 22),
       Surface(
+        radius: 18,
         child: TijoriIdPanel(
           info: _tijoriId,
           onChanged: (info) {
@@ -496,12 +570,24 @@ class _PartnersScreenState extends State<PartnersScreen>
           },
         ),
       ),
+      const SizedBox(height: 18),
+      const _Note(
+        Icons.lock_outline,
+        'Partners never see what is in your vault. Nothing they send is saved '
+        "until you approve it, and anything you don't decide on within 30 "
+        'days is deleted.',
+      ),
     ];
   }
 
   List<Widget> _receivedTab() {
     final state = context.read<AppState>();
     return [
+      const _Banner(
+        Icons.verified_user_outlined,
+        "Nothing is added to your records until you approve. Documents you "
+        "don't approve are deleted automatically.",
+      ),
       if (_received.isEmpty)
         const _EmptyCard(
           'Nothing waiting. Documents partners send you appear here for you '
@@ -516,40 +602,66 @@ class _PartnersScreenState extends State<PartnersScreen>
             onReject: () => _reject(item),
             onReport: () => _report(item.partnerId, item.partnerName),
           ),
-      const SizedBox(height: 24),
-      const _SectionTitle('History'),
-      const Text(
-        'What you decided in the last 12 months. The documents themselves '
-        "aren't kept here: saved ones are in your vault, the rest were "
-        'deleted.',
-        style: TextStyle(color: TijoriTheme.muted),
+      const SizedBox(height: 12),
+      const _GroupLabel('History'),
+      const Padding(
+        padding: EdgeInsets.fromLTRB(4, 0, 4, 10),
+        child: Text(
+          'What you decided in the last 12 months. The documents themselves '
+          "aren't kept here: saved ones are in your vault, the rest were "
+          'deleted.',
+          style: TextStyle(color: _Tone.subtle, fontSize: 13, height: 1.4),
+        ),
       ),
-      const SizedBox(height: 10),
       if (_history.isEmpty)
         const _EmptyCard('Nothing yet.')
       else
-        Surface(
+        _ListGroup(
           key: const ValueKey('delivery-history'),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-          child: Column(
-            children: [
-              for (final h in _history)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(h.title.isEmpty
-                      ? state.categoryName(h.category)
-                      : h.title),
-                  subtitle: Text([
-                    'From ${h.partnerName}',
-                    if (h.sentBy.isNotEmpty) 'sent by ${h.sentBy}',
-                    if (h.files > 0) '${h.files} file${h.files == 1 ? '' : 's'}',
-                    _day(h.createdAt),
-                  ].join(' · ')),
-                  trailing: Text(h.statusLabel,
-                      style: const TextStyle(fontWeight: FontWeight.w600)),
+          children: [
+            for (final h in _history)
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Row(
+                  children: [
+                    _Monogram(h.partnerName, size: 36),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                              h.title.isEmpty
+                                  ? state.categoryName(h.category)
+                                  : h.title,
+                              style: const TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: TijoriTheme.ink)),
+                          const SizedBox(height: 2),
+                          Text(
+                              [
+                                'From ${h.partnerName}',
+                                if (h.sentBy.isNotEmpty) 'sent by ${h.sentBy}',
+                                if (h.files > 0)
+                                  '${h.files} file${h.files == 1 ? '' : 's'}',
+                                _day(h.createdAt),
+                              ].join(' · '),
+                              style: const TextStyle(
+                                  fontSize: 12.5, color: _Tone.subtle)),
+                          const SizedBox(height: 6),
+                          _Pill(h.statusLabel,
+                              h.status == 'accepted'
+                                  ? _Tone.green
+                                  : _Tone.grey),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
     ];
   }
@@ -836,167 +948,397 @@ class _PartnersScreenState extends State<PartnersScreen>
     final state = context.read<AppState>();
     final earlier = _requests.where((r) => !r.isOpen).toList();
     return [
-      const Text(
+      const _Banner(
+        Icons.assignment_outlined,
         'Firms you are connected with can ask you for documents. You choose '
         'what to share, or decline. Nothing is shared until you review it.',
-        style: TextStyle(color: TijoriTheme.muted, height: 1.4),
       ),
-      const SizedBox(height: 12),
       if (_openRequests.isEmpty)
         const _EmptyCard('No requests waiting.')
       else
-        for (final r in _openRequests)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Surface(
-              key: ValueKey('partner-request-${r.id}'),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        for (final r in _openRequests) _requestCard(r, state),
+      if (earlier.isNotEmpty) ...[
+        const SizedBox(height: 10),
+        const _GroupLabel('Earlier'),
+        _ListGroup(children: [
+          for (final r in earlier)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
                 children: [
-                  Text(r.partnerName,
-                      style: const TextStyle(
-                          fontSize: 16, fontWeight: FontWeight.w700)),
-                  Text(
-                    'For ${partnerPurposes[r.purpose] ?? r.purpose} · '
-                    'by ${_day(r.dueDate)}',
-                    style: const TextStyle(color: TijoriTheme.muted),
-                  ),
-                  if (r.forPerson != null) Text('For: ${r.forPerson}'),
-                  if (r.reason != null) ...[
-                    const SizedBox(height: 6),
-                    Text(r.reason!),
-                  ],
-                  const SizedBox(height: 6),
-                  for (final item in r.items)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(item.name),
-                      subtitle: Text(state.categoryName(item.category)),
-                      trailing: item.isOpen
-                          ? FilledButton(
-                              key: ValueKey(
-                                  'partner-request-review-${r.id}-${item.id}'),
-                              onPressed: _busyId == r.id
-                                  ? null
-                                  : () => _reviewRequest(r, item),
-                              child: const Text('Review & respond'),
-                            )
-                          : Text(item.status == 'shared' ? 'Shared' : 'Declined',
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w600)),
+                  _Monogram(r.partnerName, size: 36),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(r.partnerName,
+                            style: const TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600,
+                                color: TijoriTheme.ink)),
+                        const SizedBox(height: 2),
+                        Text(
+                            '${r.items.length} item${r.items.length == 1 ? '' : 's'} · '
+                            '${_day(r.createdAt)}',
+                            style: const TextStyle(
+                                fontSize: 12.5, color: _Tone.subtle)),
+                      ],
                     ),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: Wrap(spacing: 8, children: [
-                      TextButton(
-                        onPressed: () => _report(r.partnerId, r.partnerName),
-                        child: const Text('Report'),
-                      ),
-                      TextButton(
-                        onPressed:
-                            _busyId == r.id ? null : () => _declineItems(r),
-                        child: const Text('Decline all'),
-                      ),
-                    ]),
                   ),
+                  const SizedBox(width: 8),
+                  _Pill(r.statusLabel,
+                      r.status == 'answered' ? _Tone.green : _Tone.grey),
                 ],
               ),
             ),
-          ),
-      if (earlier.isNotEmpty) ...[
-        const SizedBox(height: 20),
-        const _SectionTitle('Earlier'),
-        Surface(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-          child: Column(children: [
-            for (final r in earlier)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(r.partnerName),
-                subtitle: Text(
-                    '${r.items.length} item${r.items.length == 1 ? '' : 's'} · '
-                    '${_day(r.createdAt)}'),
-                trailing: Text(r.statusLabel),
-              ),
-          ]),
-        ),
+        ]),
       ],
     ];
   }
 
-  List<Widget> _sharedTab() {
-    final state = context.read<AppState>();
-    return [
-      const Text(
-        'What you shared with firms. Each one ends by itself when its time is '
-        'up, or when you stop it. Tijori lists every time the firm opened it.',
-        style: TextStyle(color: TijoriTheme.muted, height: 1.4),
-      ),
-      const SizedBox(height: 12),
-      if (_active.isNotEmpty)
-        for (final c in _active)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: OutlinedButton.icon(
-              onPressed: () => _openShare(c),
-              icon: const Icon(Icons.ios_share),
-              label: Text('Share with ${c.partnerName}'),
-            ),
+  Widget _requestCard(PartnerRequestInfo r, AppState state) {
+    final days = _daysUntil(r.dueDate);
+    final open = r.items.where((i) => i.isOpen).length;
+    final busy = _busyId == r.id;
+    return _Card(
+      key: ValueKey('partner-request-${r.id}'),
+      children: [
+        _FirmHeader(
+          name: r.partnerName,
+          below: Text(partnerKindLabel(r.partnerKind),
+              style: const TextStyle(fontSize: 12.5, color: _Tone.subtle)),
+          trailing: _Pill(
+            days < 0
+                ? 'Past due'
+                : days == 0
+                    ? 'Due today'
+                    : '$days day${days == 1 ? '' : 's'} left',
+            days <= 5 ? _Tone.amber : _Tone.grey,
           ),
-      if (_shares.isEmpty)
-        const _EmptyCard('Nothing shared yet.')
-      else
-        for (final s in _shares)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Surface(
-              key: ValueKey('partner-share-${s.id}'),
+        ),
+        if (r.via.isNotEmpty) throughPortal(r.via),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+                'Asking for ${r.items.length} document'
+                '${r.items.length == 1 ? '' : 's'}',
+                style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: TijoriTheme.ink)),
+            const SizedBox(height: 3),
+            Text('For ${partnerPurposes[r.purpose] ?? r.purpose}',
+                style: const TextStyle(fontSize: 14, color: _Tone.subtle)),
+          ],
+        ),
+        _Facts([
+          if (r.forPerson != null)
+            (
+              'For',
+              Text(r.forPerson!,
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+            ),
+          ('Due by', Text(_day(r.dueDate))),
+        ]),
+        if (r.reason != null)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: TijoriTheme.bg,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(r.reason!,
+                style: const TextStyle(
+                    fontSize: 13.5, height: 1.4, color: TijoriTheme.ink)),
+          ),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const _CapsLabel('Asked for'),
+            const SizedBox(height: 8),
+            Container(
+              decoration: BoxDecoration(
+                border: Border.all(color: _Tone.divider),
+                borderRadius: BorderRadius.circular(12),
+              ),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(children: [
-                    Expanded(
-                      child: Text(s.partnerName,
-                          style: const TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.w700)),
-                    ),
-                    Text(s.statusLabel,
-                        style: const TextStyle(fontWeight: FontWeight.w600)),
-                  ]),
-                  Text([
-                    state.categoryName(s.category),
-                    if (s.fieldCount > 0)
-                      '${s.fieldCount} detail${s.fieldCount == 1 ? '' : 's'}',
-                    if (s.filesExpected > 0)
-                      '${s.filesExpected} file${s.filesExpected == 1 ? '' : 's'}',
-                    s.isActive
-                        ? 'until ${_day(s.expiresAt)}'
-                        : 'shared ${_day(s.createdAt)}',
-                  ].join(' · '),
-                      style: const TextStyle(color: TijoriTheme.muted)),
-                  const SizedBox(height: 6),
-                  if (s.accessLog.isEmpty)
-                    const Text('Not opened yet.',
-                        style: TextStyle(color: TijoriTheme.muted))
-                  else
-                    for (final (action, at) in s.accessLog.take(5))
-                      Text(
-                          '${action == 'opened' ? 'Opened' : 'Downloaded a file'} '
-                          '· ${_day(at)}'),
-                  if (s.isActive)
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed:
-                            _busyId == s.id ? null : () => _revokeShare(s),
-                        child: const Text('Stop sharing'),
-                      ),
-                    ),
+                  for (var i = 0; i < r.items.length; i++) ...[
+                    if (i > 0) const Divider(height: 1, color: _Tone.divider),
+                    _requestItemRow(r, r.items[i], state, busy),
+                  ],
                 ],
               ),
             ),
-          ),
+          ],
+        ),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (open > 0)
+              SizedBox(
+                height: 46,
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    shape: _buttonShape,
+                    foregroundColor: TijoriTheme.ink,
+                    side: const BorderSide(color: Color(0xFFD5DAE3)),
+                  ),
+                  onPressed: busy ? null : () => _declineItems(r),
+                  child: Text(open == r.items.length
+                      ? 'Decline all'
+                      : 'Decline the rest'),
+                ),
+              ),
+            _ReportLink(onPressed: () => _report(r.partnerId, r.partnerName)),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _requestItemRow(PartnerRequestInfo r, PartnerRequestItem item,
+          AppState state, bool busy) =>
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const _IconTile(Icons.description_outlined, _Tone.blue, size: 32),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(item.name,
+                      style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: TijoriTheme.ink)),
+                  Text(state.categoryName(item.category),
+                      style:
+                          const TextStyle(fontSize: 12.5, color: _Tone.subtle)),
+                  if (item.isOpen) ...[
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: 38,
+                      child: FilledButton(
+                        key: ValueKey(
+                            'partner-request-review-${r.id}-${item.id}'),
+                        style: FilledButton.styleFrom(
+                          shape: _buttonShape,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                        ),
+                        onPressed: busy ? null : () => _reviewRequest(r, item),
+                        child: const Text('Review & respond',
+                            style: TextStyle(fontSize: 13.5)),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (!item.isOpen) ...[
+              const SizedBox(width: 8),
+              _Pill(item.status == 'shared' ? 'Shared' : 'Declined',
+                  item.status == 'shared' ? _Tone.green : _Tone.grey),
+            ],
+          ],
+        ),
+      );
+
+  List<Widget> _sharedTab() {
+    final state = context.read<AppState>();
+    final active = _shares.where((s) => s.isActive).toList();
+    final ended = _shares.where((s) => !s.isActive).toList();
+    return [
+      if (_active.isNotEmpty) ...[
+        const _GroupLabel('Share with a partner'),
+        LayoutBuilder(builder: (context, box) {
+          final columns = box.maxWidth >= 560 ? 3 : 2;
+          // Rows of equal-height tiles, however long a firm's name is.
+          return Column(
+            children: [
+              for (var start = 0; start < _active.length; start += columns)
+                Padding(
+                  padding: EdgeInsets.only(top: start == 0 ? 0 : 10),
+                  child: IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = start; i < start + columns; i++) ...[
+                          if (i > start) const SizedBox(width: 10),
+                          Expanded(
+                            child: i < _active.length
+                                ? _shareTile(_active[i])
+                                : const SizedBox.shrink(),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          );
+        }),
+        const SizedBox(height: 22),
+      ],
+      if (_shares.isEmpty)
+        const _EmptyCard('Nothing shared yet.')
+      else ...[
+        if (active.isNotEmpty) ...[
+          const _GroupLabel('Active shares'),
+          for (final s in active) _shareCard(s, state),
+        ],
+        if (ended.isNotEmpty) ...[
+          if (active.isNotEmpty) const SizedBox(height: 10),
+          const _GroupLabel('Ended'),
+          for (final s in ended) _shareCard(s, state),
+        ],
+      ],
+      const SizedBox(height: 6),
+      const _Note(
+        Icons.lock_outline,
+        'Each share ends by itself when its time is up, or when you stop it. '
+        'Tijori lists every time the firm opened it.',
+      ),
     ];
+  }
+
+  Widget _shareTile(PartnerConnection c) => Material(
+        color: Colors.white,
+        shape: RoundedRectangleBorder(
+          side: const BorderSide(color: TijoriTheme.line),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _openShare(c),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _Monogram(c.partnerName, size: 36),
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: const BoxDecoration(
+                          color: TijoriTheme.softAccent,
+                          shape: BoxShape.circle),
+                      child: const Icon(Icons.add,
+                          size: 18, color: TijoriTheme.accentInk),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                const Text('Share with',
+                    style: TextStyle(fontSize: 12, color: _Tone.subtle)),
+                Text(c.partnerName,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                        color: TijoriTheme.ink)),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  Widget _shareCard(PartnerShareInfo s, AppState state) {
+    final what = [
+      state.categoryName(s.category),
+      if (s.fieldCount > 0)
+        '${s.fieldCount} detail${s.fieldCount == 1 ? '' : 's'}',
+      if (s.filesExpected > 0)
+        '${s.filesExpected} file${s.filesExpected == 1 ? '' : 's'}',
+    ].join(' · ');
+    final days = _daysUntil(s.expiresAt);
+    return _Card(
+      key: ValueKey('partner-share-${s.id}'),
+      children: [
+        Row(
+          children: [
+            const _IconTile(Icons.folder_shared_outlined, _Tone.blue),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(what,
+                      style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: TijoriTheme.ink)),
+                  const SizedBox(height: 2),
+                  Text('Shared with ${s.partnerName}',
+                      style:
+                          const TextStyle(fontSize: 12.5, color: _Tone.subtle)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            _Pill(s.statusLabel, s.isActive ? _Tone.green : _Tone.grey,
+                dot: s.isActive),
+          ],
+        ),
+        _Strip(
+          icon: Icons.event_outlined,
+          tone: _Tone.grey,
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(s.isActive
+                    ? 'Until ${_day(s.expiresAt)}'
+                    : 'Shared ${_day(s.createdAt)}'),
+              ),
+              if (s.isActive)
+                Text(days <= 0
+                    ? 'Ends today'
+                    : '$days day${days == 1 ? '' : 's'} left'),
+            ],
+          ),
+        ),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const _CapsLabel('What they did'),
+            const SizedBox(height: 10),
+            if (s.accessLog.isEmpty)
+              const Text('Not opened yet.',
+                  style: TextStyle(fontSize: 13.5, color: _Tone.subtle))
+            else
+              for (final (i, (action, at)) in s.accessLog.take(5).indexed)
+                _LogEntry(
+                  downloaded: action != 'opened',
+                  at: _day(at),
+                  last: i == s.accessLog.take(5).length - 1,
+                ),
+          ],
+        ),
+        if (s.isActive)
+          SizedBox(
+            height: 44,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                shape: _buttonShape,
+                foregroundColor: _Tone.danger,
+                side: const BorderSide(color: Color(0xFFF1C9C5)),
+              ),
+              onPressed: _busyId == s.id ? null : () => _revokeShare(s),
+              icon: const Icon(Icons.block, size: 18),
+              label: const Text('Stop sharing'),
+            ),
+          ),
+      ],
+    );
   }
 
   List<Widget> _connectionsTab() {
@@ -1096,42 +1438,661 @@ class _EmptyCard extends StatelessWidget {
       );
 }
 
-class _CountCard extends StatelessWidget {
-  const _CountCard({
-    required this.label,
-    required this.count,
-    required this.action,
-    required this.onTap,
-  });
+/// A pale fill with a darker ink of the same colour, for tiles and pills.
+class _Tone {
+  const _Tone(this.bg, this.ink);
+  final Color bg;
+  final Color ink;
 
-  final String label;
+  static const blue = _Tone(TijoriTheme.softAccent, TijoriTheme.accentInk);
+  static const green = _Tone(Color(0xFFEAF1EC), Color(0xFF3F5E46));
+  static const amber = _Tone(Color(0xFFFFF2E8), Color(0xFF8F4A15));
+  static const grey = _Tone(Color(0xFFF1F3F7), Color(0xFF5F6878));
+
+  /// Secondary text that still reads well on white.
+  static const Color subtle = Color(0xFF5F6878);
+  static const Color danger = Color(0xFFB3261E);
+  static const Color divider = Color(0xFFEEF0F4);
+}
+
+class _CountBadge extends StatelessWidget {
+  const _CountBadge(this.count, {super.key});
   final int count;
-  final String action;
-  final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        width: 260,
-        child: Surface(
-          padding: const EdgeInsets.all(16),
+  Widget build(BuildContext context) => Container(
+        constraints: const BoxConstraints(minWidth: 20),
+        height: 20,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: TijoriTheme.accent,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Text('$count',
+            style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700)),
+      );
+}
+
+/// The dark card at the top of Overview: how much is waiting, by kind.
+class _SummaryCard extends StatelessWidget {
+  const _SummaryCard({required this.total, required this.tiles});
+  final int total;
+
+  /// (count, label, onTap)
+  final List<(int, String, VoidCallback)> tiles;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        key: const ValueKey('partners-summary'),
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: TijoriTheme.brand,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(total == 0 ? 'ALL CAUGHT UP' : 'NEEDS YOUR ATTENTION',
+                style: const TextStyle(
+                    color: Color(0xFFB9C2E8),
+                    fontSize: 11,
+                    letterSpacing: 1.2,
+                    fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Text(
+                total == 0
+                    ? 'Nothing waiting'
+                    : '$total item${total == 1 ? '' : 's'}',
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 30,
+                    fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            Text(
+              total == 0
+                  ? 'When a firm sends a document, asks for one or asks to '
+                      'connect, it shows here.'
+                  : 'Firms are waiting on you. Nothing reaches your vault '
+                      'without your approval.',
+              style: const TextStyle(
+                  color: Color(0xFFD5DAEE), fontSize: 14, height: 1.4),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                for (var i = 0; i < tiles.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  Expanded(
+                    child: Material(
+                      color: const Color(0xFF2B3550),
+                      borderRadius: BorderRadius.circular(14),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: tiles[i].$3,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('${tiles[i].$1}',
+                                  style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w700)),
+                              Text(tiles[i].$2,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      color: Color(0xFFD5DAEE),
+                                      fontSize: 12.5)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      );
+}
+
+/// A small grey heading above a group.
+class _GroupLabel extends StatelessWidget {
+  const _GroupLabel(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+        child: Text(text,
+            style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: _Tone.subtle,
+                letterSpacing: 0.2)),
+      );
+}
+
+/// White rounded box of rows with thin lines between them.
+class _ListGroup extends StatelessWidget {
+  const _ListGroup({required this.children, super.key});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: TijoriTheme.line),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Material(
+          type: MaterialType.transparency,
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('$count',
-                  style: const TextStyle(
-                      fontSize: 28, fontWeight: FontWeight.w800)),
-              Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 8),
-              TextButton(
-                style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                onPressed: onTap,
-                child: Text('$action →'),
-              ),
+              for (var i = 0; i < children.length; i++) ...[
+                if (i > 0) const Divider(height: 1, color: _Tone.divider),
+                children[i],
+              ],
             ],
           ),
         ),
       );
 }
+
+/// A tappable row: picture, title, a line under it, a count and a chevron.
+class _NavRow extends StatelessWidget {
+  const _NavRow({
+    required this.leading,
+    required this.title,
+    this.subtitle,
+    this.subtitleWidget,
+    this.subtitleColor,
+    this.count = 0,
+    this.onTap,
+  });
+
+  final Widget leading;
+  final String title;
+  final String? subtitle;
+  final Widget? subtitleWidget;
+  final Color? subtitleColor;
+  final int count;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          child: Row(
+            children: [
+              leading,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title,
+                        style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: TijoriTheme.ink)),
+                    const SizedBox(height: 2),
+                    subtitleWidget ??
+                        Text(subtitle ?? '',
+                            style: TextStyle(
+                                fontSize: 13,
+                                color: subtitleColor ?? _Tone.subtle)),
+                  ],
+                ),
+              ),
+              if (count > 0) ...[
+                const SizedBox(width: 8),
+                _CountBadge(count),
+              ],
+              const SizedBox(width: 4),
+              const Icon(Icons.chevron_right, color: Color(0xFF9AA2B1)),
+            ],
+          ),
+        ),
+      );
+}
+
+class _IconTile extends StatelessWidget {
+  const _IconTile(this.icon, this.tone, {this.size = 40});
+  final IconData icon;
+  final _Tone tone;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: tone.bg,
+          borderRadius: BorderRadius.circular(size * 0.3),
+        ),
+        child: Icon(icon, color: tone.ink, size: size * 0.5),
+      );
+}
+
+/// A firm's initials in a coloured circle (no logos are loaded).
+class _Monogram extends StatelessWidget {
+  const _Monogram(this.name, {this.size = 40});
+  final String name;
+  final double size;
+
+  static const _skip = {'and', '&', 'of', 'the', '-'};
+
+  static String initials(String name) {
+    final words = name
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty && !_skip.contains(w.toLowerCase()))
+        .toList();
+    if (words.isEmpty) return '?';
+    return words.take(2).map((w) => w.characters.first.toUpperCase()).join();
+  }
+
+  static _Tone toneFor(String name) {
+    const tones = [_Tone.blue, _Tone.green, _Tone.amber];
+    return tones[name.codeUnits.fold(0, (a, b) => a + b) % tones.length];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tone = toneFor(name);
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: tone.bg, shape: BoxShape.circle),
+      child: Text(initials(name),
+          style: TextStyle(
+              color: tone.ink,
+              fontSize: size * 0.34,
+              fontWeight: FontWeight.w700)),
+    );
+  }
+}
+
+/// "● Connected · 1 active share" under a firm's name.
+class _ConnectedLine extends StatelessWidget {
+  const _ConnectedLine({this.shares = 0});
+  final int shares;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: const BoxDecoration(
+                color: TijoriTheme.live, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              shares == 0
+                  ? 'Connected'
+                  : 'Connected · $shares active share${shares == 1 ? '' : 's'}',
+              style: TextStyle(fontSize: 13, color: _Tone.green.ink),
+            ),
+          ),
+        ],
+      );
+}
+
+/// A firm's initials and name at the top of a card, with a line under it.
+class _FirmHeader extends StatelessWidget {
+  const _FirmHeader({required this.name, required this.below, this.trailing});
+  final String name;
+  final Widget below;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        children: [
+          _Monogram(name),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(name,
+                    style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                        color: TijoriTheme.ink)),
+                const SizedBox(height: 2),
+                below,
+              ],
+            ),
+          ),
+          if (trailing != null) ...[const SizedBox(width: 8), trailing!],
+        ],
+      );
+}
+
+/// Whether the sender is a connected firm, as a tick or a warning.
+class _SenderCheck extends StatelessWidget {
+  const _SenderCheck({required this.connected});
+  final bool connected;
+
+  @override
+  Widget build(BuildContext context) {
+    final tone = connected ? _Tone.green : _Tone.amber;
+    return Row(
+      children: [
+        Icon(connected ? Icons.check_rounded : Icons.warning_amber_rounded,
+            size: 14, color: tone.ink),
+        const SizedBox(width: 4),
+        Flexible(
+          child: Text(
+            connected
+                ? 'Connected partner'
+                : 'Not connected · sender not verified',
+            style: TextStyle(fontSize: 12.5, color: tone.ink),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Pill extends StatelessWidget {
+  const _Pill(this.text, this.tone, {this.dot = false});
+  final String text;
+  final _Tone tone;
+  final bool dot;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+        decoration: BoxDecoration(
+          color: tone.bg,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (dot) ...[
+              Container(
+                width: 6,
+                height: 6,
+                decoration:
+                    BoxDecoration(color: tone.ink, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 5),
+            ],
+            Text(text,
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: tone.ink)),
+          ],
+        ),
+      );
+}
+
+/// A pale strip with an icon: a deadline, a date, a note.
+class _Strip extends StatelessWidget {
+  const _Strip({required this.icon, required this.child, required this.tone});
+  final IconData icon;
+  final Widget child;
+  final _Tone tone;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: tone.bg,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 17, color: tone.ink),
+            const SizedBox(width: 8),
+            Expanded(
+              child: DefaultTextStyle.merge(
+                style: TextStyle(fontSize: 13, color: tone.ink),
+                child: child,
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
+/// The blue note at the top of a tab.
+class _Banner extends StatelessWidget {
+  const _Banner(this.icon, this.text);
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: TijoriTheme.softAccent,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, size: 18, color: const Color(0xFF2F4AAE)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(text,
+                  style: const TextStyle(
+                      fontSize: 13.5, height: 1.4, color: Color(0xFF2F4AAE))),
+            ),
+          ],
+        ),
+      );
+}
+
+/// A quiet line with an icon, at the foot of a tab.
+class _Note extends StatelessWidget {
+  const _Note(this.icon, this.text);
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, size: 16, color: _Tone.subtle),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(text,
+                  style: const TextStyle(
+                      fontSize: 12.5, height: 1.45, color: _Tone.subtle)),
+            ),
+          ],
+        ),
+      );
+}
+
+/// Label / value pairs in two columns.
+class _Facts extends StatelessWidget {
+  const _Facts(this.rows);
+  final List<(String, Widget)> rows;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        children: [
+          for (var i = 0; i < rows.length; i++)
+            Padding(
+              padding: EdgeInsets.only(top: i == 0 ? 0 : 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 84,
+                    child: Text(rows[i].$1,
+                        style: const TextStyle(
+                            fontSize: 13.5, color: _Tone.subtle, height: 1.4)),
+                  ),
+                  Expanded(
+                    child: DefaultTextStyle.merge(
+                      style: const TextStyle(
+                          fontSize: 13.5, color: TijoriTheme.ink, height: 1.4),
+                      child: rows[i].$2,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      );
+}
+
+/// The white card every item sits in.
+class _Card extends StatelessWidget {
+  const _Card({required this.children, super.key});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: TijoriTheme.line),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < children.length; i++) ...[
+              if (i > 0) const SizedBox(height: 14),
+              children[i],
+            ],
+          ],
+        ),
+      );
+}
+
+/// Small caps label inside a card ("ASKED FOR", "WHAT THEY DID").
+class _CapsLabel extends StatelessWidget {
+  const _CapsLabel(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Text(text.toUpperCase(),
+      style: const TextStyle(
+          fontSize: 11.5,
+          letterSpacing: 0.8,
+          fontWeight: FontWeight.w600,
+          color: _Tone.subtle));
+}
+
+/// "Report a problem", small and centred under a card's buttons.
+class _ReportLink extends StatelessWidget {
+  const _ReportLink({required this.onPressed});
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: TextButton.icon(
+          onPressed: onPressed,
+          style: TextButton.styleFrom(foregroundColor: _Tone.subtle),
+          icon: const Icon(Icons.outlined_flag, size: 16),
+          label: const Text('Report a problem',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+        ),
+      );
+}
+
+/// One line of a share's access log, joined to the next by a thin rule.
+class _LogEntry extends StatelessWidget {
+  const _LogEntry(
+      {required this.downloaded, required this.at, required this.last});
+  final bool downloaded;
+  final String at;
+  final bool last;
+
+  @override
+  Widget build(BuildContext context) {
+    final tone = downloaded ? _Tone.blue : _Tone.grey;
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 28,
+            child: Column(
+              children: [
+                Container(
+                  width: 28,
+                  height: 28,
+                  decoration:
+                      BoxDecoration(color: tone.bg, shape: BoxShape.circle),
+                  child: Icon(
+                      downloaded
+                          ? Icons.download_rounded
+                          : Icons.visibility_outlined,
+                      size: 15,
+                      color: tone.ink),
+                ),
+                if (!last)
+                  Expanded(
+                    child: Container(
+                      width: 2,
+                      margin: const EdgeInsets.symmetric(vertical: 4),
+                      color: TijoriTheme.line,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: last ? 0 : 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(downloaded ? 'Downloaded a file' : 'Opened',
+                      style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: TijoriTheme.ink)),
+                  Text(at,
+                      style:
+                          const TextStyle(fontSize: 12.5, color: _Tone.subtle)),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Days from today to [d], counting calendar days.
+int _daysUntil(DateTime d) {
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final l = d.toLocal();
+  return DateTime(l.year, l.month, l.day).difference(today).inDays;
+}
+
+const _buttonShape =
+    RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(12)));
 
 class _ConnectionCard extends StatelessWidget {
   const _ConnectionCard({
@@ -1323,124 +2284,187 @@ class _ReceivedCardState extends State<_ReceivedCard> {
     final details = _details;
     final names = _fileNames;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Surface(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              item.title.isEmpty
-                  ? state.categoryName(item.category)
-                  : item.title,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+    final fileCount = item.files.length;
+    return _Card(
+      children: [
+        _FirmHeader(
+          name: item.partnerName,
+          below: _SenderCheck(connected: item.connected),
+        ),
+        Text(
+          item.title.isEmpty ? state.categoryName(item.category) : item.title,
+          style: const TextStyle(
+              fontSize: 18, fontWeight: FontWeight.w700, color: TijoriTheme.ink),
+        ),
+        _Facts([
+          (
+            'Category',
+            Align(
+              alignment: Alignment.centerLeft,
+              child: _Pill(state.categoryName(item.category), _Tone.grey),
             ),
-            const SizedBox(height: 4),
-            Text(
-              'From ${item.partnerName} · ${state.categoryName(item.category)}',
-              style: const TextStyle(color: TijoriTheme.muted),
-            ),
-            if (item.sentBy.isNotEmpty)
-              Text(
-                'Sent by ${item.sentBy} (name given by the firm)',
-                style: const TextStyle(color: TijoriTheme.muted, fontSize: 13),
+          ),
+          if (item.sentBy.isNotEmpty)
+            (
+              'Sent by',
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(item.sentBy),
+                  const Text('Name given by the firm',
+                      style: TextStyle(fontSize: 12, color: _Tone.subtle)),
+                ],
               ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
+            ),
+          if (details != null && _forPerson != null)
+            (
+              'For',
+              Text(_forPerson!,
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+            ),
+          if (details != null)
+            for (final e in details.entries) (e.key, Text(e.value)),
+        ]),
+        if (details == null)
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+            decoration: BoxDecoration(
+              color: TijoriTheme.bg,
+              border: Border.all(color: _Tone.divider),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
               children: [
-                Chip(
-                  visualDensity: VisualDensity.compact,
-                  label: Text(item.connected
-                      ? 'Connected partner'
-                      : 'Not connected · sender not verified'),
-                ),
-                if (item.files.isNotEmpty)
-                  Chip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text(
-                        '${item.files.length} file${item.files.length == 1 ? '' : 's'}'),
+                const _IconTile(Icons.lock_outline, _Tone.blue, size: 36),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    fileCount == 0
+                        ? 'Details only, no files'
+                        : '$fileCount file${fileCount == 1 ? '' : 's'} attached',
+                    style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: TijoriTheme.ink),
                   ),
-                Chip(
-                  visualDensity: VisualDensity.compact,
-                  backgroundColor: soon ? const Color(0xFFFFF4DF) : null,
-                  label: Text(days == 0
-                      ? 'Deleted today if not approved'
-                      : 'Deleted in $days day${days == 1 ? '' : 's'} if not approved'),
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    shape: _buttonShape,
+                    foregroundColor: TijoriTheme.accentInk,
+                    side: const BorderSide(color: Color(0xFFC9D1F5)),
+                    backgroundColor: Colors.white,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: _opening ? null : _preview,
+                  icon: const Icon(Icons.visibility_outlined, size: 17),
+                  label: Text(_opening ? 'Opening…' : 'Preview'),
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            if (details == null)
-              TextButton.icon(
-                onPressed: _opening ? null : _preview,
-                icon: const Icon(Icons.lock_open_outlined),
-                label: Text(_opening ? 'Opening…' : 'Preview'),
-              )
-            else ...[
-              if (_forPerson != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 3),
-                  child: Text.rich(TextSpan(children: [
-                    const TextSpan(
-                        text: 'For: ',
-                        style: TextStyle(color: TijoriTheme.muted)),
-                    TextSpan(
-                        text: _forPerson,
-                        style: const TextStyle(fontWeight: FontWeight.w600)),
-                  ])),
-                ),
-              for (final e in details.entries)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 3),
-                  child: Text.rich(TextSpan(children: [
-                    TextSpan(
-                        text: '${e.key}: ',
-                        style: const TextStyle(color: TijoriTheme.muted)),
-                    TextSpan(text: e.value),
-                  ])),
-                ),
-              for (var i = 0; i < item.files.length; i++)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  leading: Icon(item.files[i].mimeType.startsWith('image/')
-                      ? Icons.image_outlined
-                      : item.files[i].mimeType.startsWith('audio/')
-                          ? Icons.mic_none
-                          : Icons.picture_as_pdf_outlined),
-                  title: Text(names?[i] ?? 'Document'),
-                  subtitle: Text(item.files[i].sizeLabel),
-                  trailing: const Icon(Icons.visibility_outlined),
-                  onTap: () => _openFile(i),
-                ),
-            ],
-            const SizedBox(height: 8),
-            // Wraps onto two lines on narrow phones.
-            OverflowBar(
-              alignment: MainAxisAlignment.end,
-              overflowAlignment: OverflowBarAlignment.end,
-              spacing: 4,
+          )
+        else if (fileCount > 0)
+          Container(
+            decoration: BoxDecoration(
+              border: Border.all(color: _Tone.divider),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Material(
+              type: MaterialType.transparency,
+              child: Column(
+                children: [
+                  for (var i = 0; i < fileCount; i++) ...[
+                    if (i > 0) const Divider(height: 1, color: _Tone.divider),
+                    InkWell(
+                      onTap: _opening ? null : () => _openFile(i),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                        child: Row(
+                          children: [
+                            _IconTile(
+                                item.files[i].mimeType.startsWith('image/')
+                                    ? Icons.image_outlined
+                                    : item.files[i].mimeType
+                                            .startsWith('audio/')
+                                        ? Icons.mic_none
+                                        : Icons.picture_as_pdf_outlined,
+                                _Tone.blue,
+                                size: 36),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(names?[i] ?? 'Document',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: TijoriTheme.ink)),
+                                  Text(item.files[i].sizeLabel,
+                                      style: const TextStyle(
+                                          fontSize: 12, color: _Tone.subtle)),
+                                ],
+                              ),
+                            ),
+                            const Icon(Icons.visibility_outlined,
+                                size: 18, color: TijoriTheme.accentInk),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        _Strip(
+          icon: Icons.schedule,
+          tone: soon ? const _Tone(Color(0xFFFDECEA), _Tone.danger) : _Tone.amber,
+          child: Text(days == 0
+              ? 'Deleted today if not approved'
+              : 'Deleted in $days day${days == 1 ? '' : 's'} if not approved'),
+        ),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
               children: [
-                TextButton(
-                  onPressed: widget.busy ? null : widget.onReport,
-                  child: const Text('Report'),
+                Expanded(
+                  child: SizedBox(
+                    height: 48,
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        shape: _buttonShape,
+                        foregroundColor: TijoriTheme.ink,
+                        side: const BorderSide(color: Color(0xFFD5DAE3)),
+                      ),
+                      onPressed: widget.busy ? null : widget.onReject,
+                      child: const Text('Reject'),
+                    ),
+                  ),
                 ),
-                TextButton(
-                  onPressed: widget.busy ? null : widget.onReject,
-                  child: const Text('Reject'),
-                ),
-                FilledButton(
-                  onPressed: widget.busy ? null : widget.onApprove,
-                  child: Text(widget.busy ? 'Saving…' : 'Approve'),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: SizedBox(
+                    height: 48,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(shape: _buttonShape),
+                      onPressed: widget.busy ? null : widget.onApprove,
+                      icon: const Icon(Icons.check_rounded, size: 19),
+                      label: Text(widget.busy ? 'Saving…' : 'Approve & save'),
+                    ),
+                  ),
                 ),
               ],
             ),
+            _ReportLink(onPressed: widget.busy ? null : widget.onReport),
           ],
         ),
-      ),
+      ],
     );
   }
 }
