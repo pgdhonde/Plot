@@ -968,6 +968,9 @@ class _QuestionCard extends StatelessWidget {
                 margin: const EdgeInsets.symmetric(horizontal: 14),
                 color: on ? Colors.transparent : const Color(0xFFC9D4F2),
               ),
+              if (!compact)
+                Expanded(child: _wide(fg))
+              else
               Expanded(
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(compact ? 12 : 18,
@@ -1040,6 +1043,78 @@ class _QuestionCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  /// Wide screens (four in a row): one short card, about 90 px tall.
+  /// Icon on the left; number and question on one small line; the
+  /// status and its hint on one line.
+  Widget _wide(Color fg) {
+    final muted =
+        on ? Colors.white.withValues(alpha: 0.85) : TijoriTheme.muted;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 11, 14, 13),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: on ? Colors.white : TijoriTheme.softAccent,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(q.icon, size: 18, color: _blue),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${q.number} / 04 · ${q.ask}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 10,
+                        letterSpacing: 0.3,
+                        fontWeight: FontWeight.w800,
+                        color: on
+                            ? Colors.white.withValues(alpha: 0.85)
+                            : const Color(0xFF5F6878))),
+                const SizedBox(height: 2),
+                Text(q.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                        color: fg)),
+                const SizedBox(height: 3),
+                // The status first, in full; its hint fills what is left.
+                Text.rich(
+                  TextSpan(children: [
+                    TextSpan(
+                        text: q.big,
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: on ? Colors.white : TijoriTheme.brand)),
+                    if (q.small.isNotEmpty) TextSpan(text: ' · ${q.small}'),
+                  ]),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13, color: muted),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(Icons.north_east, size: 16, color: fg),
+          ),
+        ],
       ),
     );
   }
