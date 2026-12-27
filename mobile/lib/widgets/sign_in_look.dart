@@ -582,7 +582,7 @@ class SignInTitle extends StatelessWidget {
   }
 }
 
-/// The Login / Create Account switch at the top of the card.
+/// The Login / Sign up switch at the top of the card.
 class SignInTabs extends StatelessWidget {
   const SignInTabs({
     super.key,
@@ -592,7 +592,7 @@ class SignInTabs extends StatelessWidget {
 
   final bool register;
 
-  /// Called with true for Create Account; null while busy.
+  /// Called with true for Sign up; null while busy.
   final ValueChanged<bool>? onChanged;
 
   @override
@@ -654,7 +654,8 @@ class SignInTabs extends StatelessWidget {
       child: Row(
         children: [
           tab('Login', Icons.login, false),
-          tab('Create Account', Icons.person_add_alt_1_outlined, true),
+          // "Sign up": "Create Account" was cut off on phones ~360 wide.
+          tab('Sign up', Icons.person_add_alt_1_outlined, true),
         ],
       ),
     );

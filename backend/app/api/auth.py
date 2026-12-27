@@ -50,7 +50,7 @@ from app.schemas import (
     SignupVerifyOut,
     TokenOut,
 )
-from app.services import consent_ledger, play_cancel
+from app.services import consent_ledger, play_cancel, review_accounts
 from app.services.account_deletion import delete_account
 from app.services.audit import record_event
 from app.services.keys import trusted_key
@@ -303,9 +303,14 @@ def signup_start(
         str(body.email)
     )
 
+    # ADR-024: a listed App Store review email signs up with the fixed code,
+    # email step only; nothing is sent to it.
+    review = review_accounts.code_accepted_for(email)
+
     # While SMS is off, signup is email only: any mobile sent is ignored.
+    # Review signups ignore it too (the review accounts have no mobile).
     mobile: str | None = None
-    if settings.sms_enabled:
+    if settings.sms_enabled and not review:
         if not body.mobile:
             raise HTTPException(
                 status_code=422,
@@ -426,18 +431,21 @@ def signup_start(
 
     # The pending signup is kept even if delivery fails, so the user can
     # use "Resend code" instead of starting over.
-    try:
-        _send_email_otp(email, email_otp)
-        _start_resend_cooldown(signup.id, "email")
-        if mobile is not None:
-            _send_mobile_otp(mobile, mobile_otp)
-            _start_resend_cooldown(signup.id, "mobile")
-    except DeliveryError as exc:
-        record_event(db, None, "auth.otp.send_failed", {"signup_id": signup.id})
-        raise HTTPException(
-            status_code=502,
-            detail=f"{exc}. Please try again in a moment.",
-        ) from None
+    if review:
+        record_event(db, None, "auth.signup.review_started", {"signup_id": signup.id})
+    else:
+        try:
+            _send_email_otp(email, email_otp)
+            _start_resend_cooldown(signup.id, "email")
+            if mobile is not None:
+                _send_mobile_otp(mobile, mobile_otp)
+                _start_resend_cooldown(signup.id, "mobile")
+        except DeliveryError as exc:
+            record_event(db, None, "auth.otp.send_failed", {"signup_id": signup.id})
+            raise HTTPException(
+                status_code=502,
+                detail=f"{exc}. Please try again in a moment.",
+            ) from None
 
 
     return SignupStartOut(
@@ -504,12 +512,17 @@ def verify_signup_email(
 
     signup.email_attempts += 1
 
-    valid = _verify_otp_hash(
-        signup.id,
-        "email",
-        body.otp,
-        signup.email_otp_hash,
-    )
+    # ADR-024: a review email takes the fixed code, and only that.
+    review = review_accounts.code_accepted_for(signup.email)
+    if review:
+        valid = review_accounts.code_matches(signup.email, body.otp)
+    else:
+        valid = _verify_otp_hash(
+            signup.id,
+            "email",
+            body.otp,
+            signup.email_otp_hash,
+        )
 
     if not valid:
         db.commit()
@@ -529,6 +542,9 @@ def verify_signup_email(
     signup.email_otp_expires_at = None
 
     db.commit()
+
+    if review:
+        record_event(db, None, "auth.signup.review_code_used", {"signup_id": signup.id})
 
     return SignupVerifyOut(
         signup_id=signup.id,
@@ -1261,6 +1277,14 @@ def resend_signup_code(
     )
     setattr(signup, f"{channel}_attempts", 0)
     db.commit()
+
+    # ADR-024: nothing is sent to a review email; its code is the fixed one.
+    if channel == "email" and review_accounts.code_accepted_for(signup.email):
+        return SignupResendOut(
+            signup_id=signup.id,
+            channel=channel,
+            resend_after_seconds=settings.otp_resend_cooldown_seconds,
+        )
 
     try:
         if channel == "email":

@@ -54,6 +54,7 @@ from app.services.authz import (
 )
 from app.services.push import notify_user
 from app.services.keys import trusted_key
+from app.services.review_accounts import refuse_unless_review_pair
 
 router = APIRouter()
 
@@ -493,6 +494,7 @@ def lookup_assignee(
 ) -> AssigneeOut:
     """The assignee's public key, so the owner's device can re-wrap the
     task's keys for them. Only the family's people can be assigned."""
+    refuse_unless_review_pair(user, str(body.email))  # ADR-024
     act, rec = _owned_activity(db, user, activity_id)
     limiter.hit(f"assign-lookup:{user.id}", LOOKUPS_PER_HOUR, window_seconds=3600)
     person, key = _assignable(db, user, rec, str(body.email))
@@ -533,6 +535,8 @@ def set_assignee(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ActivityOut:
+    if body.email is not None:
+        refuse_unless_review_pair(user, str(body.email))  # ADR-024
     act, rec = _owned_activity(db, user, activity_id)
     previous = act.assignee_user_id
     if previous:

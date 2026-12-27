@@ -138,6 +138,10 @@ variable "secret_keys" {
     "TIJORI_TWOFACTOR_API_KEY",
     "TIJORI_PLAY_CREDENTIALS_JSON",
     "TIJORI_FCM_CREDENTIALS_JSON",
+    # ADR-024: SHA-256 of the App Store review code; "" when no review is on.
+    # Add the key to the secret before applying: a listed key that's
+    # missing stops the server starting.
+    "TIJORI_REVIEW_CODE_SHA256",
   ]
 }
 

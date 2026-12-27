@@ -52,6 +52,7 @@ from app.services.authz import (
     member_family_ids,
 )
 from app.services.keys import trusted_key
+from app.services.review_accounts import refuse_unless_review_pair
 
 router = APIRouter()
 
@@ -126,6 +127,7 @@ def find_share_recipient(
     Tied to a record the caller can edit and rate limited, so it can't be used
     to probe which emails have Tijori accounts.
     """
+    refuse_unless_review_pair(user, str(body.email))  # ADR-024
     rec = _writable_record(db, user, record_id)
     limiter.hit(f"share-lookup:{user.id}", LOOKUPS_PER_HOUR, window_seconds=3600)
     email = str(body.email).strip().lower()
@@ -158,6 +160,11 @@ def create_share(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ShareOut:
+    # ADR-024: a review account shares only with review accounts.
+    target = str(body.recipient_email) if body.recipient_email else None
+    if target is None and body.recipient_user_id:
+        target = getattr(db.get(User, body.recipient_user_id), "email", None)
+    refuse_unless_review_pair(user, target)
     # ADR-015: refuse an unknown share notice before changing anything.
     if body.notice_version is not None and (
         body.notice_version not in consent_ledger.NOTICES["share_review"]

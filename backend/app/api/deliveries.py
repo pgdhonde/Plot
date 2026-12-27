@@ -84,6 +84,7 @@ from app.services.partners import (
     normalize_tijori_id,
 )
 from app.services.push import notify_user
+from app.services.review_accounts import refuse_if_review_account
 
 router = APIRouter()
 settings = get_settings()
@@ -675,6 +676,7 @@ def decide_connection(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> PartnerConnectionOut:
+    refuse_if_review_account(user)  # ADR-024
     if action not in _DECISIONS:
         raise HTTPException(status_code=404, detail="not found")
     c = db.get(PartnerConnection, connection_id)
