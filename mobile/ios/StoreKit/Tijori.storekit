@@ -1,0 +1,107 @@
+{
+  "identifier" : "8D3C2B1A",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+
+  ],
+  "settings" : {
+    "_failTransactionsEnabled" : false,
+    "_locale" : "en_IN",
+    "_storefront" : "IND",
+    "_storeKitErrors" : [
+
+    ]
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "21600001",
+      "localizations" : [
+
+      ],
+      "name" : "Tijori plans",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "4999",
+          "familyShareable" : true,
+          "groupNumber" : 1,
+          "internalID" : "6700000103",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Every category, 8 family members, 2 GB storage",
+              "displayName" : "Super Premium",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "tijori_super_premium",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Super Premium (yearly)",
+          "subscriptionGroupID" : "21600001",
+          "type" : "RecurringSubscription"
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "999",
+          "familyShareable" : true,
+          "groupNumber" : 2,
+          "internalID" : "6700000102",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "The plan most families choose",
+              "displayName" : "Premium",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "tijori_premium",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Premium (yearly)",
+          "subscriptionGroupID" : "21600001",
+          "type" : "RecurringSubscription"
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "99",
+          "familyShareable" : true,
+          "groupNumber" : 3,
+          "internalID" : "6700000101",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "The essentials for one family",
+              "displayName" : "Base",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "tijori_base",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Base (yearly)",
+          "subscriptionGroupID" : "21600001",
+          "type" : "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 3,
+    "minor" : 0
+  }
+}
