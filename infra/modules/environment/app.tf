@@ -8,7 +8,7 @@ data "aws_ecr_repository" "app" {
 
 resource "aws_secretsmanager_secret" "app" {
   name                    = "tijori/${var.env}/app"
-  description             = "JSON with keys: ${join(", ", var.secret_keys)}. Filled in the console (ADR-019)."
+  description             = "JSON with keys: ${join(", ", concat(var.secret_keys, var.extra_secret_keys))}. Filled in the console (ADR-019)."
   recovery_window_in_days = 7
 }
 
@@ -187,7 +187,7 @@ locals {
   app_secrets = concat(
     # libpq reads the password from PGPASSWORD; the URL has none.
     [{ name = "PGPASSWORD", valueFrom = aws_secretsmanager_secret.db_password.arn }],
-    [for k in var.secret_keys : { name = k, valueFrom = "${aws_secretsmanager_secret.app.arn}:${k}::" }],
+    [for k in concat(var.secret_keys, var.extra_secret_keys) : { name = k, valueFrom = "${aws_secretsmanager_secret.app.arn}:${k}::" }],
   )
 
   log_options = {

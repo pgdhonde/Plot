@@ -74,6 +74,13 @@ def account_token(user_id: str) -> str:
     return str(uuid.UUID(bytes=digest[:16], version=4))
 
 
+def private_key_pem(key: str) -> bytes:
+    """The .p8 key as PEM bytes. Pasted into the AWS console's key/value
+    editor, its line breaks can arrive as the text "\\n"; PEM never contains
+    a backslash, so turning those back into line breaks is always safe."""
+    return key.strip().replace("\\n", "\n").encode()
+
+
 def purchase_key(original_transaction_id: str, family_shared: bool,
                  app_transaction_id: str | None) -> str:
     """The fingerprint a subscription is stored under. A family member's
@@ -186,7 +193,7 @@ class AppStore:
                 if not (s.apple_issuer_id and s.apple_key_id and s.apple_private_key):
                     raise AppleNotConfigured("Apple in-app purchase isn't set up on this server")
                 self._clients[env] = AppStoreServerAPIClient(
-                    s.apple_private_key.encode(), s.apple_key_id, s.apple_issuer_id,
+                    private_key_pem(s.apple_private_key), s.apple_key_id, s.apple_issuer_id,
                     s.apple_bundle_id,
                     Environment.PRODUCTION if env == PRODUCTION else Environment.SANDBOX,
                 )

@@ -388,6 +388,20 @@ def test_not_configured_means_no_buying(client, apple, monkeypatch):
     assert r.status_code == 503 and "isn't available" in r.json()["detail"]
 
 
+def test_the_private_key_works_with_line_breaks_or_escaped_ones(monkeypatch):
+    pem = ec.generate_private_key(ec.SECP256R1()).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption()).decode()
+    escaped = pem.strip().replace("\n", "\\n")  # as typed in the AWS console
+    assert "\n" not in escaped
+    for key in (pem, escaped, f"  {pem}\n"):
+        assert app_store.private_key_pem(key) == pem.strip().encode()
+        for name, value in (("apple_issuer_id", "issuer"), ("apple_key_id", "KEY123"),
+                            ("apple_private_key", key)):
+            monkeypatch.setattr(get_settings(), name, value)
+        assert app_store.AppStore()._client(app_store.SANDBOX)  # Apple's library loads it
+
+
 def test_play_and_apple_together_give_the_better_plan(client, apple, monkeypatch):
     from app.services import google_play
 

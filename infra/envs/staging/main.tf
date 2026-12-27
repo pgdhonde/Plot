@@ -81,6 +81,9 @@ module "staging" {
   app_spot              = true
   enable_migration_task = var.enable_migration_task
   app_settings          = var.app_settings
+  # ADR-018 phase 5: the App Store Server API key (.p8), staging only until
+  # the Apple launch. Add it to tijori/staging/app before applying.
+  extra_secret_keys = ["TIJORI_APPLE_PRIVATE_KEY"]
 }
 
 output "staging" {
