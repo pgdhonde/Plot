@@ -4,8 +4,13 @@ import 'package:flutter/foundation.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:in_app_purchase_android/billing_client_wrappers.dart';
 import 'package:in_app_purchase_android/in_app_purchase_android.dart';
+import 'package:in_app_purchase_storekit/in_app_purchase_storekit.dart';
 
 import 'api_client.dart';
+
+/// Which store sells plans in this app: Google Play on Android, the App
+/// Store on iPhone (ADR-018 phase 5).
+enum PlanStore { play, apple }
 
 /// Google Play subscription ids, by plan (ADR-018 phase 2). They must match
 /// Play Console and backend/app/services/google_play.py.
@@ -32,7 +37,8 @@ class PlayProduct {
   final ProductDetails details;
 }
 
-/// The part of Google Play the app uses, so tests can use a fake.
+/// The part of the store the app uses, so tests can use a fake. Google Play
+/// and the App Store both fit it (the name is from phase 2).
 abstract class PlayStoreGateway {
   Stream<List<PurchaseDetails>> get purchaseStream;
   Future<bool> isAvailable();
@@ -134,18 +140,87 @@ class GooglePlayGateway implements PlayStoreGateway {
   }
 }
 
-/// Buying and restoring plans through Google Play. Every purchase is sent to
-/// the server, which checks it with Google before the plan changes; only
-/// then is it completed (acknowledged) here.
+/// A store that can show its own subscription settings (the App Store).
+abstract class ManagesSubscriptions {
+  Future<void> showManageSubscriptions();
+}
+
+/// The real App Store (iPhone), through StoreKit 2: each purchase comes
+/// with Apple's signed transaction, which the server verifies.
+class AppleAppStoreGateway implements PlayStoreGateway, ManagesSubscriptions {
+  final InAppPurchase _iap = InAppPurchase.instance;
+
+  @override
+  Stream<List<PurchaseDetails>> get purchaseStream => _iap.purchaseStream;
+
+  @override
+  Future<bool> isAvailable() => _iap.isAvailable();
+
+  @override
+  Future<List<PlayProduct>> loadProducts() async {
+    final res = await _iap.queryProductDetails(playProductIds.values.toSet());
+    return [
+      for (final p in res.productDetails)
+        for (final e in playProductIds.entries)
+          if (e.value == p.id) PlayProduct(planId: e.key, price: p.price, details: p),
+    ];
+  }
+
+  @override
+  Future<void> buy(
+    PlayProduct product, {
+    required String accountId,
+    PurchaseDetails? replacing,
+    required bool upgrade,
+  }) async {
+    // [accountId] is the server's appAccountToken (a UUID): Apple returns it
+    // in the signed transaction, so the purchase counts only for this
+    // account. Apple moves between plans in the same subscription group by
+    // itself, so nothing is "replaced" here.
+    await _iap.buyNonConsumable(
+      purchaseParam: PurchaseParam(
+        productDetails: product.details,
+        applicationUserName: accountId,
+      ),
+    );
+  }
+
+  @override
+  Future<void> restore() => _iap.restorePurchases();
+
+  @override
+  Future<void> complete(PurchaseDetails purchase) =>
+      _iap.completePurchase(purchase);
+
+  /// Tijori can't cancel App Store subscriptions: nothing to send.
+  @override
+  Future<List<String>> subscriptionTokens() async => const [];
+
+  @override
+  Future<void> showManageSubscriptions() => _iap
+      .getPlatformAddition<InAppPurchaseStoreKitPlatformAddition>()
+      .showManageSubscriptions();
+}
+
+/// Buying and restoring plans through Google Play or the App Store. Every
+/// purchase is sent to the server, which checks it with Google or Apple
+/// before the plan changes; only then is it completed here.
 class BillingService extends ChangeNotifier {
   BillingService({
     required this.api,
     required this.gateway,
     required this.onPlan,
+    this.store = PlanStore.play,
   });
 
   final ApiClient api;
   final PlayStoreGateway gateway;
+  final PlanStore store;
+
+  bool get isApple => store == PlanStore.apple;
+
+  String get _storeName => isApple ? 'the App Store' : 'Google Play';
+  String get _confirmer => isApple ? 'Apple' : 'Google Play';
 
   /// Called with the server's /plan answer after a purchase is checked.
   final void Function(Map<String, dynamic> plan) onPlan;
@@ -167,7 +242,7 @@ class BillingService extends ChangeNotifier {
     if (_started) return;
     _started = true;
     _sub = gateway.purchaseStream.listen(_onPurchases, onError: (Object _) {
-      _say("Google Play isn't responding. Try again.");
+      _say("$_confirmer isn't responding. Try again.");
     });
     try {
       available = await gateway.isAvailable();
@@ -175,7 +250,10 @@ class BillingService extends ChangeNotifier {
         products = {for (final p in await gateway.loadProducts()) p.planId: p};
         // Sends any subscription bought earlier (or on another phone) to
         // the server again, e.g. after a reinstall or a missed renewal.
-        await gateway.restore();
+        // Not on iPhone: Apple's restore can ask for the Apple Account
+        // password, so it runs only from "Restore purchases"; renewals and
+        // unfinished purchases arrive by themselves.
+        if (!isApple) await gateway.restore();
       }
     } catch (_) {
       available = false;
@@ -185,17 +263,21 @@ class BillingService extends ChangeNotifier {
 
   String? priceFor(String planId) => products[planId]?.price;
 
-  /// Starts Google Play's purchase for [planId]. [currentPlanId] is the plan
-  /// they have now, to choose upgrade or downgrade.
+  /// Starts the store's purchase for [planId]. [currentPlanId] is the plan
+  /// they have now, to choose upgrade or downgrade (Google Play only).
   Future<void> buy(String planId,
       {required String accountId, String? currentPlanId}) async {
     final product = products[planId];
     if (!available || product == null) {
-      _say("Plans can't be bought right now. Check you're signed in to "
-          'Google Play and try again.');
+      _say(isApple
+          ? "Plans can't be bought right now. Check you're signed in with "
+              'your Apple Account and try again.'
+          : "Plans can't be bought right now. Check you're signed in to "
+              'Google Play and try again.');
       return;
     }
-    final replacing = _owned.values.isEmpty ? null : _owned.values.first;
+    final replacing =
+        isApple || _owned.values.isEmpty ? null : _owned.values.first;
     final upgrade = _planOrder.indexOf(planId) >
         _planOrder.indexOf(currentPlanId ?? 'free');
     busy = true;
@@ -206,7 +288,7 @@ class BillingService extends ChangeNotifier {
           accountId: accountId, replacing: replacing, upgrade: upgrade);
     } catch (_) {
       busy = false;
-      _say("Couldn't open Google Play. Try again.");
+      _say("Couldn't open $_storeName. Try again.");
     }
   }
 
@@ -217,10 +299,23 @@ class BillingService extends ChangeNotifier {
     try {
       await gateway.restore();
     } catch (_) {
-      _say("Couldn't check your purchases with Google Play.");
+      _say("Couldn't check your purchases with $_storeName.");
     } finally {
       busy = false;
       notifyListeners();
+    }
+  }
+
+  /// Opens the App Store's own subscription settings. False where the
+  /// store has none (Google Play: the app explains the steps instead).
+  Future<bool> openManageSubscriptions() async {
+    final Object g = gateway;
+    if (g is! ManagesSubscriptions) return false;
+    try {
+      await g.showManageSubscriptions();
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -228,8 +323,11 @@ class BillingService extends ChangeNotifier {
     for (final p in purchases) {
       switch (p.status) {
         case PurchaseStatus.pending:
-          _say('Waiting for your payment to go through. Your plan starts '
-              'as soon as Google Play confirms it.');
+          _say(isApple
+              ? 'Waiting for approval. Your plan starts as soon as Apple '
+                  'confirms it.'
+              : 'Waiting for your payment to go through. Your plan starts '
+                  'as soon as Google Play confirms it.');
         case PurchaseStatus.canceled:
           busy = false;
           _say(null);
@@ -244,11 +342,20 @@ class BillingService extends ChangeNotifier {
   }
 
   Future<void> _check(PurchaseDetails p) async {
+    if (isApple && p.status == PurchaseStatus.purchased) {
+      _say('Checking your purchase with Apple… Your plan starts as soon as '
+          'Apple confirms it.');
+    }
     try {
-      final res = await api.post('/plan/play/verify', {
-        'product_id': p.productID,
-        'purchase_token': p.verificationData.serverVerificationData,
-      }) as Map<String, dynamic>;
+      final res = await (isApple
+          ? api.post('/plan/apple/verify', {
+              // Apple's signed transaction (StoreKit 2's JWS).
+              'signed_transaction': p.verificationData.serverVerificationData,
+            })
+          : api.post('/plan/play/verify', {
+              'product_id': p.productID,
+              'purchase_token': p.verificationData.serverVerificationData,
+            })) as Map<String, dynamic>;
       _owned
         ..clear()
         ..[p.productID] = p;

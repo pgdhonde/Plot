@@ -70,7 +70,7 @@ class GraceBanner extends StatelessWidget {
           ),
           if (AppPlatform.isWeb) ...[
             const SizedBox(height: 6),
-            const Text('Subscribe in the Tijori Android app.',
+            const Text('Subscribe in the Tijori app for Android or iPhone.',
                 style: TextStyle(fontSize: 13, color: TijoriTheme.muted)),
           ],
           const SizedBox(height: 12),

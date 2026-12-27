@@ -257,6 +257,12 @@ def main(argv: list[str] | None = None) -> int:
                 send_plan_reminders,
             )
 
+            from app.services import apple_notifications
+
+            # ADR-018 phase 5: notifications Apple sent that we might have missed.
+            caught = apple_notifications.catch_up(db)
+            print(f"apple notifications replayed {caught['applied']}, "
+                  f"skipped {caught['skipped']}, failed {caught['failed']}")
             in_grace = move_plans_on(db)
             result = send_plan_reminders(db)
             print(f"reminders sent {result['sent']}, skipped {result['skipped']}")

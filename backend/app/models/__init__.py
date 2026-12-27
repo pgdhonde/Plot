@@ -1801,7 +1801,7 @@ class AccountPlan(Base):
     # trial | active | grace | ended. "grace": the plan ended and records or
     # files are outside Free (ADR-018 phase 3).
     state: Mapped[str] = mapped_column(String(16))
-    # trial | play | granted
+    # trial | play | apple | granted
     source: Mapped[str] = mapped_column(String(16))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     # When the plan ends; None for Free, which never ends.
@@ -1850,5 +1850,36 @@ class PlayPurchase(Base):
     state: Mapped[str] = mapped_column(String(48))
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     auto_renewing: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class ApplePurchase(Base):
+    """An App Store subscription for an account (ADR-018 phase 5): the
+    buyer's own, or a share through Apple Family Sharing.
+
+    Apple's transaction ids are never stored, only a SHA-256 of them
+    (``key_hash``), so a share or purchase is tied to one account and can't
+    move to another.
+    """
+
+    __tablename__ = "apple_purchases"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    # The product the subscription is on now (it changes on an upgrade).
+    product_id: Mapped[str] = mapped_column(String(64))
+    # Apple's status: ACTIVE | BILLING_GRACE_PERIOD | BILLING_RETRY |
+    # EXPIRED | REVOKED.
+    state: Mapped[str] = mapped_column(String(32))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    auto_renewing: Mapped[bool] = mapped_column(Boolean, default=True)
+    # True: refunded or withdrawn (a family share that stopped).
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    # True: shared with this account through Apple Family Sharing.
+    family_shared: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Production | Sandbox
+    environment: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

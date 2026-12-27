@@ -156,6 +156,8 @@ ADDED_INDEXES = [
 DROPPED_INDEXES = ["uq_partners_parent_external", "ix_partners_parent_id"]
 
 ADDED_TABLES = [
+    # ADR-018 phase 5: App Store subscriptions.
+    "apple_purchases",
     # ADR-023 Addendum B (refers to delivery_attachments, which stays).
     "delivery_file_chunks",
     "partner_upload_days",

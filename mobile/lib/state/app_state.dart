@@ -103,11 +103,16 @@ class AppState extends ChangeNotifier {
 
     /// Google Play (ADR-018 phase 2): the Android app passes the real one.
     PlayStoreGateway? playStore,
+
+    /// The App Store (ADR-018 phase 5): the iPhone app passes the real one.
+    PlayStoreGateway? appStore,
   }) : doorSounds = doorSounds ?? DoorSounds() {
-    if (playStore != null) {
+    final gateway = playStore ?? appStore;
+    if (gateway != null) {
       billing = BillingService(
         api: api,
-        gateway: playStore,
+        gateway: gateway,
+        store: playStore != null ? PlanStore.play : PlanStore.apple,
         onPlan: (json) {
           accountPlan = PlanStatus.fromJson(json);
           notifyListeners();
@@ -1240,11 +1245,16 @@ SecretKey? _userRootKey;// ignore: unused_field
   /// subscription (ADR-018 decision 11). False until the server says so.
   bool playCancelOnDelete = false;
 
+  /// The server sells plans through Apple (ADR-018 phase 5,
+  /// TIJORI_APPLE_IAP). Until it does, the iPhone app doesn't offer buying.
+  bool appleIap = false;
+
   Future<bool> loadPlansLive() async {
     try {
       final res = await api.get('/plan/public') as Map<String, dynamic>;
       plansLive = res['enforced'] == true;
       playCancelOnDelete = res['play_cancel_on_delete'] == true;
+      appleIap = res['apple_iap'] == true;
       notifyListeners();
     } catch (_) {
       // An older server, or offline: keep what we knew.
@@ -1256,18 +1266,55 @@ SecretKey? _userRootKey;// ignore: unused_field
   bool get showPlans =>
       pricingEnabled || plansLive || (accountPlan?.enforced ?? false);
 
-  /// Buying plans through Google Play; null where Play isn't available
-  /// (the web, or a build without it).
+  /// Buying plans through Google Play (Android) or the App Store (iPhone);
+  /// null where neither is available (the web, or a build without it).
   BillingService? billing;
 
-  /// Opens Google Play's purchase for [planId].
+  /// This app sells plans through Apple, and the server takes them.
+  bool get sellsThroughApple => billing?.isApple == true && appleIap;
+
+  /// The plan was bought in the other store than this app's, so it's
+  /// changed or cancelled there (ADR-018 phase 5: one store at a time, so
+  /// nobody pays twice). Null when nothing is in the way.
+  PlanStore? get planManagedElsewhere {
+    final plan = accountPlan;
+    final here = billing?.store;
+    if (plan == null || here == null || !plan.enforced || !plan.isStorePlan) {
+      return null;
+    }
+    if (plan.isApple && here != PlanStore.apple) return PlanStore.apple;
+    if (plan.isPlay && here != PlanStore.play) return PlanStore.play;
+    return null;
+  }
+
+  /// Opens the store's purchase for [planId].
   Future<void> buyPlan(String planId) async {
-    final account = accountPlan?.playAccountId ??
-        (await loadAccountPlan())?.playAccountId;
-    if (billing == null || account == null) return;
+    if (billing == null || planManagedElsewhere != null) return;
+    final plan = accountPlan ?? await loadAccountPlan();
+    if (billing!.isApple) {
+      final token = plan?.appleAccountToken;
+      if (!appleIap || token == null) return;
+      await billing!.buy(planId, accountId: token);
+      return;
+    }
+    final account = plan?.playAccountId;
+    if (account == null) return;
     await billing!.buy(planId,
         accountId: account,
         currentPlanId: accountPlan?.isPlay == true ? accountPlan!.planId : null);
+  }
+
+  /// Starts the store once the plan is known. On iPhone only once the
+  /// server sells through Apple, so nothing is sent that it would refuse.
+  Future<void> _startBilling() async {
+    await loadAccountPlan();
+    final b = billing;
+    if (b == null) return;
+    if (b.isApple && !appleIap) {
+      await loadPlansLive();
+      if (!appleIap) return;
+    }
+    await b.start();
   }
 
   Future<PlanStatus?> loadAccountPlan() async {
@@ -1438,7 +1485,7 @@ SecretKey? _userRootKey;// ignore: unused_field
 
     await loadCategories();
     if (pricingEnabled) {
-      unawaited(loadAccountPlan().then((_) => billing?.start()));
+      unawaited(_startBilling());
     } else {
       // No buying here (the web), but the grace banner still shows when
       // the server says records are waiting to be deleted (ADR-018 phase 3).
@@ -4911,6 +4958,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     final plan = accountPlan;
     final tokens = !skipPlayCancel &&
             billing != null &&
+            !billing!.isApple &&
             plan != null &&
             plan.isPlay &&
             plan.autoRenewing != false

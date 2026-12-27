@@ -1,4 +1,4 @@
-"""The account's plan, and Google Play subscriptions (ADR-018)."""
+"""The account's plan, and Google Play and App Store subscriptions (ADR-018)."""
 from __future__ import annotations
 
 import base64
@@ -6,7 +6,7 @@ import binascii
 import json
 import logging
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -15,14 +15,18 @@ from app.api.deps import get_current_user
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.ratelimit import limiter
-from app.models import PlayPurchase, User
-from app.services import google_play, play_cancel, plans
+from app.models import ApplePurchase, PlayPurchase, User
+from app.services import apple_notifications, app_store, google_play, play_cancel, plans
 from app.services.audit import record_event
 
 router = APIRouter()
 log = logging.getLogger("tijori.play")
+apple_log = logging.getLogger("tijori.apple")
 
 VERIFY_PER_HOUR = 30
+# Apple's notifications, per client address per minute (Apple sends from a
+# few addresses; a flood from anywhere else is cut off).
+APPLE_NOTIFICATIONS_PER_MINUTE = 120
 
 
 @router.get("/plan")
@@ -45,6 +49,8 @@ def plans_public() -> dict:
         "enforced": plans.enforced(),
         "trial_days": get_settings().trial_days,
         "play_cancel_on_delete": play_cancel.enabled(),
+        # ADR-018 phase 5: whether the iPhone app sells plans through Apple.
+        "apple_iap": app_store.enabled(),
     }
 
 
@@ -193,3 +199,98 @@ def play_notification(
         "type": note.get("notificationType", "voided"),
     })
     return Response(status_code=204)
+
+
+# =============================================================================
+# Apple in-app purchase (ADR-018 phase 5)
+# =============================================================================
+
+
+class AppleTransactionIn(BaseModel):
+    # The JWS StoreKit gives the app for a transaction.
+    signed_transaction: str = Field(min_length=20, max_length=20000)
+
+
+def _apple_on() -> None:
+    if not app_store.enabled():
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+def _apple_subscription(tx, env: str) -> app_store.Subscription:
+    try:
+        return app_store.client.subscription(tx, env)
+    except app_store.AppleNotConfigured:
+        raise HTTPException(status_code=503, detail="Buying plans isn't available yet.") from None
+    except app_store.AppleRefused:
+        raise HTTPException(status_code=422,
+                            detail="This purchase couldn't be checked with Apple.") from None
+    except app_store.AppleError:
+        raise HTTPException(status_code=503,
+                            detail="Apple can't be reached. Try again in a minute.") from None
+
+
+@router.post("/plan/apple/verify")
+def verify_apple_purchase(
+    body: AppleTransactionIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """The iPhone app sends a transaction after a purchase, a Restore, or at
+    start; the server verifies Apple's signature, asks Apple for the
+    subscription's current state, and sets the plan. Safe to repeat."""
+    _apple_on()
+    limiter.hit(f"apple-verify:{user.id}", VERIFY_PER_HOUR, window_seconds=3600)
+    try:
+        tx, env = app_store.client.transaction(body.signed_transaction)
+    except app_store.AppleRefused:
+        raise HTTPException(status_code=422,
+                            detail="This purchase couldn't be checked with Apple.") from None
+    if tx.productId not in google_play.PRODUCTS or not tx.originalTransactionId:
+        raise HTTPException(status_code=422, detail="unknown subscription")
+
+    family = tx.inAppOwnershipType == app_store.InAppOwnershipType.FAMILY_SHARED
+    if not family and (tx.appAccountToken or "").lower() != app_store.account_token(user.id):
+        # Bought while signed in to another Tijori account, or not ours.
+        raise HTTPException(status_code=409,
+                            detail="This purchase belongs to another Tijori account.")
+    key = app_store.purchase_key(tx.originalTransactionId, family, tx.appTransactionId)
+    owner = db.scalars(select(ApplePurchase.user_id).where(ApplePurchase.key_hash == key)).first()
+    if owner is not None and owner != user.id:
+        # A purchase, or a family member's share, is tied to the first account.
+        raise HTTPException(status_code=409,
+                            detail="This purchase belongs to another Tijori account.")
+
+    sub = _apple_subscription(tx, env)
+    row = plans.record_apple_subscription(db, user, key, sub)
+    db.commit()
+    record_event(db, user.id, "plan.purchase", {
+        "store": "apple", "product_id": row.product_id, "state": row.state,
+        "purchase_id": row.id, "family_shared": row.family_shared,
+        "environment": row.environment,
+    })
+    out = plans.summary(db, user)
+    db.commit()
+    return out
+
+
+@router.post("/plan/apple/notifications")
+def apple_notification(request: Request, envelope: dict = Body(...),
+                       db: Session = Depends(get_db)) -> Response:
+    """App Store Server Notifications, version 2. Only Apple-signed payloads
+    are accepted; the subscription's state is always fetched from Apple.
+    Answers 200 once handled (or ignored), so Apple stops retrying, and 503
+    when Apple can't be asked, so it retries."""
+    _apple_on()
+    ip = request.client.host if request.client else "unknown"
+    limiter.hit(f"apple-notify-ip:{ip}", APPLE_NOTIFICATIONS_PER_MINUTE)
+    signed = envelope.get("signedPayload")
+    if not isinstance(signed, str) or not 20 <= len(signed) <= 100_000:
+        raise HTTPException(status_code=400, detail="bad request")
+    try:
+        outcome = apple_notifications.handle(db, signed)
+    except app_store.AppleRefused:
+        raise HTTPException(status_code=401, detail="unauthorised") from None
+    except app_store.AppleError:
+        raise HTTPException(status_code=503, detail="Apple can't be reached") from None
+    apple_log.info("Apple notification %s", outcome)
+    return Response(status_code=200)

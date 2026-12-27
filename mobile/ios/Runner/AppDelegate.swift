@@ -30,6 +30,28 @@ import flutter_local_notifications
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "TijoriScreenSecurity") {
       setUpScreenSecurity(messenger: registrar.messenger())
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "TijoriLinks") {
+      setUpLinks(messenger: registrar.messenger())
+    }
+  }
+
+  /// Apple requires a working link to the Terms of Use (Apple's Standard
+  /// EULA) next to the plans (ADR-018 phase 5). Only this fixed address can
+  /// be opened; Dart passes nothing.
+  private var linksChannel: FlutterMethodChannel?
+
+  private func setUpLinks(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "tijori/links", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "openAppleTerms",
+        let url = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")
+      else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      UIApplication.shared.open(url, options: [:]) { opened in result(opened) }
+    }
+    linksChannel = channel
   }
 
   private func setUpScreenSecurity(messenger: FlutterBinaryMessenger) {

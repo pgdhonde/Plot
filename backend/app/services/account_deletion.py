@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from app.models import (
     AccountCryptoProfile,
     AccountPlan,
+    ApplePurchase,
     PlanKeepChoice,
     PlayPurchase,
     Activity,
@@ -282,6 +283,7 @@ def delete_account(db: Session, user: User) -> dict[str, int]:
         PushToken,
         AccountPlan,
         PlayPurchase,
+        ApplePurchase,
         DeviceList,
         RecoveryCode,
         RecoverySession,

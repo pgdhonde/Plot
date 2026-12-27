@@ -333,6 +333,40 @@ def test_the_policy_with_partners_becomes_current_when_partners_go_on(client, mo
         assert v["id"] in ledger.outdated_accounts(db)
 
 
+def test_the_policy_with_apple_becomes_current_when_apple_goes_on(client, monkeypatch):
+    """ADR-018 phase 5: 1.4 adds buying plans on iPhone through Apple."""
+    from app.core.config import get_settings
+
+    u = make_user(client, "ledger.apple@example.com")
+
+    def privacy_status():
+        rows = client.get("/api/v1/consent/status", headers=u["headers"]).json()
+        return next(r for r in rows if r["purpose_id"] == "privacy_notice")
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "apple_iap", "off")
+    monkeypatch.setattr(settings, "partner_api", "on")
+    # Apple off: 1.4 isn't current, but a new app that sends it (with its
+    # exact fingerprint) is accepted already.
+    assert privacy_status()["current_version"] == "privacy-1.3"
+    r = client.post("/api/v1/consent", headers=u["headers"], json={
+        "purpose": "privacy_notice", "notice_version": "privacy-1.4",
+        "notice_hash": ledger.NOTICES["privacy_notice"]["privacy-1.4"], "action": "granted"})
+    assert r.status_code == 201, r.text
+    r = client.post("/api/v1/consent", headers=u["headers"], json={
+        "purpose": "privacy_notice", "notice_version": "privacy-1.4",
+        "notice_hash": ledger.NOTICES["privacy_notice"]["privacy-1.3"], "action": "granted"})
+    assert r.status_code == 422
+
+    # Apple on: 1.4 is current, whatever else is on.
+    monkeypatch.setattr(settings, "apple_iap", "on")
+    assert privacy_status()["current_version"] == "privacy-1.4"
+    monkeypatch.setattr(settings, "partner_api", "off")
+    assert privacy_status()["current_version"] == "privacy-1.4"
+    with SessionLocal() as db:
+        assert u["id"] not in ledger.outdated_accounts(db)
+
+
 TRIAL = ("trial-notice-1.0", ledger.NOTICES["trial_notice"]["trial-notice-1.0"])
 
 

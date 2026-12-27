@@ -3,12 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/apple_terms.dart';
+import '../core/billing_service.dart' show PlanStore;
 import '../core/platform.dart';
 import '../models/plan_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/grace_widgets.dart';
 import '../widgets/signup_consent.dart' show showTrialNotice;
+import 'privacy_policy_screen.dart';
 
 const _indigo = Color(0xFF4338CA);
 const _indigoSoft = Color(0xFFEEF0FF);
@@ -55,8 +58,7 @@ class _PlansScreenState extends State<PlansScreen> {
   }
 
   /// At sign-up, a paid plan confirmed by the server moves them on.
-  static bool _paid(PlanStatus? s) =>
-      s != null && s.enforced && !s.isTrial && s.isPlay && !s.spec.isFree;
+  static bool _paid(PlanStatus? s) => s != null && s.enforced && s.isStorePlan;
 
   /// Premium, or the plan above a paid one they already have.
   static String _suggested(PlanStatus? current) {
@@ -82,9 +84,9 @@ class _PlansScreenState extends State<PlansScreen> {
         builder: (ctx) => AlertDialog(
           title: Text('${plan.name}: ${plan.priceLabel} a year'),
           content: const Text(
-              'Subscriptions are bought in the Tijori Android app, through '
-              'Google Play. Once you subscribe there, your plan works here '
-              'too.'),
+              'Subscriptions are bought in the Tijori app for Android '
+              '(through Google Play) or iPhone (through the App Store). Once '
+              'you subscribe there, your plan works here too.'),
           actions: [
             FilledButton(
                 onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
@@ -96,8 +98,19 @@ class _PlansScreenState extends State<PlansScreen> {
     final state = context.read<AppState>();
     if (state.billing == null) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Plans are bought in the Tijori Android app, through '
-            'Google Play.'),
+        content: Text('Plans are bought in the Tijori app for Android or '
+            'iPhone.'),
+      ));
+      return;
+    }
+    // Bought in the other store: changed there, so nobody pays twice.
+    if (state.planManagedElsewhere != null) {
+      unawaited(_showManageSubscription(context));
+      return;
+    }
+    if (state.billing!.isApple && !state.appleIap) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text("Plans can't be bought on iPhone yet."),
       ));
       return;
     }
@@ -202,15 +215,24 @@ class _PlansScreenState extends State<PlansScreen> {
 
 /// The button text for [plan] on this platform.
 String _cta(PlanSpec plan, PlanStatus? status,
-    {bool long = false, String? playPrice, bool atSignup = false}) {
+    {bool long = false,
+    String? playPrice,
+    bool atSignup = false,
+    PlanStore? elsewhere,
+    bool apple = false}) {
   if (_isCurrent(plan, status)) return 'Your current plan';
   if (plan.isFree && atSignup) return _continueTrial;
   // Outside sign-up, Free isn't something to "continue with": a paid plan
-  // moves to Free by cancelling in Google Play; otherwise they're on it.
+  // moves to Free by cancelling in the store; otherwise they're on it.
   if (plan.isFree && _onPaidPlan(status)) return 'Manage subscription';
   if (plan.isFree && status?.isTrial == true) return "You're on the free trial";
   if (plan.isFree) return 'Your current plan';
-  if (AppPlatform.isWeb) return 'Subscribe in the Android app';
+  if (AppPlatform.isWeb) return 'Subscribe in the Tijori app';
+  if (elsewhere == PlanStore.apple) return 'Change your plan on your iPhone';
+  if (elsewhere == PlanStore.play) return 'Change your plan in the Android app';
+  if (apple && long) {
+    return 'Subscribe to ${plan.name} — ${playPrice ?? plan.priceLabel}/year';
+  }
   return long
       ? 'Start with ${plan.name} — ${playPrice ?? plan.priceLabel}'
       : 'Choose ${plan.name}';
@@ -227,10 +249,13 @@ bool _onPaidPlan(PlanStatus? s) =>
     s != null && s.enforced && !s.isTrial && !s.spec.isFree;
 
 /// Whether the plan's button does anything. Outside sign-up, Free does only
-/// for a paid plan (it explains how to cancel in Google Play).
-bool _canChoose(PlanSpec plan, PlanStatus? status, {required bool atSignup}) {
+/// for a paid plan (it explains how to cancel in the store). A plan bought
+/// in the other store is changed there.
+bool _canChoose(PlanSpec plan, PlanStatus? status,
+    {required bool atSignup, PlanStore? elsewhere}) {
   if (_isCurrent(plan, status)) return false;
   if (plan.isFree && !atSignup) return _onPaidPlan(status);
+  if (elsewhere != null) return false;
   return true;
 }
 
@@ -265,8 +290,10 @@ class _NarrowPlansState extends State<_NarrowPlans> {
   @override
   Widget build(BuildContext context) {
     final plan = planById(widget.selected);
-    final canChoose =
-        _canChoose(plan, widget.status, atSignup: widget.atSignup);
+    final state = context.watch<AppState>();
+    final elsewhere = state.planManagedElsewhere;
+    final canChoose = _canChoose(plan, widget.status,
+        atSignup: widget.atSignup, elsewhere: elsewhere);
     return ListView(
       padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
       children: [
@@ -360,9 +387,12 @@ class _NarrowPlansState extends State<_NarrowPlans> {
         _Stats(plan),
         if (plan.isFree && !widget.atSignup && _onPaidPlan(widget.status)) ...[
           const SizedBox(height: 12),
-          const _ReasonBanner(
-              'To move to Free, cancel your subscription in Google Play. '
-              'Your plan stays until the end of the year you paid for.'),
+          _ReasonBanner(widget.status!.isApple
+              ? 'To move to Free, cancel your subscription in your '
+                  "iPhone's Settings → your name → Subscriptions. Your plan "
+                  'stays until the end of the year you paid for.'
+              : 'To move to Free, cancel your subscription in Google Play. '
+                  'Your plan stays until the end of the year you paid for.'),
         ],
         const SizedBox(height: 16),
         FilledButton(
@@ -381,10 +411,9 @@ class _NarrowPlansState extends State<_NarrowPlans> {
                     _cta(plan, widget.status,
                         long: true,
                         atSignup: widget.atSignup,
-                        playPrice: context
-                            .read<AppState>()
-                            .billing
-                            ?.priceFor(plan.id)),
+                        elsewhere: elsewhere,
+                        apple: state.billing?.isApple == true,
+                        playPrice: state.billing?.priceFor(plan.id)),
                     style: const TextStyle(
                         fontWeight: FontWeight.w800, fontSize: 16)),
               ),
@@ -402,7 +431,7 @@ class _NarrowPlansState extends State<_NarrowPlans> {
             child: const Text(_continueTrial,
                 style: TextStyle(fontWeight: FontWeight.w700)),
           ),
-        const _BillingPanel(),
+        _BillingPanel(planId: plan.id),
         const SizedBox(height: 6),
         const _PrivateLine(),
       ],
@@ -713,7 +742,9 @@ class _PlanCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final featured = plan.id == recommendedPlanId;
-    final canChoose = _canChoose(plan, status, atSignup: atSignup);
+    final elsewhere = context.watch<AppState>().planManagedElsewhere;
+    final canChoose =
+        _canChoose(plan, status, atSignup: atSignup, elsewhere: elsewhere);
     final header = Row(
       children: [
         Icon(plan.icon, color: featured ? Colors.white : _indigo, size: 28),
@@ -793,7 +824,8 @@ class _PlanCard extends StatelessWidget {
                               padding: const EdgeInsets.symmetric(vertical: 16),
                             ),
                             child: Text(
-                                _cta(plan, status, atSignup: atSignup),
+                                _cta(plan, status,
+                                    atSignup: atSignup, elsewhere: elsewhere),
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
                                     fontWeight: FontWeight.w800)),
@@ -806,7 +838,8 @@ class _PlanCard extends StatelessWidget {
                               padding: const EdgeInsets.symmetric(vertical: 16),
                             ),
                             child: Text(
-                                _cta(plan, status, atSignup: atSignup),
+                                _cta(plan, status,
+                                    atSignup: atSignup, elsewhere: elsewhere),
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
                                     fontWeight: FontWeight.w800)),
@@ -1230,10 +1263,142 @@ class _CurrentPlanBanner extends StatelessWidget {
         ? ''
         : status.isTrial
             ? ' · trial ends ${_date(ends)}'
-            : ' · until ${_date(ends)}';
-    return Text('Your plan: ${status.label}$until',
+            : status.isStorePlan && status.autoRenewing == true
+                ? ' · renews ${_date(ends)}'
+                : ' · until ${_date(ends)}';
+    final line = Text('Your plan: ${status.label}$until',
         style: const TextStyle(fontWeight: FontWeight.w700, color: _indigo));
+    if (!status.isStorePlan) return line;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        line,
+        const SizedBox(height: 10),
+        _StoreNote(status),
+      ],
+    );
   }
+}
+
+/// Where a plan bought in a store is managed (ADR-018 phase 5): bought on
+/// this iPhone, shared through Apple Family Sharing, or bought in the other
+/// store (changed there, so nobody pays twice).
+class _StoreNote extends StatelessWidget {
+  const _StoreNote(this.status);
+
+  final PlanStatus status;
+
+  static const _muted = TextStyle(color: TijoriTheme.muted, fontSize: 13);
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final elsewhere = state.planManagedElsewhere;
+    final onIphone = state.billing?.isApple == true;
+    final List<Widget> children;
+    if (status.isAppleShare) {
+      children = const [
+        _Chip('Shared with you · Apple Family Sharing', green: true),
+        SizedBox(height: 8),
+        Text(
+            'The person in your Apple family group who bought it manages the '
+            'subscription. Your records stay private to you.',
+            style: _muted),
+        SizedBox(height: 4),
+        Text(
+            'If it stops being shared with you, your plan ends and anything '
+            'beyond the Free plan becomes view-only for 30 days.',
+            style: _muted),
+      ];
+    } else if (status.isApple && onIphone) {
+      children = [
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          const _Chip('Bought on iPhone · App Store'),
+          if (status.autoRenewing == true) const _Chip('Renews automatically'),
+        ]),
+        const SizedBox(height: 8),
+        const Text('Works on all your devices, including Android and the web.',
+            style: _muted),
+      ];
+    } else if (elsewhere == PlanStore.apple ||
+        (status.isApple && state.billing == null)) {
+      children = const [
+        _ManagedTitle(Icons.phone_iphone, 'Managed by Apple'),
+        SizedBox(height: 6),
+        Text(
+            'Your plan was bought on iPhone, so Apple manages it. To change or '
+            "cancel it, use your iPhone: Settings → your name → Subscriptions."),
+        SizedBox(height: 4),
+        Text('Your plan works here too, with everything it includes.',
+            style: _muted),
+      ];
+    } else if (elsewhere == PlanStore.play) {
+      children = const [
+        _ManagedTitle(Icons.shop_outlined, 'Managed by Google Play'),
+        SizedBox(height: 6),
+        Text(
+            'Your plan was bought in the Android app, so Google Play manages '
+            'it. To change or cancel it, use Google Play on your Android '
+            'phone.'),
+        SizedBox(height: 4),
+        Text('Your plan works here too, with everything it includes.',
+            style: _muted),
+      ];
+    } else {
+      return const SizedBox.shrink();
+    }
+    return Container(
+      key: const ValueKey('plan-store-note'),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFC7CCF5)),
+      ),
+      child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start, children: children),
+    );
+  }
+}
+
+class _ManagedTitle extends StatelessWidget {
+  const _ManagedTitle(this.icon, this.text);
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        Icon(icon, size: 20, color: _indigo),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(text,
+              style:
+                  const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+        ),
+      ]);
+}
+
+class _Chip extends StatelessWidget {
+  const _Chip(this.text, {this.green = false});
+
+  final String text;
+  final bool green;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: green ? const Color(0xFFE8F6EF) : _indigoSoft,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(text,
+            style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: green ? const Color(0xFF14532D) : const Color(0xFF312E81))),
+      );
 }
 
 const _months = [
@@ -1253,14 +1418,19 @@ const _months = [
 
 String _date(DateTime d) => '${d.day} ${_months[d.month - 1]} ${d.year}';
 
-/// On Android: what Google Play is doing, and Restore purchases / Manage
-/// subscription. Nothing on the web.
+/// In the apps: what the store is doing, and Restore purchases / Manage
+/// subscription. On iPhone also the subscription terms and links Apple
+/// requires (ADR-018 phase 5). Nothing on the web.
 class _BillingPanel extends StatelessWidget {
-  const _BillingPanel();
+  const _BillingPanel({this.planId});
+
+  /// The plan picked on the phone layout, for its price in the terms.
+  final String? planId;
 
   @override
   Widget build(BuildContext context) {
-    final billing = context.read<AppState>().billing;
+    final state = context.watch<AppState>();
+    final billing = state.billing;
     if (billing == null) return const SizedBox.shrink();
     return ListenableBuilder(
       listenable: billing,
@@ -1275,6 +1445,10 @@ class _BillingPanel extends StatelessWidget {
           if (billing.message != null) ...[
             const SizedBox(height: 8),
             _ReasonBanner(billing.message!),
+          ],
+          if (state.sellsThroughApple) ...[
+            const SizedBox(height: 10),
+            _AppleTerms(planId: planId),
           ],
           const SizedBox(height: 4),
           Wrap(
@@ -1296,23 +1470,119 @@ class _BillingPanel extends StatelessWidget {
   }
 }
 
-/// Cancelling and changing payment happen in Google Play, not in Tijori.
-Future<void> _showManageSubscription(BuildContext context) => showDialog<void>(
+/// The subscription text Apple requires under the plan buttons, with links
+/// to the Terms of Use (Apple's Standard EULA) and the Privacy Policy.
+class _AppleTerms extends StatelessWidget {
+  const _AppleTerms({this.planId});
+
+  final String? planId;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.read<AppState>();
+    final plan = planId == null ? null : planById(planId);
+    final price = plan == null || plan.isFree
+        ? null
+        : state.billing?.priceFor(plan.id) ?? plan.priceLabel;
+    final charge = price == null
+        ? 'Charged to your Apple Account when you confirm your purchase.'
+        : '$price a year, charged to your Apple Account when you confirm '
+            'your purchase.';
+    return Column(
+      key: const ValueKey('apple-terms'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: _indigoSoft,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(
+              'Yearly subscription. $charge It renews automatically each '
+              'year unless you turn off auto-renewal at least 24 hours before '
+              'the end of the current year. You can manage or cancel it in '
+              "your iPhone's Settings → your name → Subscriptions. A plan can "
+              'be shared with your Apple family group.',
+              style: const TextStyle(fontSize: 12.5, height: 1.45)),
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            TextButton(
+              onPressed: () => unawaited(_openTerms(context)),
+              child: const Text('Terms of Use'),
+            ),
+            const Text('·', style: TextStyle(color: TijoriTheme.muted)),
+            TextButton(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => const PrivacyPolicyScreen())),
+              child: const Text('Privacy Policy'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  static Future<void> _openTerms(BuildContext context) async {
+    if (await openAppleTerms() || !context.mounted) return;
+    await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Manage your subscription'),
-        content: const Text(
-            'Subscriptions are managed in Google Play: open the Play Store, '
-            'tap your profile picture, then Payments & subscriptions → '
-            'Subscriptions → Tijori.ai.\n\n'
-            'If you cancel, your plan keeps working until the end of the year '
-            "you've paid for."),
+        title: const Text('Terms of Use'),
+        content: const SelectableText(
+            "Plans bought on iPhone follow Apple's Standard Licensed "
+            'Application End User License Agreement:\n\n$appleTermsUrl'),
         actions: [
           FilledButton(
               onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
         ],
       ),
     );
+  }
+}
+
+/// Cancelling and changing payment happen in the store, not in Tijori. On
+/// iPhone, Apple's own Subscriptions page opens; elsewhere the steps.
+Future<void> _showManageSubscription(BuildContext context) async {
+  final state = context.read<AppState>();
+  final plan = state.accountPlan;
+  final billing = state.billing;
+  final applePlan = plan != null && plan.isApple && plan.isStorePlan;
+  final playPlan = plan != null && plan.isPlay && plan.isStorePlan;
+  if (billing != null && billing.isApple && !playPlan) {
+    if (await billing.openManageSubscriptions()) return;
+  }
+  if (!context.mounted) return;
+  final String text;
+  if (billing?.isApple == true && !playPlan) {
+    text = "Subscriptions are managed in your iPhone's Settings: tap your "
+        'name, then Subscriptions → Tijori.ai.';
+  } else if (applePlan) {
+    text = 'Your plan was bought on iPhone, through the App Store. Manage it '
+        'on your iPhone: Settings → your name → Subscriptions → Tijori.ai.';
+  } else {
+    text = 'Subscriptions are managed in Google Play: open the Play Store, '
+        'tap your profile picture, then Payments & subscriptions → '
+        'Subscriptions → Tijori.ai.';
+  }
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Manage your subscription'),
+      content: Text('$text\n\n'
+          'If you cancel, your plan keeps working until the end of the year '
+          "you've paid for."),
+      actions: [
+        FilledButton(
+            onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+      ],
+    ),
+  );
+}
 
 class _PrivateLine extends StatelessWidget {
   const _PrivateLine();

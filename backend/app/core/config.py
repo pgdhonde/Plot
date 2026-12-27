@@ -141,6 +141,32 @@ class Settings(BaseSettings):
     play_notifications_audience: str = ""
     play_notifications_email: str = ""
 
+    # Apple in-app purchase (ADR-018 phase 5). "off" (default) | "on";
+    # anything else counts as off. Off: the Apple endpoints answer 404 and
+    # the iPhone app doesn't sell. On in production only after the
+    # independent review.
+    apple_iap: str = "off"
+    apple_bundle_id: str = "ai.tijori.tijori"
+    # The app's Apple ID (a number, App Store Connect → App Information).
+    # Required to accept Production purchases; without it only Sandbox works.
+    apple_app_id: str = ""
+    # App Store Server API key (App Store Connect → Users and Access →
+    # Integrations → In-App Purchase): issuer id, key id, and the .p8 private
+    # key as text. The key is a secret (AWS Secrets Manager); never in git.
+    apple_issuer_id: str = ""
+    apple_key_id: str = ""
+    apple_private_key: str = ""
+    # Accounts whose Sandbox (test) purchases give a plan: comma-separated
+    # emails, "*" for everyone (staging), empty for no one. Apple's reviewers
+    # and TestFlight testers buy in Sandbox even against production.
+    apple_sandbox_allow: str = ""
+    # Check Apple's certificates for revocation online (OCSP). Tests turn it
+    # off; keep it on everywhere else.
+    apple_online_checks: bool = True
+    # Apple's root certificate(s), DER files; default: the bundled
+    # Apple Root CA - G3 (app/certs). Tests point it at their own root.
+    apple_root_cert_files: str = ""
+
     # Attachments (plaintext size limit; ciphertext is 16 bytes larger)
     attachment_max_bytes: int = 10 * 1024 * 1024
 

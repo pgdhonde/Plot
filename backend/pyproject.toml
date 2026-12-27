@@ -15,6 +15,9 @@ dependencies = [
     "python-multipart>=0.0.9",
     # ADR-023: chunks of stream files in S3 (Amazon's official SDK).
     "boto3>=1.35",
+    # ADR-018 phase 5: Apple's official library to verify App Store
+    # purchases and notifications and to call the App Store Server API.
+    "app-store-server-library>=1.9",
 ]
 
 [project.optional-dependencies]

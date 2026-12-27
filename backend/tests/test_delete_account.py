@@ -183,6 +183,7 @@ HANDLED_USER_COLUMNS = {
     ("support_threads", "user_id"),  # grievances kept 3 years, others deleted
     ("plan_keep_choices", "owner_user_id"),
     ("play_purchases", "user_id"),
+    ("apple_purchases", "user_id"),
     ("push_tokens", "user_id"),
     ("record_attachments", "uploaded_by"),
     ("record_instructions", "created_by"),  # credited to the record owner

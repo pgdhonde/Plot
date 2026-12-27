@@ -218,6 +218,9 @@ class PlanStatus {
     this.storageUsedBytes = 0,
     this.playAccountId,
     this.playProductId,
+    this.appleAccountToken,
+    this.appleProductId,
+    this.appleFamilyShared,
     this.autoRenewing,
     this.graceEndsAt,
     this.graceFromPlan,
@@ -243,6 +246,9 @@ class PlanStatus {
             ((j['usage'] as Map?)?['storage_bytes'] as num?)?.toInt() ?? 0,
         playAccountId: j['play_account_id'] as String?,
         playProductId: j['play_product_id'] as String?,
+        appleAccountToken: j['apple_account_token'] as String?,
+        appleProductId: j['apple_product_id'] as String?,
+        appleFamilyShared: j['apple_family_shared'] as bool?,
         autoRenewing: j['auto_renewing'] as bool?,
       );
 
@@ -265,7 +271,7 @@ class PlanStatus {
 
   bool get inGrace => enforced && graceEndsAt != null;
 
-  /// trial | play | granted
+  /// trial | play | apple | granted
   final String? source;
   final DateTime? endsAt;
   final int storageUsedBytes;
@@ -275,9 +281,23 @@ class PlanStatus {
 
   /// The Play subscription behind the plan, when bought in the app.
   final String? playProductId;
+  /// Given to Apple with a purchase on iPhone (a UUID made by the server),
+  /// so it counts only for this account (ADR-018 phase 5).
+  final String? appleAccountToken;
+
+  /// The App Store subscription behind the plan, when bought on iPhone.
+  final String? appleProductId;
+
+  /// The Apple plan is shared with them through Apple Family Sharing.
+  final bool? appleFamilyShared;
   final bool? autoRenewing;
 
   bool get isPlay => source == 'play';
+  bool get isApple => source == 'apple';
+  bool get isAppleShare => isApple && appleFamilyShared == true;
+
+  /// Bought in a store (not the trial, a grant or Free).
+  bool get isStorePlan => (isPlay || isApple) && !isTrial && !spec.isFree;
 
   bool get isTrial => state == 'trial';
   PlanSpec get spec => planById(planId);

@@ -53,11 +53,17 @@ class TijoriApp extends StatelessWidget {
         store: AppPlatform.isWeb
             ? SecureStore(MemorySecureStorage())
             : SecureStore(),
-        // Plans are bought through Google Play in the Android app only.
+        // Plans are bought through Google Play in the Android app and the
+        // App Store in the iPhone app (ADR-018 phase 5); never on the web.
         playStore: pricingEnabled &&
                 !AppPlatform.isWeb &&
                 defaultTargetPlatform == TargetPlatform.android
             ? GooglePlayGateway()
+            : null,
+        appStore: pricingEnabled &&
+                !AppPlatform.isWeb &&
+                defaultTargetPlatform == TargetPlatform.iOS
+            ? AppleAppStoreGateway()
             : null,
       ),
       child: MaterialApp(
