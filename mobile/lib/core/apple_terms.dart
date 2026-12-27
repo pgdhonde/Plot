@@ -1,11 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Apple's Standard EULA: the Terms of Use for plans bought on iPhone
-/// (ADR-018 phase 5). Apple requires a working link to it in the app.
-const appleTermsUrl =
-    'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';
-
+/// Apple's Standard EULA is the Terms of Use for plans bought on iPhone
+/// (ADR-018 phase 5); Apple requires a working link to it in the app. Its
+/// address lives only in the iPhone app's native side (AppDelegate.swift),
+/// so it never appears in the website's code (ADR-008, check_web_build.py).
 const _channel = MethodChannel('tijori/links');
 
 /// Tests set this to see that the link was opened.

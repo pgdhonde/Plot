@@ -1533,9 +1533,11 @@ class _AppleTerms extends StatelessWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Terms of Use'),
-        content: const SelectableText(
+        content: const Text(
             "Plans bought on iPhone follow Apple's Standard Licensed "
-            'Application End User License Agreement:\n\n$appleTermsUrl'),
+            'Application End User License Agreement (EULA), published on '
+            "Apple's website under Legal → Licensed Application End User "
+            'License Agreement.'),
         actions: [
           FilledButton(
               onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
