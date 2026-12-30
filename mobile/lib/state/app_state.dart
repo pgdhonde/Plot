@@ -1317,6 +1317,20 @@ SecretKey? _userRootKey;// ignore: unused_field
     await b.start();
   }
 
+  /// On iPhone, when it isn't known yet that the server sells through
+  /// Apple (the check after sign-in runs in the background and may not have
+  /// finished, or may have failed): asks again, and starts the App Store
+  /// once it does. True when buying can go ahead.
+  Future<bool> ensureAppleSelling() async {
+    final b = billing;
+    if (b == null || !b.isApple) return false;
+    if (!appleIap) await loadPlansLive();
+    if (!appleIap) return false;
+    await loadAccountPlan();
+    await b.start();
+    return true;
+  }
+
   Future<PlanStatus?> loadAccountPlan() async {
     try {
       final res = await api.get('/plan') as Map<String, dynamic>;

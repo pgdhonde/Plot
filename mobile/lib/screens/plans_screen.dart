@@ -69,7 +69,7 @@ class _PlansScreenState extends State<PlansScreen> {
     return recommendedPlanId;
   }
 
-  void _choose(PlanSpec plan) {
+  Future<void> _choose(PlanSpec plan) async {
     if (plan.isFree) {
       if (widget.atSignup) {
         unawaited(_continueWithTrial());
@@ -108,7 +108,11 @@ class _PlansScreenState extends State<PlansScreen> {
       unawaited(_showManageSubscription(context));
       return;
     }
-    if (state.billing!.isApple && !state.appleIap) {
+    // The background check after sign-in may not have answered yet (or
+    // failed): ask the server once more before saying no.
+    if (state.billing!.isApple && !state.appleIap &&
+        !await state.ensureAppleSelling()) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text("Plans can't be bought on iPhone yet."),
       ));
