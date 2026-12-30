@@ -200,6 +200,22 @@ def _safe_name(name: str) -> str:
     return keep[:120] or "file"
 
 
+def read_private_key(key_file: str) -> bytes:
+    """The firm's 32-byte X25519 private key from a file: the raw bytes, or
+    64 hex characters (spaces and line breaks around them are fine). A raw
+    key is never trimmed: its first or last byte may look like a space."""
+    data = Path(key_file).read_bytes()
+    if len(data) == 32:
+        return data
+    text = data.strip()
+    if len(text) == 64:
+        try:
+            return bytes.fromhex(text.decode("ascii"))
+        except (UnicodeDecodeError, ValueError):
+            pass
+    raise ValueError("the key file must hold the 32-byte private key, raw or as 64 hex characters")
+
+
 def fetch_share(base: str, share_id: str, key_file: str, out: str,
                 key_id: str | None = None) -> int:
     """Download a share and open everything in it on this machine. A large
@@ -208,9 +224,7 @@ def fetch_share(base: str, share_id: str, key_file: str, out: str,
     sys.path.insert(0, str(Path(__file__).parent))
     import stream_v1  # noqa: PLC0415
 
-    raw = Path(key_file).read_bytes().strip()
-    seed = bytes.fromhex(raw.decode()) if len(raw) == 64 else raw
-    private = X25519PrivateKey.from_private_bytes(seed)
+    private = X25519PrivateKey.from_private_bytes(read_private_key(key_file))
     folder = Path(out)
     folder.mkdir(parents=True, exist_ok=True)
     with _client(base) as client:
