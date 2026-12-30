@@ -18,6 +18,7 @@ import 'screens/plans_screen.dart';
 import 'screens/login_screen.dart';
 import 'state/app_state.dart';
 import 'theme.dart';
+import 'widgets/signed_in_web_guard.dart';
 import 'widgets/vault_doors_layer.dart';
 
 /// Base URL of the FastAPI backend.
@@ -147,6 +148,9 @@ class _RootState extends State<_Root> {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     if (!state.authenticated) return const LoginScreen();
-    return state.locked ? const LockScreen() : const HomeShell();
+    // One guard for both, so locking doesn't switch the leave warning off.
+    return SignedInWebGuard(
+      child: state.locked ? const LockScreen() : const HomeShell(),
+    );
   }
 }
