@@ -111,6 +111,7 @@ Map<String, dynamic> _plan(String plan, String state, String source,
 (AppState, FakeAppStore, List<http.Request>) _setup(
     {Map<String, dynamic>? plan,
     bool appleIap = true,
+    bool? serverAppleIap,
     bool android = false,
     int verifyStatus = 200}) {
   final store = FakeAppStore();
@@ -122,7 +123,11 @@ Map<String, dynamic> _plan(String plan, String state, String source,
         requests.add(r);
         if (r.url.path.endsWith('/plan/public')) {
           return http.Response(
-              jsonEncode({'enforced': true, 'apple_iap': appleIap}), 200);
+              jsonEncode({
+                'enforced': true,
+                'apple_iap': serverAppleIap ?? appleIap,
+              }),
+              200);
         }
         if (r.url.path.endsWith('/plan')) {
           return http.Response(
@@ -286,9 +291,25 @@ void main() {
     await _pumpPlans(tester, state);
     expect(find.byKey(const ValueKey('apple-terms')), findsNothing);
     await tester.tap(find.text('Subscribe to Premium — ₹999/year'));
+    await tester.runAsync(_settle);
     await tester.pumpAndSettle();
     expect(store.bought, isEmpty);
     expect(find.text("Plans can't be bought on iPhone yet."), findsOneWidget);
+  });
+
+  testWidgets('Buy tapped before the check after sign-in has answered: asks '
+      'the server again and goes on to Apple', (tester) async {
+    final (state, store, requests) =
+        _setup(appleIap: false, serverAppleIap: true);
+    await _pumpPlans(tester, state);
+    await tester.tap(find.text('Subscribe to Premium — ₹999/year'));
+    await tester.runAsync(_settle);
+    await tester.pump();
+    expect(requests.where((r) => r.url.path.endsWith('/plan/public')),
+        hasLength(1));
+    expect(state.appleIap, isTrue);
+    expect(find.text("Plans can't be bought on iPhone yet."), findsNothing);
+    expect(store.bought.single.$2, _appleToken);
   });
 
   testWidgets('a plan bought on this iPhone, and a shared one',
