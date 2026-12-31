@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import (
     activities,
+    app_version,
     attachments,
     auth,
     categories,
@@ -92,6 +93,13 @@ def create_app() -> FastAPI:
         password_reset.router,
         prefix=prefix,
         tags=["auth"],
+    )
+
+    # Which app builds may still be used (in-app update)
+    app.include_router(
+        app_version.router,
+        prefix=prefix,
+        tags=["app"],
     )
 
     # Plans (ADR-018)

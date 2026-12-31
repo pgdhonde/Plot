@@ -30,6 +30,14 @@ class Settings(BaseSettings):
     # after this many minutes without contact with the server; the app keeps
     # them alive while it is open. 0 turns the limit off.
     phone_idle_minutes: int = 15
+    # In-app update: the app build number (the part after "+") below which
+    # Android or iPhone apps must update before they continue; 0 = none.
+    # Never set it above a build that's already out in the store, or
+    # everyone is stopped. The newest iPhone build, so the iPhone app can
+    # offer an update (Android asks Google Play itself); 0 = don't offer.
+    min_android_build: int = 0
+    min_ios_build: int = 0
+    latest_ios_build: int = 0
 
     # Security policy
     max_failed_logins: int = 5

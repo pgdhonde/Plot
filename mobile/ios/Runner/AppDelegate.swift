@@ -36,16 +36,28 @@ import flutter_local_notifications
   }
 
   /// Apple requires a working link to the Terms of Use (Apple's Standard
-  /// EULA) next to the plans (ADR-018 phase 5). Only this fixed address can
-  /// be opened; Dart passes nothing.
+  /// EULA) next to the plans (ADR-018 phase 5): only this fixed address,
+  /// Dart passes nothing. And Tijori's App Store page, to update: Dart
+  /// passes only the store number, digits only.
   private var linksChannel: FlutterMethodChannel?
 
   private func setUpLinks(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: "tijori/links", binaryMessenger: messenger)
     channel.setMethodCallHandler { call, result in
-      guard call.method == "openAppleTerms",
-        let url = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")
-      else {
+      var address: String?
+      switch call.method {
+      case "openAppleTerms":
+        address = "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/"
+      case "openAppStore":
+        if let id = (call.arguments as? [String: Any])?["id"] as? String,
+          !id.isEmpty, id.allSatisfy({ $0.isASCII && $0.isNumber })
+        {
+          address = "itms-apps://apps.apple.com/app/id\(id)"
+        }
+      default:
+        break
+      }
+      guard let address = address, let url = URL(string: address) else {
         result(FlutterMethodNotImplemented)
         return
       }

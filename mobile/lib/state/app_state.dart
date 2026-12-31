@@ -46,6 +46,7 @@ import '../core/record_tags.dart';
 import '../core/push_service.dart';
 
 import '../core/reminder_service.dart';
+import '../core/update_service.dart';
 
 import '../models/activity_models.dart';
 import '../models/consent_models.dart';
@@ -106,7 +107,14 @@ class AppState extends ChangeNotifier {
 
     /// The App Store (ADR-018 phase 5): the iPhone app passes the real one.
     PlayStoreGateway? appStore,
+
+    /// In-app update: the Android app passes Google Play's; tests pass a
+    /// whole service.
+    PlayUpdater? playUpdater,
+    UpdateService? updates,
   }) : doorSounds = doorSounds ?? DoorSounds() {
+    this.updates =
+        updates ?? UpdateService(api: api, store: store, play: playUpdater);
     final gateway = playStore ?? appStore;
     if (gateway != null) {
       billing = BillingService(
@@ -131,6 +139,9 @@ class AppState extends ChangeNotifier {
 
 
   final ApiClient api;
+
+  /// Required and optional app updates (GET /app/version, Google Play).
+  late final UpdateService updates;
 
   final CryptoService crypto;
 
