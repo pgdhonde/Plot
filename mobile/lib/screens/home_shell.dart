@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -153,6 +154,7 @@ class _HomeShellState extends State<HomeShell> {
     for (final s in _subs) {
       s.cancel();
     }
+    _backArmed?.cancel();
     super.dispose();
   }
 
@@ -244,8 +246,62 @@ class _HomeShellState extends State<HomeShell> {
         MaterialPageRoute(builder: (_) => const SearchScreen()),
       );
 
+  // Android back on the main tabs: another tab goes to Today; on Today the
+  // first back warns, a second within [_backWindow] signs out and closes.
+  // Screens opened on top handle back themselves first. Not on the website
+  // (SignedInWebGuard) or iPhone (no back button).
+  static const _backWindow = Duration(seconds: 3);
+  Timer? _backArmed;
+
+  bool get _androidBack =>
+      !AppPlatform.isWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  Future<void> _onBack() async {
+    if (_index != 0) {
+      _go(0);
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    if (_backArmed?.isActive ?? false) {
+      _backArmed!.cancel();
+      _backArmed = null;
+      messenger.hideCurrentSnackBar();
+      await signOutWithDoors(context);
+      await SystemNavigator.pop();
+      return;
+    }
+    _backArmed = Timer(_backWindow, () => _backArmed = null);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(
+        key: Key('back-to-sign-out'),
+        behavior: SnackBarBehavior.floating,
+        duration: _backWindow,
+        content: Text.rich(TextSpan(children: [
+          TextSpan(
+              text: 'Press back again to sign out\n',
+              style: TextStyle(fontWeight: FontWeight.w600)),
+          TextSpan(text: "You'll leave Tijori and need to sign in again."),
+        ])),
+      ));
+  }
+
   @override
   Widget build(BuildContext context) {
+    final shell = _shell(context);
+    if (!_androidBack || context.read<AppState>().cryptoRecoveryRequired) {
+      return shell;
+    }
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_onBack());
+      },
+      child: shell,
+    );
+  }
+
+  Widget _shell(BuildContext context) {
     final state = context.watch<AppState>();
     final pages = [
       DashboardScreen(
