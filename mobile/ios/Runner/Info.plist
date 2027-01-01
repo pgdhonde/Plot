@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Unlock your Tijori with Face ID instead of typing your PIN.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Take photos of bills and documents to add them to your Tijori, and scan the code shown when you link another device. Photos are encrypted on this phone.</string>
 	<key>NSMicrophoneUsageDescription</key>
