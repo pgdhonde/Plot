@@ -13,7 +13,7 @@ dependencies:
   provider: ^6.1.0
   cryptography: ^2.7.0 # AES-256-GCM, X25519/ECDH, HKDF, Argon2id-adjacent KDFs
   flutter_secure_storage: 11.2.0 # Android Keystore / iOS Keychain
-  local_auth: ^2.3.0 # biometric / PIN unlock
+  local_auth: ^3.0.2 # biometric / PIN unlock
   intl: ^0.19.0
   file_picker: 13.1.0
   image_picker: ^1.2.3
