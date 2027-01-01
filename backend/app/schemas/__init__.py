@@ -801,17 +801,58 @@ class DeliveryFileIn(BaseModel):
     content: "Sealed"
 
 
+class DeliveryStreamFileIn(BaseModel):
+    """Start sending a delivery file in chunks (ADR-023 Addendum B). The
+    chunks follow as raw bytes; the file counts as received only when all
+    have arrived. content_wrapped_dek is the file key sealed to the
+    customer (envelope v2, context dlv:<delivery>|file:<file>|content)."""
+
+    id: ClientId
+    kind: str = Field(default="document", max_length=32)
+    mime_type: str = Field(max_length=100)
+    size_bytes: int = Field(ge=0)
+    name: "Sealed"
+    content_wrapped_dek: str = Field(min_length=1, max_length=512)
+    stream_header: str = Field(min_length=1, max_length=128)
+    chunk_size: int
+
+
+class DeliveryStreamFileOut(BaseModel):
+    file_id: str
+    chunk_size: int
+    chunk_count: int
+    # Chunk numbers already received (for resuming).
+    received: list[int]
+    complete: bool
+    # When an unfinished upload is dropped.
+    expires_at: str
+
+
 class DeliveryFileOut(BaseModel):
     id: str
     kind: str
     mime_type: str
     size_bytes: int
     name: "Sealed"
+    # ADR-023 Addendum B. "stream-v1": fetch the chunks from
+    # /inbox/{id}/files/{file id}/chunks/{n}; content_wrapped_dek opens the
+    # file key and stream_header is the base64 header.
+    content_format: str = "whole-v1"
+    chunk_size: int = 0
+    chunk_count: int = 0
+    stream_header: str = ""
+    content_wrapped_dek: str = ""
 
 
 class DeliveryFileContentOut(BaseModel):
     id: str
-    content: "Sealed"
+    # None for a "stream-v1" file (its content is in chunks).
+    content: "Sealed | None"
+    content_format: str = "whole-v1"
+    chunk_size: int = 0
+    chunk_count: int = 0
+    stream_header: str = ""
+    content_wrapped_dek: str = ""
 
 
 class PartnerConnectIn(BaseModel):

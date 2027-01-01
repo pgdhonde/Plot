@@ -144,7 +144,9 @@ POST /api/v1/partner/deliveries/0f1e2d3c4b5a69788796a5b4c3d2e1f0/files
   Tijori can't read it. The customer's app uses it to suggest where to save.
 
 Limits: 40 fields, 64 KB per field, 256 KB per delivery request; 10 files,
-10 MB each; images (JPEG, PNG, WebP, HEIC), PDF and voice notes (audio/mp4).
+10 MB each sent whole (up to 200 MB each in chunks, see *Large deliveries*);
+images (JPEG, PNG, WebP, HEIC), PDF and voice notes (audio/mp4). Whole files
+also count towards the inbox and daily limits described there.
 
 ## Category codes
 
@@ -519,6 +521,154 @@ the context with another file id; the last chunk opened without the last flag.
 | 410 | The share ended; its chunks are deleted |
 | 422 | `whole-v1 must stay on the list`, or an unknown format |
 | 429 | Too many chunk calls; honour `Retry-After` |
+
+## Large deliveries (stream-v1): sending big files to a customer
+
+Files of 10 MB or less are delivered exactly as described above
+("whole-v1"). Nothing changes for them, and your current code keeps working.
+
+You can also deliver files **up to 200 MB** into a customer's Tijori, in
+pieces of 1 MiB ("chunks"), once your software sends **stream-v1**. The
+format is the same one customers use to share large files with you
+(*4. Large files*), with your delivery's context.
+
+**Availability:** this is switched on per server. On a server where it is
+still off, the upload endpoints below answer `404`. Build and test against
+staging first.
+
+#### Turning it on
+
+Declare stream-v1 with `PUT /partner/capabilities`
+(`{"file_formats": ["whole-v1", "stream-v1"]}`), the same switch as for
+reading large shares. Until you do, starting a chunked upload answers `409`.
+
+#### Endpoints
+
+Create the delivery as usual (`POST /partner/deliveries`, with
+`files_expected` counting every file, whole or chunked). Then, for each large
+file:
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/v1/partner/deliveries/{id}/files/uploads` | Start (or resume) one file |
+| GET | `/api/v1/partner/deliveries/{id}/files/uploads/{file id}` | Which chunks have arrived |
+| PUT | `/api/v1/partner/deliveries/{id}/files/uploads/{file id}/chunks/{n}` | One sealed chunk, raw bytes |
+| POST | `/api/v1/partner/deliveries/{id}/files/uploads/{file id}/complete` | All chunks sent: the file counts |
+| DELETE | `/api/v1/partner/deliveries/{id}/files/uploads/{file id}` | Cancel an unfinished file |
+
+```json
+POST /api/v1/partner/deliveries/0f1e2d3c4b5a69788796a5b4c3d2e1f0/files/uploads
+
+{
+  "id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+  "kind": "document",
+  "mime_type": "application/pdf",
+  "size_bytes": 52428800,
+  "name": {"ciphertext": "…", "nonce": "…", "wrapped_dek": "…"},
+  "content_wrapped_dek": "<base64>",
+  "stream_header": "<base64, 45 bytes>",
+  "chunk_size": 1048576
+}
+→ {"file_id": "a1b2…8f90", "chunk_size": 1048576, "chunk_count": 50,
+   "received": [], "complete": false, "expires_at": "…"}
+```
+
+- `name` is sealed exactly as for a whole file (context
+  `dlv:<delivery id>|file:<file id>|name`).
+- `content_wrapped_dek` is the file key (DEK) wrapped to the customer's
+  public key with envelope v2, context
+  `dlv:<delivery id>|file:<file id>|content`: the same wrap as a whole
+  file's `content.wrapped_dek`, with no ciphertext of its own.
+- Starting again with the same `id`, size and header returns the same
+  upload with the chunks already `received`, so a lost answer is safe.
+- `PUT …/chunks/{n}`: header `Content-Type: application/octet-stream`; the
+  body is chunk `n` exactly (1 MiB + 16 bytes, the last one shorter).
+  Sending the same chunk again is safe.
+- `POST …/complete` answers `409 missing chunks: [...]` until every chunk has
+  arrived. When the last expected file of the delivery is complete, the
+  delivery becomes `pending` and appears in the customer's inbox. **Nothing
+  of a delivery is visible to the customer before that.**
+- An unfinished file is dropped, with its chunks, **24 hours** after it
+  started (`expires_at`; calls on it then answer `410`). The delivery stays
+  open, so you can send that file again.
+
+#### Sealing a large file
+
+1. Make a fresh 32-byte DEK, a fresh 32-byte salt and a fresh 7-byte prefix
+   (secure random, never reused).
+2. Header: `"TJS1" | 0x01 | 0x14 | salt | prefix` (45 bytes).
+3. File key: `HKDF-SHA256(key = DEK, salt = salt,
+   info = "tijori-stream-v1|" + context, length = 32)` with the content
+   context above.
+4. Chunk `n` (1 MiB of the file, the last one shorter; an empty file is one
+   empty last chunk): AES-256-GCM with
+   `nonce = prefix | n (4 bytes big-endian) | 0x01 if last else 0x00` and
+   `aad = header`. Send `ciphertext | tag`.
+
+Our Python reference is `tools/stream_v1.py` (`seal_stream`).
+`python tools/partner_send.py send …` sends files over 10 MB this way
+automatically, resuming from the chunks the server already has. It is
+working sample code, not something to run in production as is.
+
+#### Limits and retries
+
+- 200 MB per file, 10 files per delivery (whole and chunked together).
+- **Inbox limit:** a customer can have at most **300 MB** of undecided
+  deliveries waiting, from all firms together. A file that would go over
+  answers `409 inbox_full`. Space comes back when the customer accepts or
+  rejects a delivery, or it expires.
+- **Daily limit:** your firm can start at most **500 MB** of files a day
+  (UTC), whole and chunked. Over it, `429 daily_limit` with `Retry-After`
+  (seconds until the next UTC day). Cancelling or letting an unfinished file
+  expire gives its bytes back; files that arrived don't.
+- Both limits count a file's declared size when it starts.
+- Chunk uploads use the chunk allowance (**600 per minute** per firm).
+  On any other `429`, or a `5xx`, wait as `Retry-After` says and send the
+  same chunk again.
+
+#### Test values for large deliveries
+
+Sealed to the customer test key (`11 × 32` bytes private, the same customer
+key as the sharing test values). Plain byte `i` is `(i * 7 + 3) & 0xFF`. All
+values are in `tests/fixtures/stream_v1_delivery_vectors.json`. Run
+`python tools/partner_send.py delivery-test-chunks <folder>` to write the
+sealed chunks as files. The app and the server check the same file in CI.
+
+```
+delivery id          abcdef0123456789abcdef0123456789
+file id              0123456789abcdef0123456789abcdef
+context              dlv:abcdef0123456789abcdef0123456789|file:0123456789abcdef0123456789abcdef|content
+sender (one-off key) fTSkgV+muYJTXmCvO9m0lVaBYIDxZB/4HSt8iugmikQ=  (seed 21 × 32 bytes)
+content_wrapped_dek  An00pIFfprmCU15grzvZtJVWgWCA8WQf+B0rfIroJopECgoKCgoKCgoKCgoKmglDszDMVu7JpCO3oOa0PawOggNKQs5CAcb2IlynWc76gKgCseaDijcDwfLGtSWU
+→ dek                08 × 32 bytes
+stream_header        VEpTMQEUDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNDQ0NDQ0N
+                     (salt 0c × 32 bytes, prefix 0d × 7 bytes)
+
+A 13-byte file (one chunk, the last):
+chunk 0        +mcJJUPn7cDwnSMf1sHs9iPy3fI1Pweseh5SNOY=
+→ plain        SHA-256 da92597518961b4c9909e090fcb1e11200e76b57a936ad0c54b2c431f9058ec3
+
+A 2,097,252-byte file (3 chunks: 1048592, 1048592, 116 bytes):
+chunk SHA-256  27c0003ecd442751e6e07405e502a2a15ce646613fa3e4e1390d778ccb5c3f82
+               ec07d5d935a5b20185226e26ae2921dfe6dc9d374bc47135e1533578d17a3ab0
+               863fb40b1bddd307ba610c171fac879e82d7ce4b1812bb8cc279faed0fe8d35a
+→ plain        SHA-256 86444a76243f4b755f7c834e2d4b4f22857ab0ae9bc931c18203b45279973d5e
+
+Must fail to open: chunks 0 and 1 swapped; the last chunk left out; the
+context with another file id; the last chunk opened without the last flag.
+```
+
+#### Errors for large deliveries
+
+| Code | Meaning |
+|---|---|
+| 404 | Large deliveries are off on this server, or an unknown delivery or file |
+| 409 | `declare stream-v1 in /partner/capabilities first`; `inbox_full`; `missing chunks: [...]`; duplicate id; delivery no longer accepting files; a finished file can't be cancelled |
+| 410 | The delivery expired, or the unfinished file passed its 24 hours |
+| 413 | File over 200 MB |
+| 415 | File type not allowed |
+| 422 | Wrong chunk length, unknown chunk number, unsupported `chunk_size`, or not a Tijori stream v1 header |
+| 429 | `daily_limit` (wait for `Retry-After`), or too many chunk calls |
 
 ## Errors
 

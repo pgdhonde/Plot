@@ -175,8 +175,8 @@ void main() {
   testWidgets('received documents name the sender and show the history',
       (tester) async {
     await pump(tester, const PartnersScreen(initialTab: 1));
-    expect(find.text('Sent by Priya S., Tax team (name given by the firm)'),
-        findsOneWidget);
+    expect(find.text('Priya S., Tax team'), findsOneWidget);
+    expect(find.text('Name given by the firm'), findsOneWidget);
     // Several scrollables here (tabs, pages, list): bring it into view.
     await tester.ensureVisible(find.byKey(const ValueKey('delivery-history')));
     await tester.pumpAndSettle();

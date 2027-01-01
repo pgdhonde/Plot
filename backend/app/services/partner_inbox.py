@@ -14,11 +14,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.models import DeliveryAttachment, PartnerDelivery
+from app.models import PartnerDelivery
+from app.services import delivery_files
 from app.services.audit import record_event
 from app.services.push import notify_user
 
@@ -42,7 +43,8 @@ def erase(db: Session, delivery: PartnerDelivery, new_status: str) -> None:
     delivery.decided_at = now()
     delivery.fields = []
     delivery.for_person = None
-    db.execute(delete(DeliveryAttachment).where(DeliveryAttachment.delivery_id == delivery.id))
+    # Chunked files' chunks are queued for removal too (ADR-023 Addendum B).
+    delivery_files.delete_files(db, [delivery.id])
 
 
 def expire_due(db: Session, user_id: str | None = None, at: datetime | None = None) -> int:
@@ -108,7 +110,7 @@ def purge_history(db: Session, at: datetime | None = None) -> int:
         )
     ).all()
     for d in old:
-        db.execute(delete(DeliveryAttachment).where(DeliveryAttachment.delivery_id == d.id))
+        delivery_files.delete_files(db, [d.id])
         db.delete(d)
     if old:
         db.commit()
@@ -116,11 +118,22 @@ def purge_history(db: Session, at: datetime | None = None) -> int:
     return len(old)
 
 
+def drop_stale_uploads(db: Session, at: datetime | None = None) -> int:
+    """Chunked delivery files left unfinished for 24 hours (ADR-023
+    Addendum B7). Commits."""
+    dropped = delivery_files.drop_stale(db, at=at)
+    if dropped:
+        db.commit()
+        record_event(db, None, "partner.delivery_uploads_dropped", {"files": dropped})
+    return dropped
+
+
 def run_upkeep(db: Session, at: datetime | None = None) -> dict[str, int]:
     at = at or now()
     from app.services import partner_shares, support  # noqa: PLC0415
 
     return {
+        "delivery_uploads_dropped": drop_stale_uploads(db, at=at),
         "expired": expire_due(db, at=at),
         "reminded": send_expiry_reminders(db, at=at),
         "history_purged": purge_history(db, at=at),

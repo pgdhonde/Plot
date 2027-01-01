@@ -28,7 +28,7 @@ class PolicyBlock {
 const privacyPolicy = <PolicyBlock>[
   PolicyBlock.title('Tijori.ai Privacy Policy'),
   PolicyBlock.meta(
-      'Operated by Strategy Shastra Innovations Private Limited (brand: Tijori.ai) Version 1.3 · Last revised 10 December 2026 · Effective from 10 December 2026.'),
+      'Operated by Strategy Shastra Innovations Private Limited (brand: Tijori.ai) Version 1.4 · Last revised 27 December 2026 · Effective from 27 December 2026.'),
   PolicyBlock.h2('In short'),
   PolicyBlock.bullet(
       'Tijori.ai is a digital vault for family documents and information. It is intended for people aged 18 and over, in India.'),
@@ -39,7 +39,7 @@ const privacyPolicy = <PolicyBlock>[
   PolicyBlock.bullet(
       'Our app and database are hosted on Render, and our database is in Singapore. Your data is stored outside India.'),
   PolicyBlock.bullet(
-      'Paid plans are bought through Google Play. Google handles the payment; we never see your card, UPI or bank details. If your plan ends, records beyond your plan become view-only for 30 days and are then permanently deleted, and we remind you before that happens.'),
+      'Paid plans are bought through Google Play on Android or the App Store on iPhone. Google or Apple handles the payment; we never see your card, UPI or bank details. If your plan ends, records beyond your plan become view-only for 30 days and are then permanently deleted, and we remind you before that happens.'),
   PolicyBlock.bullet(
       'Our hosting provider takes backups automatically. Data you delete can stay in a backup for up to seven days.'),
   PolicyBlock.bullet('We keep security logs and send app notifications.'),
@@ -106,8 +106,8 @@ const privacyPolicy = <PolicyBlock>[
     ],
     [
       'Plans and purchases',
-      'Your plan, trial dates, subscription status, renewal and end dates, a one-way code made from Google Play’s purchase reference, and your choices of records to keep',
-      'To provide the plan you chose, apply its limits, send plan reminders, and cancel your subscription if you delete your account',
+      'Your plan, trial dates, subscription status, renewal and end dates, a one-way code made from Google Play’s or Apple’s purchase reference, whether an Apple plan is your own purchase or shared with you through Apple Family Sharing, and your choices of records to keep',
+      'To provide the plan you chose, apply its limits, send plan reminders, and cancel your Google Play subscription if you delete your account',
       'Your consent'
     ],
     [
@@ -132,25 +132,30 @@ const privacyPolicy = <PolicyBlock>[
   PolicyBlock.bullet(
       'We do not use your Vault Data to train AI and do not send it to any AI service.'),
   PolicyBlock.bullet(
-      'We do not see or store your card, UPI or bank payment details. Payments for plans are handled by Google Play.'),
+      'We do not see or store your card, UPI or bank payment details. Payments for plans are handled by Google Play or Apple.'),
   PolicyBlock.h3('Plans and payments'),
   PolicyBlock.p(
-      'A new account starts with a free trial. After that you can stay on the Free plan or buy a yearly plan in the Tijori.ai Android app. Each plan has limits on what you can keep, such as which record categories, how many records and how much storage.',
+      'A new account starts with a free trial. After that you can stay on the Free plan or buy a yearly plan in the Tijori.ai app for Android or iPhone. Each plan has limits on what you can keep, such as which record categories, how many records and how much storage.',
       lead: 'Free trial and plans.'),
   PolicyBlock.p(
-      'Plans are sold as Google Play subscriptions. Google processes the payment under the Google Play Terms of Service and Google’s Privacy Policy. Google, not Tijori.ai, receives your payment details. On the web you can see your plan but not buy one.',
+      'On Android, plans are sold as Google Play subscriptions; Google processes the payment under the Google Play Terms of Service and Google’s Privacy Policy. On iPhone, plans are sold as App Store subscriptions; Apple processes the payment under Apple’s Media Services Terms and Conditions and Apple’s Privacy Policy. Google or Apple, not Tijori.ai, receives your payment details. On the web you can see your plan but not buy one. A plan bought on one device works on all of them.',
       lead: 'How you pay.'),
   PolicyBlock.p(
-      'When you buy a plan, the app sends us Google Play’s purchase reference, and our server checks it directly with Google. We keep:',
+      'When you buy a plan, the app sends us the store’s purchase reference (signed by Apple, on iPhone), and our server checks it directly with Google or Apple. We keep:',
       lead: 'What we receive and keep.'),
   PolicyBlock.bullet(
       'which plan you bought, its status (active, cancelled or expired), its renewal and end dates, and whether it renews automatically;'),
   PolicyBlock.bullet(
-      'a one-way code made from Google’s purchase reference, not the reference itself, so the record can’t be used to act on your purchase;'),
+      'a one-way code made from the store’s purchase reference, not the reference itself, so the record can’t be used to act on your purchase;'),
+  PolicyBlock.bullet(
+      'for an Apple plan, whether you bought it or it is shared with you through Apple Family Sharing, and whether it is a real or a test purchase;'),
   PolicyBlock.bullet(
       'your trial dates, and whether you have chosen which records to keep.'),
   PolicyBlock.p(
-      'We give Google a code made from your account so that a purchase counts only for the account that bought it. It is not your name, email address or account ID. Google tells our server when a subscription renews, is cancelled, refunded or put on hold.'),
+      'We give Google or Apple a code made from your account so that a purchase counts only for the account that bought it. It is not your name, email address or account ID. Google or Apple tells our server when a subscription renews, is cancelled, refunded or put on hold, or, for Apple, when a shared plan stops being shared.'),
+  PolicyBlock.p(
+      'A plan bought on iPhone can be shared with the members of the buyer’s Apple family group. Each family member who uses Tijori.ai gets the plan on their own Tijori.ai account. Their records stay private to them; sharing a plan does not share any records. Apple tells us when a plan is shared with an account, and when it stops being shared, for example when someone leaves the family group. The plan then ends on that account, and the rules under “When a plan ends or gets smaller” apply. We don’t learn who else is in the Apple family group.',
+      lead: 'Apple Family Sharing.'),
   PolicyBlock.p(
       'If your trial or plan ends, or you move to a smaller plan, anything beyond your new plan becomes view-only for 30 days. During that time you can open, download and delete it, choose which records to keep, or subscribe again. After 30 days, records and files beyond your plan are permanently deleted. Deleted records can then be recovered only from our hosting provider’s backups, for up to seven days, as described under Retention and deletion. Before this happens, we tell you in the app, by email and by app notification:',
       lead: 'When a plan ends or gets smaller.'),
@@ -163,7 +168,7 @@ const privacyPolicy = <PolicyBlock>[
       'You can download your records and documents at any time from Account → Download my data. The file is built and decrypted on your device; nothing extra is sent to us.',
       lead: 'Download my data.'),
   PolicyBlock.p(
-      'You can cancel your subscription in Google Play at any time. Your plan then keeps working until the end of the period you’ve paid for. Refunds follow Google Play’s refund policy. If you delete your Tijori.ai account in the Android app, we cancel your Google Play subscription for you before deleting it, so you are not charged again. If you delete your account on the web, or we can’t cancel it, the app tells you how to cancel it yourself in Google Play. Deleting your account does not give a refund.',
+      'You can cancel your subscription at any time: in Google Play for a plan bought on Android, or in your iPhone’s Settings (your name → Subscriptions) for a plan bought on iPhone. Your plan then keeps working until the end of the period you’ve paid for. Refunds follow Google Play’s or Apple’s refund policy; Tijori.ai doesn’t give refunds itself. If you delete your Tijori.ai account in the Android app, we cancel your Google Play subscription for you before deleting it, so you are not charged again. If you delete your account on the web, or we can’t cancel it, the app tells you how to cancel it yourself in Google Play. Apple doesn’t let us cancel an App Store subscription, so if you bought your plan on iPhone, please cancel it in your iPhone’s Settings before or after deleting your account; the app shows you how. Deleting your account does not give a refund.',
       lead: 'Cancelling and refunds.'),
   PolicyBlock.h3('Website and web app'),
   PolicyBlock.p(
@@ -212,7 +217,7 @@ const privacyPolicy = <PolicyBlock>[
       'Except as described below, we do not share your Personal Data with third parties unless you have consented. We use service providers for the following:'),
   PolicyBlock.bullet('Hosting and database: Render.'),
   PolicyBlock.bullet(
-      'Payments: Google Play Billing, to sell and renew plans. Google processes your payment details under its own terms; we receive only the purchase status described under Plans and payments.'),
+      'Payments: Google Play Billing on Android and Apple’s App Store on iPhone, to sell and renew plans. Google and Apple process your payment details under their own terms; we receive only the purchase status described under Plans and payments.'),
   PolicyBlock.bullet(
       'App distribution: the Google Play Store and the Apple App Store, under their own policies. We do not send them your Vault Data.'),
   PolicyBlock.bullet(
@@ -254,7 +259,7 @@ const privacyPolicy = <PolicyBlock>[
     ],
     [
       'Plan and purchase records',
-      'Until you delete your account. The security log keeps a note of plan changes and purchases, without payment details, for one year after your account is deleted, like other security logs. Google keeps its own payment records under its policies.'
+      'Until you delete your account. The security log keeps a note of plan changes and purchases, without payment details, for one year after your account is deleted, like other security logs. Google and Apple keep their own payment records under their policies.'
     ],
     ['Marketing opt-out', 'A hashed entry, so we keep honouring your opt-out']
   ]),

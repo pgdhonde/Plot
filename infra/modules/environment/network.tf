@@ -134,6 +134,16 @@ resource "aws_vpc_security_group_egress_rule" "app_https" {
   to_port           = 443
 }
 
+# Outgoing: HTTP for Apple's certificate revocation checks (OCSP:
+# ocsp.apple.com answers only on port 80; its answers are signed).
+resource "aws_vpc_security_group_egress_rule" "app_http_ocsp" {
+  security_group_id = aws_security_group.app.id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = 80
+  to_port           = 80
+}
+
 resource "aws_vpc_security_group_egress_rule" "app_smtp" {
   security_group_id = aws_security_group.app.id
   cidr_ipv4         = "0.0.0.0/0"

@@ -121,7 +121,7 @@ variable "app_settings" {
   validation {
     condition = alltrue([
       for k in keys(var.app_settings) :
-      !can(regex("SECRET|PASSWORD|API_KEY|CREDENTIALS|DATABASE_URL", k))
+      !can(regex("SECRET|PASSWORD|API_KEY|PRIVATE_KEY|CREDENTIALS|DATABASE_URL", k))
     ])
     error_message = "Secrets and the database URL don't belong in app_settings; use the Secrets Manager secret."
   }
@@ -143,6 +143,16 @@ variable "secret_keys" {
     # missing stops the server starting.
     "TIJORI_REVIEW_CODE_SHA256",
   ]
+}
+
+variable "extra_secret_keys" {
+  description = "More keys from the tijori/<env>/app secret, for this environment only (e.g. TIJORI_APPLE_PRIVATE_KEY on staging before the Apple launch, ADR-018 phase 5). Add each key to the secret before applying: a listed key that's missing stops the server starting."
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = length(setintersection(var.extra_secret_keys, var.secret_keys)) == 0
+    error_message = "A key in extra_secret_keys is already in secret_keys."
+  }
 }
 
 variable "smtp_port" {

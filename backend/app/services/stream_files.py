@@ -18,6 +18,7 @@ from sqlalchemy.sql import Select
 
 from app.core.config import get_settings
 from app.models import (
+    DeliveryAttachment,
     PartnerShareFile,
     PartnerShareFileChunk,
     RecordAttachment,
@@ -54,6 +55,11 @@ def _queue(db: Session, keys: Iterable[str | None]) -> None:
     rows = [{"storage_key": k, "created_at": datetime.now(timezone.utc)} for k in keys if k]
     if rows:
         db.execute(insert(StoredFileDeletion).values(rows).on_conflict_do_nothing())
+
+
+def queue_keys(db: Session, keys: Iterable[str | None]) -> None:
+    """Queue these storage keys' chunks for removal (same transaction)."""
+    _queue(db, keys)
 
 
 def queue_attachment_chunks(db: Session, attachment_ids: Iterable[str] | Select) -> None:
@@ -132,6 +138,9 @@ def run_upkeep(db: Session) -> dict[str, int]:
         select(RecordAttachment.storage_key).where(RecordAttachment.storage_key.is_not(None))
     )) | set(db.scalars(select(UploadSession.storage_key))) | set(db.scalars(
         select(PartnerShareFile.storage_key).where(PartnerShareFile.storage_key.is_not(None))
+    )) | set(db.scalars(
+        # ADR-023 Addendum B: files firms are sending, or sent, in chunks.
+        select(DeliveryAttachment.storage_key).where(DeliveryAttachment.storage_key.is_not(None))
     ))
     orphans = 0
     for key in stored - known:

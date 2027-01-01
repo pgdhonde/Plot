@@ -31,7 +31,14 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.models import AccountPlan, PlayPurchase, RecordAttachment, ShareGrant, User
+from app.models import (
+    AccountPlan,
+    ApplePurchase,
+    PlayPurchase,
+    RecordAttachment,
+    ShareGrant,
+    User,
+)
 from app.services import plans
 from app.services.audit import record_event
 
@@ -79,6 +86,15 @@ def _play_settled(db: Session, user: User) -> bool:
     return all(s in PLAY_FINAL for s in states)
 
 
+def _apple_settled(db: Session, user: User) -> bool:
+    """Every Apple subscription is expired, refunded or withdrawn (ADR-018
+    phase 5): none can renew by itself any more."""
+    from app.services.app_store import FINAL
+
+    rows = db.scalars(select(ApplePurchase).where(ApplePurchase.user_id == user.id)).all()
+    return all(r.revoked or r.state in FINAL for r in rows)
+
+
 def _due(db: Session, now: datetime, result: RunResult) -> list[Due]:
     """Accounts whose grace has ended and that pass every check."""
     out: list[Due] = []
@@ -98,6 +114,9 @@ def _due(db: Session, now: datetime, result: RunResult) -> list[Due]:
             continue  # not yet due; not counted
         if row.source == "play" and not _play_settled(db, user):
             result.skip("play_not_final")
+            continue
+        if row.source == "apple" and not _apple_settled(db, user):
+            result.skip("apple_not_final")
             continue
         warned = plans.final_warning_sent_at(db, user.id, deletion)
         if warned is None or now - warned < FINAL_WARNING_LEAD:

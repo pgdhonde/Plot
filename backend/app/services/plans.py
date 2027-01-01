@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.models import (
     AccountPlan,
+    ApplePurchase,
     FamilyContact,
     FamilyMember,
     PlanKeepChoice,
@@ -37,9 +38,11 @@ from app.services.audit import record_event
 
 MB = 1024 * 1024
 PLAN_ORDER = ["free", "base", "premium", "super_premium"]
-# How long past a Play subscription's expiry the plan stays, in case
-# Google's renewal notification is late (the app also re-checks at start).
+# How long past a store subscription's expiry the plan stays, in case the
+# renewal notification is late (the app also re-checks at start).
 PLAY_NOTICE_SLACK = timedelta(days=3)
+# Plans bought in a store: Google Play, or Apple (ADR-018 phase 5).
+STORE_SOURCES = ("play", "apple")
 # Days before a plan ends that reminders go out.
 REMINDER_DAYS = (7, 3, 1)
 
@@ -156,8 +159,8 @@ def account_plan(db: Session, user: User, *, at: datetime | None = None) -> Acco
         record_event(db, user.id, "plan.start",
                      {"plan": row.plan, "state": row.state, "source": row.source})
     ends = _aware(row.ends_at)
-    if ends is not None and row.source == "play":
-        # A renewal Google hasn't told us about yet mustn't cut anyone off.
+    if ends is not None and row.source in STORE_SOURCES:
+        # A renewal the store hasn't told us about yet mustn't cut anyone off.
         ends += PLAY_NOTICE_SLACK
     if row.plan != "free" and ends is not None and now >= ends:
         previous = (row.plan, row.state)
@@ -438,7 +441,10 @@ def plan_json(plan: Plan) -> dict:
 def summary(db: Session, user: User) -> dict:
     on = enforced()
     row = account_plan(db, user) if on else None
-    purchase = _current_purchase(db, user) if row and row.source == "play" else None
+    best = _best_purchase(db, user) if row and row.source in STORE_SOURCES else None
+    source, purchase = best if best else (None, None)
+    from app.services import app_store
+
     return {
         "enforced": on,
         "plan": row.plan if row else None,
@@ -457,8 +463,13 @@ def summary(db: Session, user: User) -> dict:
         # Play subscriptions (phase 2): the id the app sends with a purchase
         # so it can only count for this account, and whether it renews.
         "play_account_id": play_account_id(user),
-        "play_product_id": purchase.product_id if purchase else None,
+        "play_product_id": purchase.product_id if source == "play" else None,
         "auto_renewing": purchase.auto_renewing if purchase else None,
+        # Apple (phase 5): the appAccountToken the iPhone app gives Apple, and
+        # the subscription when the plan comes from Apple.
+        "apple_account_token": app_store.account_token(user.id),
+        "apple_product_id": purchase.product_id if source == "apple" else None,
+        "apple_family_shared": purchase.family_shared if source == "apple" else None,
         "catalogue": [plan_json(PLANS[p]) for p in PLAN_ORDER],
     }
 
@@ -496,17 +507,44 @@ def _entitled(p: PlayPurchase, now: datetime) -> bool:
     return p.state in ENTITLED and expires is not None and now < expires + PLAY_NOTICE_SLACK
 
 
-def _current_purchase(db: Session, user: User, now: datetime | None = None) -> PlayPurchase | None:
-    """The best subscription this account has right now."""
+def _apple_entitled(p: ApplePurchase, user: User, now: datetime) -> bool:
+    """An Apple subscription gives the plan while Apple says so, it isn't
+    refunded or withdrawn, and (for a Sandbox test purchase) the account is
+    on the allow-list (ADR-018 phase 5, decision G)."""
+    from app.services import app_store
+
+    expires = _aware(p.expires_at)
+    return (p.state in app_store.ENTITLED and not p.revoked and expires is not None
+            and now < expires + PLAY_NOTICE_SLACK
+            and (p.environment == app_store.PRODUCTION or app_store.sandbox_allowed(user.email)))
+
+
+def _best_purchase(db: Session, user: User, now: datetime | None = None
+                   ) -> tuple[str, PlayPurchase | ApplePurchase] | None:
+    """The best subscription this account has right now, from Google Play or
+    Apple, with its source ("play" or "apple")."""
     from app.services.google_play import PRODUCTS
 
     now = now or _now()
-    live = [p for p in db.scalars(select(PlayPurchase).where(PlayPurchase.user_id == user.id))
-            if _entitled(p, now) and p.product_id in PRODUCTS]
+    live: list[tuple[str, PlayPurchase | ApplePurchase]] = [
+        ("play", p) for p in db.scalars(select(PlayPurchase).where(PlayPurchase.user_id == user.id))
+        if _entitled(p, now) and p.product_id in PRODUCTS
+    ]
+    live += [
+        ("apple", p) for p in db.scalars(select(ApplePurchase).where(ApplePurchase.user_id == user.id))
+        if p.product_id in PRODUCTS and _apple_entitled(p, user, now)
+    ]
     if not live:
         return None
-    return max(live, key=lambda p: (PLAN_ORDER.index(PRODUCTS[p.product_id]),
-                                    _aware(p.expires_at)))
+    return max(live, key=lambda sp: (PLAN_ORDER.index(PRODUCTS[sp[1].product_id]),
+                                     _aware(sp[1].expires_at)))
+
+
+def _current_purchase(db: Session, user: User, now: datetime | None = None
+                      ) -> PlayPurchase | ApplePurchase | None:
+    """The best subscription this account has right now (either store)."""
+    best = _best_purchase(db, user, now)
+    return best[1] if best else None
 
 
 def record_play_subscription(db: Session, user: User, purchase_token: str, sub: dict) -> PlayPurchase:
@@ -539,20 +577,46 @@ def record_play_subscription(db: Session, user: User, purchase_token: str, sub: 
     return row
 
 
-def apply_play_plan(db: Session, user: User, *, now: datetime | None = None) -> AccountPlan:
-    """Set the plan from the account's Play subscriptions: the best one that
-    is still running, or Free when the last one has ended."""
+def record_apple_subscription(db: Session, user: User, key_hash: str, sub) -> ApplePurchase:
+    """Save what Apple says about one subscription (an
+    app_store.Subscription), then set the plan. The caller has already
+    checked the subscription belongs to [user]."""
+    now = _now()
+    row = db.scalars(select(ApplePurchase).where(ApplePurchase.key_hash == key_hash)).first()
+    if row is None:
+        row = ApplePurchase(key_hash=key_hash, user_id=user.id, product_id=sub.product_id,
+                            state="", environment=sub.environment, created_at=now)
+        db.add(row)
+    row.product_id = sub.product_id or row.product_id
+    row.state = sub.status
+    row.expires_at = (datetime.fromtimestamp(sub.expires_ms / 1000, tz=timezone.utc)
+                      if sub.expires_ms else None)
+    row.auto_renewing = sub.auto_renewing
+    row.revoked = sub.revoked or sub.status == "REVOKED"
+    row.family_shared = sub.family_shared
+    row.environment = sub.environment
+    row.updated_at = now
+    db.flush()
+    apply_store_plan(db, user, now=now)
+    return row
+
+
+def apply_store_plan(db: Session, user: User, *, now: datetime | None = None) -> AccountPlan:
+    """Set the plan from the account's store subscriptions (Google Play and
+    Apple): the best one that is still running, or Free when the last one
+    has ended."""
     from app.services.google_play import PRODUCTS
 
     now = now or _now()
     row = account_plan(db, user, at=now)
-    best = _current_purchase(db, user, now)
+    best = _best_purchase(db, user, now)
     before = (row.plan, row.state, row.source)
     if best is not None:
-        row.plan, row.state, row.source = PRODUCTS[best.product_id], "active", "play"
-        row.ends_at = _aware(best.expires_at)
-    elif row.source == "play" and row.plan != "free":
-        # Expired, refunded or on hold: the plan ends now.
+        source, purchase = best
+        row.plan, row.state, row.source = PRODUCTS[purchase.product_id], "active", source
+        row.ends_at = _aware(purchase.expires_at)
+    elif row.source in STORE_SOURCES and row.plan != "free":
+        # Expired, refunded, withdrawn or on hold: the plan ends now.
         row.plan, row.state, row.ends_at = "free", "ended", None
     if (row.plan, row.state, row.source) != before:
         row.updated_at = now
@@ -564,6 +628,10 @@ def apply_play_plan(db: Session, user: User, *, now: datetime | None = None) -> 
         # A smaller plan starts the grace period; a big enough one ends it.
         update_grace(db, user, row, from_plan=_from_name(before[0], before[1]), now=now)
     return row
+
+
+# The Play code's name for it, from before Apple (phase 5).
+apply_play_plan = apply_store_plan
 
 
 # =============================================================================
@@ -854,7 +922,7 @@ def reminder_text(plan_name: str, trial: bool, ends: datetime, risk: dict) -> st
 
 def send_plan_reminders(db: Session, *, at: datetime | None = None) -> dict[str, int]:
     """Push and email reminders 7, 3 and 1 days before a trial, a granted
-    plan, or a Play subscription that won't renew, ends. Once per day each."""
+    plan, or a store subscription that won't renew, ends. Once per day each."""
     from sqlalchemy.exc import IntegrityError
 
     from app.models import ReminderDispatch
@@ -873,10 +941,10 @@ def send_plan_reminders(db: Session, *, at: datetime | None = None) -> dict[str,
         days = (ends.date() - now.date()).days
         if days not in REMINDER_DAYS:
             continue
-        if row.source == "play":
+        if row.source in STORE_SOURCES:
             purchase = _current_purchase(db, user, now)
             if purchase is not None and purchase.auto_renewing:
-                continue  # Google renews it
+                continue  # the store renews it
         db.add(ReminderDispatch(user_id=user.id, kind=f"plan_end_{days}",
                                 sent_on=now.date().isoformat()))
         try:
@@ -889,7 +957,7 @@ def send_plan_reminders(db: Session, *, at: datetime | None = None) -> dict[str,
         notify_user(db, user.id, "plan_ending", body=text)
         try:
             send_email(user.email, "Your Tijori plan ends soon",
-                       f"{text}\n\nOpen the Tijori Android app and go to Account → Your plan.\n")
+                       f"{text}\n\nOpen the Tijori app and go to Account → Your plan.\n")
         except DeliveryError:
             pass  # the push went; tomorrow's reminder tries email again
         record_event(db, None, "plan.reminder", {"user_id": user.id, "days": days})

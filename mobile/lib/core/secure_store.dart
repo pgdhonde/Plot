@@ -387,6 +387,14 @@ class SecureStore {
         _ => null,
       };
 
+  /// Until when "Not now" keeps an optional app update quiet (per device,
+  /// not secret).
+  Future<void> saveUpdateSnoozedUntil(DateTime until) => _storage.write(
+      key: 'tijori.update.snoozedUntil', value: until.toUtc().toIso8601String());
+
+  Future<DateTime?> readUpdateSnoozedUntil() async =>
+      DateTime.tryParse(await _storage.read(key: 'tijori.update.snoozedUntil') ?? '');
+
   /// Signup consents not yet recorded on the server (JSON), kept so they
   /// are sent at the next sign-in if recording failed. Unscoped: chosen
   /// before the account exists.

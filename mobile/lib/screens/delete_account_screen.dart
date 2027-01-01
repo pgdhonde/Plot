@@ -144,6 +144,7 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
           ),
           const SizedBox(height: 14),
           const _PlayPlanNote(),
+          const _ApplePlanNote(),
           const Card(
             child: Padding(
               padding: EdgeInsets.all(16),
@@ -203,6 +204,107 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
   }
 }
 
+/// A plan bought on iPhone (ADR-018 phase 5): Apple doesn't let Tijori
+/// cancel it, so the person cancels it themselves. Warns only; deleting
+/// stays possible. A plan shared with them through Apple Family Sharing
+/// isn't theirs to cancel.
+class _ApplePlanNote extends StatelessWidget {
+  const _ApplePlanNote();
+
+  static const _ink = Color(0xFF8A1C12);
+  static const _steps = 'To cancel: open Settings on your iPhone, tap your '
+      'name, then Subscriptions → Tijori.ai → Cancel Subscription.';
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final plan = state.accountPlan;
+    if (plan == null || !plan.isApple) return const SizedBox.shrink();
+    final billing = state.billing;
+    final onIphone = billing?.isApple == true;
+    if (plan.isAppleShare) {
+      return _box(
+        key: 'apple-plan-note',
+        warn: false,
+        child: const Text(
+            'Your plan is shared with you through Apple Family Sharing. '
+            "Deleting your account doesn't change the subscription of the "
+            "person who bought it, and they won't be charged differently."),
+      );
+    }
+    // Unknown counts as renewing: better to warn than not.
+    if (plan.autoRenewing == false) {
+      return _box(
+        key: 'apple-plan-note',
+        child: const Text(
+            'Your plan was bought through the App Store. Deleting your '
+            "account doesn't give a refund. Refunds follow Apple's policy."),
+      );
+    }
+    return _box(
+      key: 'apple-plan-note',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(children: [
+            Icon(Icons.warning_amber_rounded, color: _ink),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text('Cancel your App Store subscription first',
+                  style: TextStyle(color: _ink, fontWeight: FontWeight.w700)),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          Text(onIphone
+              ? "Deleting your Tijori account doesn't cancel your "
+                  "subscription, and Apple doesn't let Tijori cancel it for "
+                  'you. Apple will keep charging you until you cancel it.'
+              : "Your plan was bought on iPhone. Deleting your account doesn't "
+                  "cancel it, and Apple doesn't let Tijori cancel it. Cancel "
+                  'it on your iPhone: Settings → your name → Subscriptions → '
+                  'Tijori.ai.'),
+          if (onIphone) ...[
+            const SizedBox(height: 8),
+            const Text(_steps),
+            const SizedBox(height: 10),
+            OutlinedButton(
+              key: const ValueKey('open-apple-subscriptions'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _ink,
+                backgroundColor: Colors.white,
+                side: const BorderSide(color: Color(0xFFF4C7BE)),
+              ),
+              onPressed: () => billing!.openManageSubscriptions(),
+              child: const Text('Open subscriptions'),
+            ),
+          ],
+          const SizedBox(height: 8),
+          const Text(
+              "Your plan stays active until the end of the year you've paid "
+              'for, so you can download your data first. Deleting your '
+              "account doesn't give a refund; refunds follow Apple's policy.",
+              style: TextStyle(color: TijoriTheme.muted, fontSize: 12.5)),
+        ],
+      ),
+    );
+  }
+
+  static Widget _box(
+          {required String key, required Widget child, bool warn = true}) =>
+      Container(
+        key: ValueKey(key),
+        margin: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: warn ? const Color(0xFFFFF1EE) : const Color(0xFFEFF2FF),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+              color: warn ? const Color(0xFFF4C7BE) : const Color(0xFFCBD3F5)),
+        ),
+        child: child,
+      );
+}
+
 /// A plan bought through Google Play: deleting the account doesn't cancel
 /// it (ADR-018). Warns only; deleting stays possible.
 class _PlayPlanNote extends StatelessWidget {
@@ -219,8 +321,10 @@ class _PlayPlanNote extends StatelessWidget {
     final renewing = plan.autoRenewing != false;
     // This app can read the Play purchase (Android with billing) and the
     // server cancels it at deletion: say so instead of asking them to.
-    final weCancel =
-        renewing && state.billing != null && state.playCancelOnDelete;
+    final weCancel = renewing &&
+        state.billing != null &&
+        !state.billing!.isApple &&
+        state.playCancelOnDelete;
     if (weCancel) {
       return Container(
         key: const ValueKey('play-plan-note'),

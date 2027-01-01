@@ -42,6 +42,8 @@ NOTICES: dict[str, dict[str, str]] = {
         "privacy-1.2": "6ac5c8faf3e14bcdb50083b866c9ac3b6f55ff00790ba13ebdc510b6464ffa95",
         # Adds Sharing with a firm (ADR-017 slice 3).
         "privacy-1.3": "30048fec2f43d5901ad170c217443908d9a9b14a6cf81e3058550e85afc513e0",
+        # Adds buying plans on iPhone through Apple (ADR-018 phase 5).
+        "privacy-1.4": "c3a4fb3156337c27559fa10f5ba338769d868d33c68e5739930245921e5c7f5a",
     },
     "share_review": {
         "share-review-1.0": "73031d6592f3ea612a01393bc0b134d0454085ca4c0e0f26323799e8f043158a",
@@ -84,12 +86,18 @@ PRIVACY_WITH_PLANS = "privacy-1.1"
 # also covers plans, so it wins when both are on. 1.3 adds sharing with a
 # firm (slice 3), which uses the same switch.
 PRIVACY_WITH_PARTNERS = "privacy-1.3"
+# The same for the Privacy Notice that describes buying plans on iPhone
+# through Apple: current only once TIJORI_APPLE_IAP=on. It also covers
+# partners and plans, so it wins over both.
+PRIVACY_WITH_APPLE = "privacy-1.4"
 
 
 def current_notice(notice: str) -> str | None:
     if notice == "privacy_notice":
-        from app.services import plans
+        from app.services import app_store, plans
 
+        if app_store.enabled():
+            return PRIVACY_WITH_APPLE
         if get_settings().partner_api == "on":
             return PRIVACY_WITH_PARTNERS
         if plans.enforced():

@@ -450,7 +450,7 @@ def test_daily_upkeep_expires_and_reminds_once(client, monkeypatch):
     _age(client, gone["id"], timedelta(hours=-2))
 
     db = _db(client)
-    nothing_old = {"history_purged": 0, "support_purged": 0, "shares_expired": 0,
+    nothing_old = {"delivery_uploads_dropped": 0, "history_purged": 0, "support_purged": 0, "shares_expired": 0,
                    "shares_abandoned": 0, "shares_requests_expired": 0,
                    "shares_share_history_purged": 0}
     assert partner_inbox.run_upkeep(db) == {"expired": 1, "reminded": 1, **nothing_old}

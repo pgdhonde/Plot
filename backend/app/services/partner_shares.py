@@ -21,6 +21,7 @@ from app.core.config import get_settings
 from app.models import (
     Partner,
     PartnerAccessLog,
+    PartnerDelivery,
     PartnerRequest,
     PartnerShare,
     PartnerShareFile,
@@ -28,7 +29,7 @@ from app.models import (
 from app.services import stream_files
 from app.services.audit import record_event
 from app.services.category_codes import CODES
-from app.services.partner_inbox import aware, now
+from app.services.partner_inbox import WAITING, aware, erase, now
 
 # Limits (ADR-017 slice 3).
 MAX_SHARE_FIELDS = 40
@@ -163,8 +164,14 @@ def end_for_connection(db: Session, partner_id: str, user_id: str) -> tuple[int,
 
 
 def end_for_partner(db: Session, partner_id: str) -> int:
-    """The firm was revoked by the Tijori team. Returns shares erased.
-    Does not commit."""
+    """The firm was revoked (by the Tijori team or its portal): its live
+    shares are erased, its open requests withdrawn, and what it left waiting
+    in customers' inboxes is erased with any chunks (ADR-023 Addendum B7).
+    Returns shares erased. Does not commit."""
+    for d in db.scalars(select(PartnerDelivery).where(
+        PartnerDelivery.partner_id == partner_id, PartnerDelivery.status.in_(WAITING),
+    )).all():
+        erase(db, d, "withdrawn")
     shares = db.scalars(select(PartnerShare).where(
         PartnerShare.partner_id == partner_id, PartnerShare.status.in_(LIVE_SHARE),
     )).all()

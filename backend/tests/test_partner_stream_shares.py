@@ -563,6 +563,22 @@ def _open_any_sender(real):
     return open_
 
 
+def test_the_partner_tool_reads_raw_and_hex_key_files(tmp_path):
+    import partner_send
+
+    key = b"\n" + os.urandom(30) + b" "  # starts and ends with "space" bytes
+    for name, content in (("raw.key", key), ("hex.key", key.hex().encode() + b"\r\n"),
+                          ("spaced.key", b"  " + key.hex().upper().encode() + b"\n")):
+        path = tmp_path / name
+        path.write_bytes(content)
+        assert partner_send.read_private_key(str(path)) == key
+    for content in (key[:31], key + b"\n", b"z" * 64):
+        path = tmp_path / "bad.key"
+        path.write_bytes(content)
+        with pytest.raises(ValueError, match="32-byte private key"):
+            partner_send.read_private_key(str(path))
+
+
 def test_the_partner_tool_keeps_nothing_of_a_broken_file(client, tmp_path, monkeypatch):
     import partner_send
     from cryptography.hazmat.primitives import serialization

@@ -126,6 +126,10 @@ module "production" {
   migration_allows_wipe = var.migration_allows_wipe
   aws_profile           = "tijori-prod"
   app_settings          = var.app_settings
+  # ADR-018 phase 5: the App Store Server API key (.p8), read from the
+  # production secret (tijori/production/app). Purchases stay off until
+  # TIJORI_APPLE_IAP = "on".
+  extra_secret_keys = ["TIJORI_APPLE_PRIVATE_KEY"]
 }
 
 output "production" {

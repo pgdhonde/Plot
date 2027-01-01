@@ -30,6 +30,14 @@ class Settings(BaseSettings):
     # after this many minutes without contact with the server; the app keeps
     # them alive while it is open. 0 turns the limit off.
     phone_idle_minutes: int = 15
+    # In-app update: the app build number (the part after "+") below which
+    # Android or iPhone apps must update before they continue; 0 = none.
+    # Never set it above a build that's already out in the store, or
+    # everyone is stopped. The newest iPhone build, so the iPhone app can
+    # offer an update (Android asks Google Play itself); 0 = don't offer.
+    min_android_build: int = 0
+    min_ios_build: int = 0
+    latest_ios_build: int = 0
 
     # Security policy
     max_failed_logins: int = 5
@@ -141,6 +149,32 @@ class Settings(BaseSettings):
     play_notifications_audience: str = ""
     play_notifications_email: str = ""
 
+    # Apple in-app purchase (ADR-018 phase 5). "off" (default) | "on";
+    # anything else counts as off. Off: the Apple endpoints answer 404 and
+    # the iPhone app doesn't sell. On in production only after the
+    # independent review.
+    apple_iap: str = "off"
+    apple_bundle_id: str = "ai.tijori.tijori"
+    # The app's Apple ID (a number, App Store Connect → App Information).
+    # Required to accept Production purchases; without it only Sandbox works.
+    apple_app_id: str = ""
+    # App Store Server API key (App Store Connect → Users and Access →
+    # Integrations → In-App Purchase): issuer id, key id, and the .p8 private
+    # key as text. The key is a secret (AWS Secrets Manager); never in git.
+    apple_issuer_id: str = ""
+    apple_key_id: str = ""
+    apple_private_key: str = ""
+    # Accounts whose Sandbox (test) purchases give a plan: comma-separated
+    # emails, "*" for everyone (staging), empty for no one. Apple's reviewers
+    # and TestFlight testers buy in Sandbox even against production.
+    apple_sandbox_allow: str = ""
+    # Check Apple's certificates for revocation online (OCSP). Tests turn it
+    # off; keep it on everywhere else.
+    apple_online_checks: bool = True
+    # Apple's root certificate(s), DER files; default: the bundled
+    # Apple Root CA - G3 (app/certs). Tests point it at their own root.
+    apple_root_cert_files: str = ""
+
     # Attachments (plaintext size limit; ciphertext is 16 bytes larger)
     attachment_max_bytes: int = 10 * 1024 * 1024
 
@@ -163,6 +197,17 @@ class Settings(BaseSettings):
     # calls keep their own limit).
     share_max_mb: int = 1000
     partner_chunks_per_minute: int = 600
+    # ADR-023 Addendum B: firms send files in chunks into a customer's inbox,
+    # "off" | "on" (TIJORI_STREAM_DELIVERIES). Off: the delivery upload
+    # endpoints answer 404; chunked files already delivered still open. Turn
+    # on only once the app version that opens them is the minimum version.
+    # Anything else counts as off.
+    stream_deliveries: str = "off"
+    # Undecided deliveries one customer may have waiting, all firms and all
+    # files together, in MB; and what one firm may upload a day (UTC), in MB.
+    # Both count whole and chunked files.
+    delivery_inbox_mb: int = 300
+    partner_daily_mb: int = 500
     # Where the chunks are kept: "db" (a table; tests and local use) or "s3"
     # (TIJORI_FILE_BUCKET, in this server's AWS region, ADR-019).
     file_store: str = "db"

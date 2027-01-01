@@ -33,6 +33,8 @@ dependencies:
   mobile_scanner: 7.4.2 # scans the device-link QR code (ADR-007), Android/iOS
   in_app_purchase: 3.3.1 # Google Play subscriptions (ADR-018 phase 2); flutter.dev official
   in_app_purchase_android: 0.5.5 # its Android part: upgrade/downgrade options
+  in_app_purchase_storekit: 0.4.17 # its Apple part (ADR-018 phase 5): Manage subscription; already locked via in_app_purchase
+  in_app_update: 5.0.0 # update from Google Play inside the app (Android); wraps Google's official library
   archive: 4.5.2 # Download my data ZIP, built on the device (ADR-018 phase 3); already locked via pdf
 
 dev_dependencies:

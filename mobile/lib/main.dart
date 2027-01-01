@@ -11,13 +11,17 @@ import 'core/features.dart';
 import 'core/platform.dart';
 import 'core/reminder_service.dart';
 import 'core/secure_store.dart';
+import 'core/update_service.dart';
 import 'screens/alarm_screen.dart';
 import 'screens/home_shell.dart';
 import 'screens/lock_screen.dart';
 import 'screens/plans_screen.dart';
 import 'screens/login_screen.dart';
+import 'screens/update_required_screen.dart';
 import 'state/app_state.dart';
 import 'theme.dart';
+import 'widgets/signed_in_web_guard.dart';
+import 'widgets/update_prompts.dart';
 import 'widgets/vault_doors_layer.dart';
 
 /// Base URL of the FastAPI backend.
@@ -53,11 +57,22 @@ class TijoriApp extends StatelessWidget {
         store: AppPlatform.isWeb
             ? SecureStore(MemorySecureStorage())
             : SecureStore(),
-        // Plans are bought through Google Play in the Android app only.
+        // Plans are bought through Google Play in the Android app and the
+        // App Store in the iPhone app (ADR-018 phase 5); never on the web.
         playStore: pricingEnabled &&
                 !AppPlatform.isWeb &&
                 defaultTargetPlatform == TargetPlatform.android
             ? GooglePlayGateway()
+            : null,
+        appStore: pricingEnabled &&
+                !AppPlatform.isWeb &&
+                defaultTargetPlatform == TargetPlatform.iOS
+            ? AppleAppStoreGateway()
+            : null,
+        // In-app update from Google Play; the iPhone opens the App Store.
+        playUpdater: !AppPlatform.isWeb &&
+                defaultTargetPlatform == TargetPlatform.android
+            ? GooglePlayUpdater()
             : null,
       ),
       child: MaterialApp(
@@ -69,7 +84,13 @@ class TijoriApp extends StatelessWidget {
         builder: (context, child) => AppLockLayer(
           navigatorKey: _navigatorKey,
           // The vault doors cover every screen while they move.
-          child: VaultDoorsLayer(child: child!),
+          child: VaultDoorsLayer(
+            // "Downloading the update…" / "Restart", above every screen.
+            child: UpdateBarLayer(
+              updates: context.read<AppState>().updates,
+              child: child!,
+            ),
+          ),
         ),
         home: const _Root(),
       ),
@@ -103,6 +124,29 @@ class _RootState extends State<_Root> {
       if (alarm != null) _showAlarm(alarm);
     });
     _alarmSub = reminders.alarmOpened.listen(_showAlarm);
+    // In-app update: checked at start and, once a day, when Tijori comes
+    // back; an optional one is offered once.
+    _updates = context.read<AppState>().updates..addListener(_offerUpdate);
+    unawaited(_updates.check());
+    _lifecycle = AppLifecycleListener(
+        onResume: () => unawaited(_updates.checkIfDue()));
+  }
+
+  late final UpdateService _updates;
+  late final AppLifecycleListener _lifecycle;
+  bool _offering = false;
+
+  Future<void> _offerUpdate() async {
+    final navigator = _navigatorKey.currentContext;
+    if (_offering ||
+        navigator == null ||
+        _updates.required ||
+        _updates.stage != UpdateStage.offered) {
+      return;
+    }
+    _offering = true;
+    await showUpdateOffer(navigator, _updates);
+    _offering = false;
   }
 
   bool _showingUpgrade = false;
@@ -134,13 +178,28 @@ class _RootState extends State<_Root> {
   @override
   void dispose() {
     _alarmSub?.cancel();
+    _updates.removeListener(_offerUpdate);
+    _lifecycle.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
+    return ListenableBuilder(
+      listenable: _updates,
+      // Below the minimum build: nothing else, not even sign-in.
+      builder: (context, _) => _updates.required
+          ? UpdateRequiredScreen(updates: _updates)
+          : _signedInOrNot(state),
+    );
+  }
+
+  Widget _signedInOrNot(AppState state) {
     if (!state.authenticated) return const LoginScreen();
-    return state.locked ? const LockScreen() : const HomeShell();
+    // One guard for both, so locking doesn't switch the leave warning off.
+    return SignedInWebGuard(
+      child: state.locked ? const LockScreen() : const HomeShell(),
+    );
   }
 }

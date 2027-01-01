@@ -32,12 +32,12 @@ from sqlalchemy.orm import Session
 from app.models import (
     AccountCryptoProfile,
     AccountPlan,
+    ApplePurchase,
     PlanKeepChoice,
     PlayPurchase,
     Activity,
     CheckinAnswer,
     ContinuityInstruction,
-    DeliveryAttachment,
     DeviceKey,
     DeviceList,
     EmergencyRequest,
@@ -228,12 +228,11 @@ def delete_account(db: Session, user: User) -> dict[str, int]:
     db.execute(delete(EmergencyRequest).where(EmergencyRequest.requester_user_id == user_id))
     # ADR-017: files waiting in their inbox, then the deliveries, then their
     # answers to partners (the consent ledger keeps the decisions).
-    db.execute(
-        delete(DeliveryAttachment).where(
-            DeliveryAttachment.delivery_id.in_(
-                select(PartnerDelivery.id).where(PartnerDelivery.recipient_user_id == user_id)
-            )
-        )
+    # Chunked files' chunks are queued for removal too (ADR-023 Addendum B).
+    from app.services import delivery_files  # noqa: PLC0415
+
+    delivery_files.delete_files(
+        db, select(PartnerDelivery.id).where(PartnerDelivery.recipient_user_id == user_id)
     )
     db.execute(delete(PartnerDelivery).where(PartnerDelivery.recipient_user_id == user_id))
     # ADR-017 slice 3: what they shared with firms and what firms asked for.
@@ -284,6 +283,7 @@ def delete_account(db: Session, user: User) -> dict[str, int]:
         PushToken,
         AccountPlan,
         PlayPurchase,
+        ApplePurchase,
         DeviceList,
         RecoveryCode,
         RecoverySession,
