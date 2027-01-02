@@ -2565,6 +2565,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     required String mimeType,
     String kind = 'document',
     void Function(double done)? onProgress,
+    void Function(int seconds)? onRetry,
   }) async {
     if (size > streamFileMaxBytes) {
       throw StateError('Files must be 200 MB or smaller');
@@ -2612,15 +2613,16 @@ SecretKey? _userRootKey;// ignore: unused_field
         }
         final sealed =
             await started.sealer.sealNext(piece, last: index == count - 1);
-        await _sendChunk(uploadId, index, sealed);
+        await _sendChunk(uploadId, index, sealed, onRetry: onRetry);
         index++;
         onProgress?.call(index / count);
       }
       if (index != count || !started.sealer.finished) {
         throw StateError('The file changed while reading');
       }
-      final res = await _withRetries(() =>
-          api.post('/attachments/uploads/$uploadId/complete'));
+      final res = await _withRetries(
+          () => api.post('/attachments/uploads/$uploadId/complete'),
+          onRetry: onRetry);
       final item =
           await _attachmentFromJson(res as Map<String, dynamic>, keyPair, [publicKey]);
       await _shareNewFile(item);
@@ -2634,14 +2636,19 @@ SecretKey? _userRootKey;// ignore: unused_field
     }
   }
 
-  Future<void> _sendChunk(String uploadId, int index, Uint8List data) =>
-      _withRetries(() =>
-          api.putBytes('/attachments/uploads/$uploadId/chunks/$index', data));
+  Future<void> _sendChunk(String uploadId, int index, Uint8List data,
+          {void Function(int seconds)? onRetry}) =>
+      _withRetries(
+          () => api.putBytes(
+              '/attachments/uploads/$uploadId/chunks/$index', data),
+          onRetry: onRetry);
 
   /// Tries [send] again after a dropped connection or a server hiccup (up
   /// to about a minute), so a weak signal doesn't restart a big upload.
-  /// Refusals (4xx) are not retried.
-  Future<T> _withRetries<T>(Future<T> Function() send) async {
+  /// Refusals (4xx) are not retried. [onRetry] hears how many seconds until
+  /// the next try, so the progress panel can say so.
+  Future<T> _withRetries<T>(Future<T> Function() send,
+      {void Function(int seconds)? onRetry}) async {
     const waits = [1, 2, 4, 8, 15, 30];
     for (var attempt = 0;; attempt++) {
       try {
@@ -2651,6 +2658,7 @@ SecretKey? _userRootKey;// ignore: unused_field
       } catch (e) {
         if (attempt >= waits.length) rethrow;
       }
+      onRetry?.call(waits[attempt]);
       await Future<void>.delayed(Duration(seconds: waits[attempt]));
     }
   }
@@ -2663,6 +2671,7 @@ SecretKey? _userRootKey;// ignore: unused_field
     AttachmentItem item,
     Future<void> Function(Uint8List piece) sink, {
     void Function(double done)? onProgress,
+    void Function(int seconds)? onRetry,
   }) async {
     final (keyPair, _) = _identity();
     final res = await api.get('/attachments/${item.id}/content')
@@ -2685,7 +2694,8 @@ SecretKey? _userRootKey;// ignore: unused_field
     }
     for (var i = 0; i < count; i++) {
       final chunk = await _withRetries(
-          () => api.getBytes('/attachments/${item.id}/chunks/$i'));
+          () => api.getBytes('/attachments/${item.id}/chunks/$i'),
+          onRetry: onRetry);
       await sink(await opener.openNext(chunk, last: i == count - 1));
       onProgress?.call((i + 1) / count);
     }
@@ -5053,8 +5063,14 @@ SecretKey? _userRootKey;// ignore: unused_field
   /// re-sealed one chunk at a time under the record with a new key, so the
   /// whole file is never in memory. Throws [DeliveryNoRoom] before anything
   /// is created when the files don't fit in the plan.
+  ///
+  /// [onFileProgress] hears how far each chunked file has got (0–1) and
+  /// [onRetry] when a piece is tried again, for the progress panel.
   Future<Record> acceptDelivery(InboxItem item,
-      {String? categoryId, String? familyId}) async {
+      {String? categoryId,
+      String? familyId,
+      void Function(DeliveryFile file, double done)? onFileProgress,
+      void Function(int seconds)? onRetry}) async {
     final family = familyId ?? activeFamily?.id;
     if (family == null) {
       throw StateError('No active family');
@@ -5077,10 +5093,14 @@ SecretKey? _userRootKey;// ignore: unused_field
           await uploadStreamAttachment(
             recordId: record.id,
             size: file.sizeBytes,
-            open: () => _deliveryPieces(item, file),
+            open: () => _deliveryPieces(item, file, onRetry: onRetry),
             fileName: await openDeliveryFileName(item, file),
             mimeType: file.mimeType,
             kind: file.kind,
+            onProgress: onFileProgress == null
+                ? null
+                : (done) => onFileProgress(file, done),
+            onRetry: onRetry,
           );
           continue;
         }
@@ -5157,8 +5177,10 @@ SecretKey? _userRootKey;// ignore: unused_field
     DeliveryFile file,
     Future<void> Function(Uint8List piece) sink, {
     void Function(double done)? onProgress,
+    void Function(int seconds)? onRetry,
   }) async {
-    await for (final piece in _deliveryPieces(item, file, onProgress: onProgress)) {
+    await for (final piece in _deliveryPieces(item, file,
+        onProgress: onProgress, onRetry: onRetry)) {
       await sink(piece);
     }
   }
@@ -5167,7 +5189,8 @@ SecretKey? _userRootKey;// ignore: unused_field
   /// The stream fails if any chunk doesn't open or the file doesn't end
   /// with the last chunk (the server's chunk count is only a hint).
   Stream<Uint8List> _deliveryPieces(InboxItem item, DeliveryFile file,
-      {void Function(double done)? onProgress}) async* {
+      {void Function(double done)? onProgress,
+      void Function(int seconds)? onRetry}) async* {
     if (!file.isStream) {
       throw const StreamFileException('Not a stream file');
     }
@@ -5183,8 +5206,9 @@ SecretKey? _userRootKey;// ignore: unused_field
       throw const StreamFileException('Bad chunk count');
     }
     for (var i = 0; i < count; i++) {
-      final chunk = await _withRetries(() =>
-          api.getBytes('/inbox/${item.id}/files/${file.id}/chunks/$i'));
+      final chunk = await _withRetries(
+          () => api.getBytes('/inbox/${item.id}/files/${file.id}/chunks/$i'),
+          onRetry: onRetry);
       yield await opener.openNext(chunk, last: i == count - 1);
       onProgress?.call((i + 1) / count);
     }
@@ -5405,6 +5429,8 @@ SecretKey? _userRootKey;// ignore: unused_field
     String note = '',
     String? requestId,
     List<String> requestItemIds = const [],
+    void Function(PartnerShareFileInput file, double done)? onFileProgress,
+    void Function(int seconds)? onRetry,
   }) async {
     if ((firmKey == null) == (staffKeys == null)) {
       throw ArgumentError('Give either the firm key or the staff keys.');
@@ -5520,6 +5546,9 @@ SecretKey? _userRootKey;// ignore: unused_field
           name: name,
           start: await startStream(
               SealContext.shareFile(shareId, fileId, 'content')),
+          onProgress:
+              onFileProgress == null ? null : (done) => onFileProgress(f, done),
+          onRetry: onRetry,
         );
         continue;
       }
@@ -5549,6 +5578,8 @@ SecretKey? _userRootKey;// ignore: unused_field
     required PartnerShareFileInput file,
     required Map<String, dynamic> name,
     required ({StreamSealer sealer, Map<String, dynamic> contentKey}) start,
+    void Function(double done)? onProgress,
+    void Function(int seconds)? onRetry,
   }) async {
     final size = file.sizeBytes;
     if (size > streamFileMaxBytes) {
@@ -5583,8 +5614,10 @@ SecretKey? _userRootKey;// ignore: unused_field
       final sealed =
           await start.sealer.sealNext(piece, last: index == count - 1);
       final n = index;
-      await _withRetries(() => api.putBytes('$base/chunks/$n', sealed));
+      await _withRetries(() => api.putBytes('$base/chunks/$n', sealed),
+          onRetry: onRetry);
       index++;
+      onProgress?.call(index / count);
     }
 
     // The pieces come as the vault file's own chunks; cut them again to
@@ -5603,7 +5636,8 @@ SecretKey? _userRootKey;// ignore: unused_field
     if (index != count || !start.sealer.finished) {
       throw StateError('The file changed while reading');
     }
-    final res = await _withRetries(() => api.post('$base/complete'));
+    final res =
+        await _withRetries(() => api.post('$base/complete'), onRetry: onRetry);
     return PartnerShareInfo.fromJson(res as Map<String, dynamic>);
   }
 

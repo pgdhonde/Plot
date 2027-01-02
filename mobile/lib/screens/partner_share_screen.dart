@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../core/record_title.dart';
 import '../core/stream_cipher.dart';
+import '../core/transfer_progress.dart';
 import '../models/attachment_models.dart';
 import '../models/models.dart';
 import '../models/partner_models.dart';
@@ -11,6 +12,7 @@ import '../theme.dart';
 import '../widgets/attachment_picker.dart';
 import '../widgets/picked_upload.dart';
 import '../widgets/tijori_ui.dart';
+import '../widgets/transfer_panel.dart';
 
 /// What the customer chose to share from one category: fields and files of
 /// their own records, and new files (saved to the vault before sharing).
@@ -70,7 +72,9 @@ int newShareFileMaxBytes(AppState state, String category, ShareKeys? keys) =>
 
 Future<(Map<String, String>, List<PartnerShareFileInput>)> openPartnerShare(
     AppState state, PartnerShareSelection sel,
-    {PartnerRequestItem? item, bool acceptsStream = false}) async {
+    {PartnerRequestItem? item,
+    bool acceptsStream = false,
+    PartnerShareProgress? progress}) async {
   final fields = <String, String>{};
   final used = <String>{};
   final files = <PartnerShareFileInput>[];
@@ -90,7 +94,8 @@ Future<(Map<String, String>, List<PartnerShareFileInput>)> openPartnerShare(
           mimeType: a.mimeType,
           kind: a.kind,
           sizeBytes: a.sizeBytes,
-          read: (sink) => state.downloadStreamAttachment(a, sink),
+          read: (sink) => state.downloadStreamAttachment(a, sink,
+              onRetry: progress?.retrying),
         ));
         continue;
       }
@@ -116,8 +121,15 @@ Future<(Map<String, String>, List<PartnerShareFileInput>)> openPartnerShare(
       fieldValues: const {},
     );
     for (final f in sel.newFiles) {
+      if (f.isLarge) progress?.savingToVault(f, 0);
       await uploadPicked(state,
-          recordId: record.id, category: sel.category, picked: f);
+          recordId: record.id,
+          category: sel.category,
+          picked: f,
+          onProgress: f.isLarge && progress != null
+              ? (done) => progress.savingToVault(f, done)
+              : null,
+          onRetry: f.isLarge ? progress?.retrying : null);
       if (f.isLarge) {
         // Read again from this device while it is sent, piece by piece.
         files.add(PartnerShareFileInput.chunked(
@@ -138,6 +150,208 @@ Future<(Map<String, String>, List<PartnerShareFileInput>)> openPartnerShare(
     }
   }
   return (fields, files);
+}
+
+/// A file over 10 MB chosen to share: [isNew] files are saved to the vault
+/// first (so they go up twice); vault files go up once.
+typedef LargeShareFile = ({String name, int size, bool isNew});
+
+/// The files in [sel] over 10 MB, new ones first (the order they're saved
+/// to the vault in).
+List<LargeShareFile> largeShareFiles(PartnerShareSelection sel) => [
+      for (final f in sel.newFiles)
+        if (f.isLarge) (name: f.name, size: f.size, isNew: true),
+      for (final list in sel.files.values)
+        for (final a in list)
+          if (a.sizeBytes > attachmentMaxBytes)
+            (name: a.name, size: a.sizeBytes, isNew: false),
+    ];
+
+/// The note in the Share dialog when a file over 10 MB goes: how many
+/// times it's sent, a rough time (at [typicalUploadBytesPerSecond]) and to
+/// keep Tijori open. Null when nothing large goes or the firm can't take
+/// it (the share is then refused with its own message).
+Widget? largeShareNotice(PartnerShareSelection sel, String firm,
+    {required bool acceptsStream}) {
+  final large = largeShareFiles(sel);
+  if (large.isEmpty || !acceptsStream) return null;
+  final total = large.fold<int>(0, (n, f) => n + f.size);
+  final upload =
+      large.fold<int>(0, (n, f) => n + (f.isNew ? 2 * f.size : f.size));
+  final one = large.length == 1;
+  final allNew = large.every((f) => f.isNew);
+  final noneNew = large.every((f) => !f.isNew);
+  final title = one
+      ? 'Large file: ${large.single.name} (${megabytes(total)} MB)'
+      : 'Large files: ${large.length} (${megabytes(total)} MB)';
+  final how = allNew
+      ? "${one ? "It's" : "They're"} encrypted on this phone and sent twice: "
+          'first to your vault, then to $firm.'
+      : noneNew
+          ? "${one ? "It's" : "They're"} opened from your vault, encrypted "
+              'again on this phone and sent to $firm.'
+          : 'New files are saved to your vault first, then everything is '
+              'encrypted on this phone and sent to $firm.';
+  return Container(
+    key: const ValueKey('large-share-notice'),
+    width: double.infinity,
+    padding: const EdgeInsets.all(10),
+    decoration: BoxDecoration(
+      color: const Color(0xFFFFF6E5),
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title,
+            style: const TextStyle(
+                fontWeight: FontWeight.w600, color: Color(0xFF3D2A00))),
+        const SizedBox(height: 2),
+        Text(
+            '$how This can take ${roughTimeText(upload)} on mobile data. '
+            'Keep Tijori open until it finishes.',
+            style: const TextStyle(
+                fontSize: 13, height: 1.4, color: Color(0xFF5A3D00))),
+      ],
+    ),
+  );
+}
+
+/// The progress panel's steps while a share with a file over 10 MB goes:
+/// saving new files to the vault (if any), sending every large file to the
+/// firm, then the firm can open it. Only the large files are counted; the
+/// details and small files take moments.
+class PartnerShareProgress {
+  PartnerShareProgress._(this.panel, this._firm, this._large, this._newLarge);
+
+  /// Null when nothing over 10 MB goes, or the firm can't take it.
+  static PartnerShareProgress? of(PartnerShareSelection sel, String firm,
+      {required bool acceptsStream}) {
+    final large = largeShareFiles(sel);
+    if (large.isEmpty || !acceptsStream) return null;
+    final p = PartnerShareProgress._(
+      TransferProgress(
+        title: 'Sharing with $firm',
+        steps: const [],
+        keepOpen: 'Keep Tijori open and the screen on. If you leave or the '
+            'phone locks, the share may stop and nothing reaches $firm.',
+      ),
+      firm,
+      large,
+      [
+        for (final f in sel.newFiles)
+          if (f.isLarge) f,
+      ],
+    );
+    final vault = p._vaultFiles;
+    p.panel.startStep(0,
+        totalBytes: vault.isEmpty ? p._sendTotal : p._total(vault),
+        steps: p._steps);
+    p.panel.setFile(p._line(large.first, 0, vault.isEmpty ? large : vault));
+    return p;
+  }
+
+  final TransferProgress panel;
+  final String _firm;
+  final List<LargeShareFile> _large;
+
+  /// The new large files, in the order they're saved to the vault (the
+  /// same order as the new entries of [_large]).
+  final List<PickedAttachment> _newLarge;
+
+  List<LargeShareFile> get _vaultFiles => [
+        for (final f in _large)
+          if (f.isNew) f,
+      ];
+  int _total(List<LargeShareFile> files) =>
+      files.fold<int>(0, (n, f) => n + f.size);
+  int get _sendTotal => _total(_large);
+  int get _sendStep => _vaultFiles.isEmpty ? 0 : 1;
+
+  List<TransferStep> get _steps => [
+        if (_vaultFiles.isNotEmpty)
+          TransferStep('Saving to your vault',
+              doneLabel: '${megabytes(_total(_vaultFiles))} MB, encrypted '
+                  'for your family'),
+        TransferStep(_vaultFiles.isEmpty
+            ? 'Opening from your vault and sending to $_firm'
+            : 'Encrypting and sending to $_firm'),
+        TransferStep('$_firm can open it', bytes: false),
+      ];
+
+  /// "Sale deed.pdf · 180 MB · file 1 of 2".
+  String _line(LargeShareFile f, int index, List<LargeShareFile> of) =>
+      '${f.name} · ${megabytes(f.size)} MB'
+      '${of.length > 1 ? ' · file ${index + 1} of ${of.length}' : ''}';
+
+  /// [f], a new file, is [done] (0–1) saved to the vault.
+  void savingToVault(PickedAttachment f, double done) {
+    final vault = _vaultFiles;
+    final i = _newLarge.indexOf(f);
+    if (i < 0) return;
+    final before = _total(vault.sublist(0, i));
+    panel.setFile(_line(vault[i], i, vault));
+    panel.reportBytes(before + (done * vault[i].size).round());
+  }
+
+  List<PartnerShareFileInput> _sending = const [];
+
+  /// The vault step is over; [files] now go to the firm.
+  void startSending(List<PartnerShareFileInput> files) {
+    _sending = [
+      for (final f in files)
+        if (f.isChunked) f,
+    ];
+    panel.startStep(_sendStep, totalBytes: _total(_asLarge(_sending)));
+    if (_sending.isNotEmpty) {
+      panel.setFile(_line(_asLarge(_sending).first, 0, _asLarge(_sending)));
+    }
+  }
+
+  List<LargeShareFile> _asLarge(List<PartnerShareFileInput> files) => [
+        for (final f in files) (name: f.name, size: f.sizeBytes, isNew: false),
+      ];
+
+  /// [f] is [done] (0–1) sent to the firm.
+  void sending(PartnerShareFileInput f, double done) {
+    final i = _sending.indexOf(f);
+    if (i < 0) return;
+    final all = _asLarge(_sending);
+    panel.setFile(_line(all[i], i, all));
+    panel.reportBytes(_total(all.sublist(0, i)) + (done * f.sizeBytes).round());
+  }
+
+  void retrying(int seconds) => panel.retrying(seconds);
+}
+
+/// Opens [sel] and shares it with the firm, showing the progress panel
+/// while a file over 10 MB goes. [share] does the sending, with the
+/// progress callbacks to pass on.
+Future<void> runPartnerShare(
+  BuildContext context,
+  AppState state,
+  PartnerShareSelection sel, {
+  required String firm,
+  required bool acceptsStream,
+  PartnerRequestItem? item,
+  required Future<void> Function(
+    Map<String, String> fields,
+    List<PartnerShareFileInput> files,
+    PartnerShareProgress? progress,
+  ) share,
+}) async {
+  final progress =
+      PartnerShareProgress.of(sel, firm, acceptsStream: acceptsStream);
+  final close =
+      progress == null ? null : showTransferPanel(context, progress.panel);
+  try {
+    final (fields, files) = await openPartnerShare(state, sel,
+        item: item, acceptsStream: acceptsStream, progress: progress);
+    progress?.startSending(files);
+    await share(fields, files, progress);
+  } finally {
+    close?.call();
+  }
 }
 
 /// Asks before using a firm's changed key, or, for a firm behind a portal,
@@ -440,6 +654,8 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         key: const ValueKey('partner-share-review'),
+        // The large-file note can make it taller than a small phone.
+        scrollable: true,
         title: Text('Share with ${widget.partnerName}?'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -457,6 +673,12 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
             const SizedBox(height: 12),
             // Recorded with the share (ADR-015): the wording is fixed.
             Text(partnerShareNoticeFor(widget.partnerName, purpose, until)),
+            if (largeShareNotice(_sel, widget.partnerName,
+                    acceptsStream: _keys?.acceptsStream ?? false)
+                case final large?) ...[
+              const SizedBox(height: 12),
+              large,
+            ],
           ],
         ),
         actions: [
@@ -476,20 +698,27 @@ class _PartnerShareScreenState extends State<PartnerShareScreen> {
     final state = context.read<AppState>();
     setState(() => _sharing = true);
     try {
-      final (fields, files) =
-          await openPartnerShare(state, _sel,
-              item: widget.item, acceptsStream: _keys!.acceptsStream);
-      await state.shareWithPartner(
-        firmKey: _keys!.firm,
-        staffKeys: _keys!.staff,
-        category: _category,
-        purpose: _purpose,
-        accessDays: _days,
-        fields: fields,
-        files: files,
-        note: _note.text,
-        requestId: widget.request?.id,
-        requestItemIds: widget.item == null ? const [] : [widget.item!.id],
+      await runPartnerShare(
+        context,
+        state,
+        _sel,
+        firm: widget.partnerName,
+        acceptsStream: _keys!.acceptsStream,
+        item: widget.item,
+        share: (fields, files, progress) => state.shareWithPartner(
+          firmKey: _keys!.firm,
+          staffKeys: _keys!.staff,
+          category: _category,
+          purpose: _purpose,
+          accessDays: _days,
+          fields: fields,
+          files: files,
+          note: _note.text,
+          requestId: widget.request?.id,
+          requestItemIds: widget.item == null ? const [] : [widget.item!.id],
+          onFileProgress: progress?.sending,
+          onRetry: progress?.retrying,
+        ),
       );
       if (!mounted) return;
       Navigator.pop(context, true);

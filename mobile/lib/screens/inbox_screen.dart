@@ -5,6 +5,7 @@ import '../models/inbox_models.dart';
 import '../models/share_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/delivery_progress.dart';
 import '../widgets/share_widgets.dart';
 import '../widgets/tijori_id_panel.dart';
 
@@ -62,7 +63,7 @@ class _InboxScreenState extends State<InboxScreen> {
     final state = context.read<AppState>();
     try {
       if (accept) {
-        await state.acceptDelivery(item);
+        await saveDeliveryWithProgress(context, state, item);
       } else {
         await state.rejectDelivery(item.id);
       }

@@ -47,6 +47,7 @@ void main() {
   late String firmPub;
   late List<String> formats;
   late int startStatus;
+  late int failChunkOnce;
   late SimpleKeyPair customerPair;
 
   setUp(() async {
@@ -58,6 +59,7 @@ void main() {
     firmPub = base64Encode((await firm.extractPublicKey()).bytes);
     formats = ['whole-v1', 'stream-v1'];
     startStatus = 201;
+    failChunkOnce = -1;
   });
 
   Map<String, dynamic> shareJson(String id, {String status = 'active'}) => {
@@ -117,6 +119,10 @@ void main() {
       }
       // /me/partner-shares/<share>/files/<file>/chunks/<n>
       if (parts.length == 8 && parts[6] == 'chunks' && req.method == 'PUT') {
+        if (int.parse(parts[7]) == failChunkOnce) {
+          failChunkOnce = -1; // a server hiccup, once
+          return http.Response('{"detail":"busy"}', 503);
+        }
         (chunks[parts[5]] ??= {})[int.parse(parts[7])] = req.bodyBytes;
         return http.Response('', 204);
       }
@@ -219,6 +225,81 @@ void main() {
     expect(calls.last, ('POST', '/me/partner-shares/$shareId/files/$fileId/complete'));
     // No whole-file upload for it.
     expect(calls.where((c) => c.$2.endsWith('/files')), isEmpty);
+  });
+
+  // The progress panel (large file progress): callbacks only report.
+  group('progress', () {
+    Future<void> share(AppState s, Uint8List data,
+        {void Function(PartnerShareFileInput, double)? onFileProgress,
+        void Function(int)? onRetry}) async {
+      await s.shareWithPartner(
+        firmKey: await s.loadFirmKey('p1'),
+        category: 'loans',
+        purpose: 'loan_application',
+        fields: const {'PAN': 'ABCDE1234F'},
+        files: [
+          PartnerShareFileInput.chunked(
+              name: 'deed.pdf',
+              mimeType: 'application/pdf',
+              sizeBytes: data.length,
+              read: _reader(data, _mb)),
+        ],
+        onFileProgress: onFileProgress,
+        onRetry: onRetry,
+      );
+    }
+
+    test('goes up with each piece and ends at 100%', () async {
+      final s = await state();
+      final seen = <double>[];
+      await share(s, _data(3 * _mb + 10),
+          onFileProgress: (f, done) => seen.add(done));
+      expect(seen, [0.25, 0.5, 0.75, 1.0]);
+    });
+
+    test('a server hiccup is reported, then the piece goes', () async {
+      failChunkOnce = 1;
+      final s = await state();
+      final retries = <int>[];
+      final seen = <double>[];
+      final data = _data(2 * _mb + 10);
+      await share(s, data,
+          onFileProgress: (f, done) => seen.add(done), onRetry: retries.add);
+      expect(retries, [1]); // first wait: 1 second
+      expect(seen, [1 / 3, 2 / 3, 1.0]);
+      final fileId = started.keys.single;
+      final shareId = calls
+          .firstWhere((c) => c.$2.endsWith('/files/uploads'))
+          .$2
+          .split('/')[3];
+      expect(await firmOpens(shareId, fileId), data);
+    });
+
+    test('the same requests with and without progress', () async {
+      // Ids are new each time: compare the requests with them taken out.
+      final ids = RegExp(r'[0-9a-f]{8}-[0-9a-f-]{27,}|[0-9a-f]{32}');
+      List<(String, String)> shape() => [
+            for (final c in calls) (c.$1, c.$2.replaceAll(ids, '<id>')),
+          ];
+      List<int> sizes() => [
+            for (final file in chunks.values)
+              for (final i in (file.keys.toList()..sort())) file[i]!.length,
+          ];
+      final data = _data(2 * _mb + 77);
+
+      await share(await state(), data);
+      final withoutCalls = shape();
+      final withoutSizes = sizes();
+
+      calls.clear();
+      chunks.clear();
+      started.clear();
+      await share(await state(), data,
+          onFileProgress: (_, __) {}, onRetry: (_) {});
+      expect(shape(), withoutCalls);
+      expect(sizes(), withoutSizes);
+      expect(withoutCalls.where((c) => c.$1 == 'PUT'), hasLength(3));
+    });
   });
 
   test('moved to another file, the chunks do not open', () async {

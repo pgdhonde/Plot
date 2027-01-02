@@ -29,6 +29,7 @@ Future<AttachmentItem> uploadPicked(
   required PickedAttachment picked,
   String? kind,
   void Function(double done)? onProgress,
+  void Function(int seconds)? onRetry,
 }) async {
   if (state.streamFilesFor(category)) {
     try {
@@ -40,6 +41,7 @@ Future<AttachmentItem> uploadPicked(
         mimeType: picked.mimeType,
         kind: kind ?? picked.kind,
         onProgress: onProgress,
+        onRetry: onRetry,
       );
     } on StreamFilesUnavailable {
       if (picked.isLarge) throw const FileTooLargeHere();

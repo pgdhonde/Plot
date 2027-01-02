@@ -214,6 +214,8 @@ class _PartnerRequestReviewScreenState
       context: context,
       builder: (ctx) => AlertDialog(
         key: const ValueKey('partner-request-confirm'),
+        // The large-file note can make it taller than a small phone.
+        scrollable: true,
         title: Text(declining
             ? 'Decline "${_item.name}"?'
             : 'Share with ${_r.partnerName}?'),
@@ -233,6 +235,12 @@ class _PartnerRequestReviewScreenState
               const SizedBox(height: 12),
               // Recorded with the share (ADR-015): the wording is fixed.
               Text(partnerShareNoticeFor(_r.partnerName, _purpose, until)),
+              if (largeShareNotice(_pick!, _r.partnerName,
+                      acceptsStream: _keys?.acceptsStream ?? false)
+                  case final large?) ...[
+                const SizedBox(height: 12),
+                large,
+              ],
             ] else
               Text('${_r.partnerName} is told you declined. Nothing is '
                   'shared.'),
@@ -258,20 +266,27 @@ class _PartnerRequestReviewScreenState
       if (declining) {
         await state.declinePartnerRequest(_r.id, itemIds: [_item.id]);
       } else {
-        final (fields, files) =
-            await openPartnerShare(state, _pick!,
-                item: _item, acceptsStream: _keys!.acceptsStream);
-        await state.shareWithPartner(
-          firmKey: _keys!.firm,
-          staffKeys: _keys!.staff,
-          category: _item.category,
-          purpose: _r.purpose,
-          accessDays: _days,
-          fields: fields,
-          files: files,
-          note: _note.text,
-          requestId: _r.id,
-          requestItemIds: [_item.id],
+        await runPartnerShare(
+          context,
+          state,
+          _pick!,
+          firm: _r.partnerName,
+          acceptsStream: _keys!.acceptsStream,
+          item: _item,
+          share: (fields, files, progress) => state.shareWithPartner(
+            firmKey: _keys!.firm,
+            staffKeys: _keys!.staff,
+            category: _item.category,
+            purpose: _r.purpose,
+            accessDays: _days,
+            fields: fields,
+            files: files,
+            note: _note.text,
+            requestId: _r.id,
+            requestItemIds: [_item.id],
+            onFileProgress: progress?.sending,
+            onRetry: progress?.retrying,
+          ),
         );
       }
       if (!mounted) return;

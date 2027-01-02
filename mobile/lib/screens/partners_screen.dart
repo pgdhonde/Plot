@@ -10,7 +10,9 @@ import '../models/support_models.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/attachment_view.dart';
+import '../widgets/delivery_progress.dart';
 import '../widgets/shared_files.dart';
+import '../widgets/transfer_panel.dart';
 import '../widgets/tijori_id_panel.dart';
 import '../widgets/tijori_ui.dart';
 import '../widgets/voice_note.dart';
@@ -276,7 +278,7 @@ class _PartnersScreenState extends State<PartnersScreen>
     final (familyId, categoryId) = choice;
     setState(() => _busyId = item.id);
     try {
-      await state.acceptDelivery(item,
+      await saveDeliveryWithProgress(context, state, item,
           categoryId: categoryId, familyId: familyId);
       if (!mounted) return;
       setState(
@@ -2233,17 +2235,24 @@ class _ReceivedCardState extends State<_ReceivedCard> {
           !file.mimeType.startsWith('audio/') &&
           !file.mimeType.startsWith('image/')) {
         setState(() => _opening = true);
+        final progress = deliveryOpenProgress(item, file, name);
+        final close = showTransferPanel(context, progress);
         try {
           final opened = await openStreamOutsideTijori(
             name: name,
             mimeType: file.mimeType,
-            download: (sink) => state.downloadDeliveryStream(item, file, sink),
+            download: (sink) => state.downloadDeliveryStream(item, file, sink,
+                onProgress: (done) => progress
+                    .reportBytes((done * file.sizeBytes).round()),
+                onRetry: progress.retrying),
           );
+          close();
           if (!opened) {
             messenger.showSnackBar(
                 const SnackBar(content: Text('No app found to open this file')));
           }
         } finally {
+          close();
           if (mounted) setState(() => _opening = false);
         }
         return;
